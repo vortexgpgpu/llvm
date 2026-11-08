@@ -24,9 +24,17 @@ def VX_SPLIT_N : RVInstR<0, 2, RISCV_CUSTOM0, (outs GPR:$rd), (ins GPR:$rs1), "v
     let rs2 = 1;
 }
 
+// A join is where the lanes its split parted meet again: the first lane group
+// to reach it hands the warp to the other group, and only the last one carries
+// on past it, with every lane. Code that follows a join therefore runs once,
+// for all of them, only if every group reaches the same join. A copy of the
+// join block in each predecessor (tail duplication) gives each group its own
+// join: the first group's copy switches away and its lanes never run what
+// follows it there -- such as the reloads the register allocator put after it.
 def VX_JOIN : RVInstR<0, 3, RISCV_CUSTOM0, (outs), (ins GPR:$rs1), "vx_join", "$rs1">, Sched<[]> {
     let rd  = 0;
     let rs2 = 0;
+    let isNotDuplicable = 1;
 }
 
 def VX_BAR : RVInstR<0, 4, RISCV_CUSTOM0, (outs), (ins GPR:$rs1, GPR:$rs2), "vx_bar", "$rs1, $rs2">, Sched<[]> {
