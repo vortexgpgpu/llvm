@@ -20421,6 +20421,52 @@ RISCVTargetLowering::getTargetConstantFromLoad(LoadSDNode *Ld) const {
   return CNodeLo->getConstVal();
 }
 
+// XVortex: the threads of a warp may read the counter in different cycles, so
+// the retry branch of the generic sequence could diverge. Read high, low, high
+// instead, and clear the low word if the high word changed: the counter held
+// that value, {new high, 0}, between the two high reads.
+static MachineBasicBlock *emitXVortexReadCounterWide(MachineInstr &MI,
+                                                     MachineBasicBlock *BB) {
+  MachineFunction &MF = *BB->getParent();
+  MachineRegisterInfo &RegInfo = MF.getRegInfo();
+  const TargetInstrInfo *TII = MF.getSubtarget().getInstrInfo();
+  DebugLoc DL = MI.getDebugLoc();
+  Register LoReg = MI.getOperand(0).getReg();
+  Register HiReg = MI.getOperand(1).getReg();
+  int64_t LoCounter = MI.getOperand(2).getImm();
+  int64_t HiCounter = MI.getOperand(3).getImm();
+
+  auto NewReg = [&] {
+    return RegInfo.createVirtualRegister(&RISCV::GPRRegClass);
+  };
+  Register FirstHiReg = NewReg(), RawLoReg = NewReg(), DiffReg = NewReg(),
+           ChangedReg = NewReg(), MaskReg = NewReg();
+  BuildMI(*BB, MI, DL, TII->get(RISCV::CSRRS), FirstHiReg)
+      .addImm(HiCounter)
+      .addReg(RISCV::X0);
+  BuildMI(*BB, MI, DL, TII->get(RISCV::CSRRS), RawLoReg)
+      .addImm(LoCounter)
+      .addReg(RISCV::X0);
+  BuildMI(*BB, MI, DL, TII->get(RISCV::CSRRS), HiReg)
+      .addImm(HiCounter)
+      .addReg(RISCV::X0);
+  BuildMI(*BB, MI, DL, TII->get(RISCV::XOR), DiffReg)
+      .addReg(FirstHiReg)
+      .addReg(HiReg);
+  BuildMI(*BB, MI, DL, TII->get(RISCV::SLTU), ChangedReg)
+      .addReg(RISCV::X0)
+      .addReg(DiffReg);
+  BuildMI(*BB, MI, DL, TII->get(RISCV::ADDI), MaskReg)
+      .addReg(ChangedReg)
+      .addImm(-1);
+  BuildMI(*BB, MI, DL, TII->get(RISCV::AND), LoReg)
+      .addReg(RawLoReg)
+      .addReg(MaskReg);
+
+  MI.eraseFromParent();
+  return BB;
+}
+
 static MachineBasicBlock *emitReadCounterWidePseudo(MachineInstr &MI,
                                                     MachineBasicBlock *BB) {
   assert(MI.getOpcode() == RISCV::ReadCounterWide && "Unexpected instruction");
@@ -20472,9 +20518,6 @@ static MachineBasicBlock *emitReadCounterWidePseudo(MachineInstr &MI,
   BuildMI(LoopMBB, DL, TII->get(RISCV::CSRRS), ReadAgainReg)
       .addImm(HiCounter)
       .addReg(RISCV::X0);
-
-  llvm::errs() << "error: unimplemented divergent codegen found!\n";
-  std::abort();
 
   BuildMI(LoopMBB, DL, TII->get(RISCV::BNE))
       .addReg(HiReg)
@@ -21259,6 +21302,8 @@ RISCVTargetLowering::EmitInstrWithCustomInserter(MachineInstr &MI,
   case RISCV::ReadCounterWide:
     assert(!Subtarget.is64Bit() &&
            "ReadCounterWide is only to be used on riscv32");
+    if (Subtarget.hasVendorXVortex())
+      return emitXVortexReadCounterWide(MI, BB);
     return emitReadCounterWidePseudo(MI, BB);
   case RISCV::Select_GPR_Using_CC_GPR:
   case RISCV::Select_GPR_Using_CC_Imm:
