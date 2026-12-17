@@ -2044,6 +2044,10 @@ def : Pat<(i64 (readcyclecounter)), (CSRRS CYCLE.Encoding, (XLenVT X0))>;
 def : Pat<(i64 (readsteadycounter)), (CSRRS TIME.Encoding, (XLenVT X0))>;
 }
 
+// XVortex implements the machine counter, not its user-mode shadow.
+let Predicates = [HasVendorXVortex, IsRV64], AddedComplexity = 1 in
+def : Pat<(i64 (readcyclecounter)), (CSRRS MCYCLE.Encoding, (XLenVT X0))>;
+
 // On RV32, ReadCounterWide will be expanded to the suggested loop reading both
 // halves of 64-bit counter CSRs.
 let Predicates = [IsRV32], usesCustomInserter = 1, hasNoSchedulingInfo = 1 in

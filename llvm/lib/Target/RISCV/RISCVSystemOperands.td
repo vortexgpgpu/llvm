@@ -274,7 +274,7 @@ foreach i = 0...63 in
 //===----------------------------------------------------------------------===//
 // Machine Counter and Timers
 //===----------------------------------------------------------------------===//
-def : SysReg<"mcycle", 0xB00>;
+def MCYCLE : SysReg<"mcycle", 0xB00>;
 def : SysReg<"minstret", 0xB02>;
 
 // mhpmcounter3-mhpmcounter31 at 0xB03-0xB1F.

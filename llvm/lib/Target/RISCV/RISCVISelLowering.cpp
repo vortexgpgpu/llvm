@@ -727,8 +727,11 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
   // Unfortunately this can't be determined just from the ISA naming string.
   setOperationAction(ISD::READCYCLECOUNTER, MVT::i64,
                      Subtarget.is64Bit() ? Legal : Custom);
+  // XVortex has no such counter, see diagnoseXVortexSteadyCounter.
   setOperationAction(ISD::READSTEADYCOUNTER, MVT::i64,
-                     Subtarget.is64Bit() ? Legal : Custom);
+                     Subtarget.is64Bit() && !Subtarget.hasVendorXVortex()
+                         ? Legal
+                         : Custom);
 
   if (Subtarget.is64Bit()) {
     setOperationAction(ISD::INIT_TRAMPOLINE, MVT::Other, Custom);
@@ -7603,6 +7606,20 @@ SDValue RISCVTargetLowering::getSqrtEstimate(SDValue Operand, SelectionDAG &DAG,
                 B.pick(M, VXF32Exp2P12, VXF32One));
 }
 
+// XVortex has neither `time` nor another steady clock. mcycle is no stand-in:
+// each core counts its own, and only while it is busy. Report an error rather
+// than return the 0 of a target without the counter, which would pass for an
+// elapsed time.
+static SDValue diagnoseXVortexSteadyCounter(SDNode *N, SelectionDAG &DAG) {
+  SDLoc DL(N);
+  const Function &F = DAG.getMachineFunction().getFunction();
+  F.getContext().diagnose(DiagnosticInfoUnsupported{
+      F, "XVortex has no steady counter; use llvm.readcyclecounter",
+      DL.getDebugLoc()});
+  return DAG.getMergeValues(
+      {DAG.getConstant(0, DL, MVT::i64), N->getOperand(0)}, DL);
+}
+
 SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
                                             SelectionDAG &DAG) const {
   // Scalar f32 divide is custom only with XVortexTFU; the FDIV case below
@@ -7614,6 +7631,9 @@ SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
   switch (Op.getOpcode()) {
   default:
     report_fatal_error("unimplemented operand");
+  case ISD::READSTEADYCOUNTER:
+    assert(Subtarget.hasVendorXVortex() && "Unexpected custom legalisation");
+    return diagnoseXVortexSteadyCounter(Op.getNode(), DAG);
   case ISD::FEXP2:
   case ISD::FEXP:
   case ISD::FEXP10:
@@ -14188,9 +14208,20 @@ void RISCVTargetLowering::ReplaceNodeResults(SDNode *N,
 
     SDValue LoCounter, HiCounter;
     MVT XLenVT = Subtarget.getXLenVT();
+    if (Subtarget.hasVendorXVortex() &&
+        N->getOpcode() == ISD::READSTEADYCOUNTER) {
+      SDValue Zero = diagnoseXVortexSteadyCounter(N, DAG);
+      Results.push_back(Zero);
+      Results.push_back(Zero.getValue(1));
+      break;
+    }
     if (N->getOpcode() == ISD::READCYCLECOUNTER) {
-      LoCounter = DAG.getTargetConstant(RISCVSysReg::cycle, DL, XLenVT);
-      HiCounter = DAG.getTargetConstant(RISCVSysReg::cycleh, DL, XLenVT);
+      // XVortex implements the machine counter, not its user-mode shadow.
+      bool IsVortex = Subtarget.hasVendorXVortex();
+      LoCounter = DAG.getTargetConstant(
+          IsVortex ? RISCVSysReg::mcycle : RISCVSysReg::cycle, DL, XLenVT);
+      HiCounter = DAG.getTargetConstant(
+          IsVortex ? RISCVSysReg::mcycleh : RISCVSysReg::cycleh, DL, XLenVT);
     } else {
       LoCounter = DAG.getTargetConstant(RISCVSysReg::time, DL, XLenVT);
       HiCounter = DAG.getTargetConstant(RISCVSysReg::timeh, DL, XLenVT);
