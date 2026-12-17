@@ -1208,6 +1208,18 @@ def HasVendorXVortexLdstWide
       AssemblerPredicate<(all_of FeatureVendorXVortexLdstWide),
                          "'XVortexLdstWide' (Vortex Wide Loads and Stores)">;
 
+// Vortex's Transcendental Function Unit (VX_CFG_EXT_TFU_ENABLE, off by default
+// in the hardware): vx_rcp.s, vx_rsqrt.s, vx_ex2.s, vx_lg2.s, vx_sinpi.s,
+// vx_cospi.s and vx_tanh.s on custom-2. Approximate: no frm, no fflags,
+// subnormal inputs read as zero.
+def FeatureVendorXVortexTFU
+    : RISCVExtension<1, 0, "Vortex Transcendental Function Unit",
+                     [FeatureVendorXVortex, FeatureStdExtF]>;
+def HasVendorXVortexTFU
+    : Predicate<"Subtarget->hasVendorXVortexTFU()">,
+      AssemblerPredicate<(all_of FeatureVendorXVortexTFU),
+                         "'XVortexTFU' (Vortex Transcendental Function Unit)">;
+
 // Core-V Extensions
 
 def FeatureVendorXCVelw
