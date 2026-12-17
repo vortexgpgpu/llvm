@@ -1059,8 +1059,30 @@ RISCVTTIImpl::getIntrinsicInstrCost(const IntrinsicCostAttributes &ICA,
     }
     break;
   }
+  case Intrinsic::exp:
+  case Intrinsic::exp2:
+  case Intrinsic::exp10:
+  case Intrinsic::log:
+  case Intrinsic::log2:
+  case Intrinsic::log10:
+  case Intrinsic::sin:
+  case Intrinsic::cos:
+  case Intrinsic::tanh:
+    // XVortexTFU makes these f32 operations custom, but only afn reaches the
+    // TFU: the others are still libcalls.
+    if (ST->hasVendorXVortexTFU() && RetTy->isFloatTy() &&
+        !ICA.getFlags().approxFunc())
+      return CostKind == TTI::TCK_CodeSize
+                 ? 1
+                 : getCallInstrCost(nullptr, RetTy, ICA.getArgTypes(),
+                                    CostKind);
+    break;
   case Intrinsic::sqrt: {
     auto LT = getTypeLegalizationCost(RetTy);
+    // XVortexTFU makes f32 sqrt custom; it is fsqrt.s or a short rsqrt
+    // sequence.
+    if (ST->hasVendorXVortexTFU() && RetTy->isFloatTy())
+      return LT.first;
     if (ST->hasVInstructions() && LT.second.isVector()) {
       SmallVector<unsigned, 4> ConvOp;
       SmallVector<unsigned, 2> FsqrtOp;
@@ -2103,6 +2125,12 @@ InstructionCost RISCVTTIImpl::getArithmeticInstrCost(
     unsigned Opcode, Type *Ty, TTI::TargetCostKind CostKind,
     TTI::OperandValueInfo Op1Info, TTI::OperandValueInfo Op2Info,
     ArrayRef<const Value *> Args, const Instruction *CxtI) {
+
+  // XVortexTFU makes f32 fdiv custom; it is fdiv.s or a short rcp sequence,
+  // so cost it as the legal fdiv.s.
+  if (Opcode == Instruction::FDiv && Ty->isFloatTy() &&
+      ST->hasVendorXVortexTFU() && CostKind == TTI::TCK_RecipThroughput)
+    return getTypeLegalizationCost(Ty).first * 2;
 
   // TODO: Handle more cost kinds.
   if (CostKind != TTI::TCK_RecipThroughput)
