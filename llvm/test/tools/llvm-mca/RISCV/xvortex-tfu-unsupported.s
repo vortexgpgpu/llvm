@@ -1,0 +1,11 @@
+# RUN: not llvm-mca -mtriple=riscv32 -mcpu=sifive-e76 -mattr=+xvortextfu < %s 2>&1 | FileCheck %s
+# RUN: not llvm-mca -mtriple=riscv64 -mcpu=rocket-rv64 -mattr=+xvortextfu < %s 2>&1 | FileCheck %s
+# RUN: not llvm-mca -mtriple=riscv64 -mcpu=sifive-p670 -mattr=+xvortextfu < %s 2>&1 | FileCheck %s
+
+# No model describes the TFU. Its scheduling class says so, instead of being
+# unresolved.
+
+vx_rcp.s fa0, fa1
+
+# CHECK: error: found an unsupported instruction in the input assembly sequence
+# CHECK-NEXT: note: instruction: vx_rcp.s fa0, fa1
