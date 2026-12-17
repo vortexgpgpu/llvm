@@ -17,7 +17,8 @@
 //
 // FP32 in, FP32 out, one rounding (half up). Results are approximate: frm is
 // ignored, fflags are never raised and subnormal inputs read as zero. All seven
-// are defined by xvortextfu.
+// are defined by xvortextfu, each selected from its llvm.riscv.vx.tfu.*
+// intrinsic.
 //
 //===----------------------------------------------------------------------===//
 
@@ -30,6 +31,9 @@ class VXTFUInst<bits<5> fn, string opcodestr>
   let rs2 = fn;
 }
 
+class VXTFUPat<Intrinsic intr, Instruction inst>
+    : Pat<(f32 (intr FPR32:$rs1)), (inst FPR32:$rs1)>;
+
 let Predicates = [HasVendorXVortexTFU] in {
 def VX_RCP_S   : VXTFUInst<0, "vx_rcp.s">;
 def VX_RSQRT_S : VXTFUInst<1, "vx_rsqrt.s">;
@@ -38,4 +42,12 @@ def VX_LG2_S   : VXTFUInst<3, "vx_lg2.s">;
 def VX_SINPI_S : VXTFUInst<4, "vx_sinpi.s">;
 def VX_COSPI_S : VXTFUInst<5, "vx_cospi.s">;
 def VX_TANH_S  : VXTFUInst<6, "vx_tanh.s">;
+
+def : VXTFUPat<int_riscv_vx_tfu_rcp, VX_RCP_S>;
+def : VXTFUPat<int_riscv_vx_tfu_rsqrt, VX_RSQRT_S>;
+def : VXTFUPat<int_riscv_vx_tfu_ex2, VX_EX2_S>;
+def : VXTFUPat<int_riscv_vx_tfu_lg2, VX_LG2_S>;
+def : VXTFUPat<int_riscv_vx_tfu_sinpi, VX_SINPI_S>;
+def : VXTFUPat<int_riscv_vx_tfu_cospi, VX_COSPI_S>;
+def : VXTFUPat<int_riscv_vx_tfu_tanh, VX_TANH_S>;
 }

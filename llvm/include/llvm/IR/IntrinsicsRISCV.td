@@ -125,6 +125,19 @@ let TargetPrefix = "riscv" in {
   defm int_riscv_vx_mov   : VortexD1S1Intrinsics;
   defm int_riscv_vx_bar  : VortexD0S2Intrinsics;
 
+  // TFU (xvortextfu): approximate FP32 functions, f32 -> f32.
+  class VortexTFUIntrinsic
+      : DefaultAttrsIntrinsic<[llvm_float_ty], [llvm_float_ty],
+                              [IntrNoMem, IntrSpeculatable]>;
+
+  def int_riscv_vx_tfu_rcp   : VortexTFUIntrinsic;
+  def int_riscv_vx_tfu_rsqrt : VortexTFUIntrinsic;
+  def int_riscv_vx_tfu_ex2   : VortexTFUIntrinsic;
+  def int_riscv_vx_tfu_lg2   : VortexTFUIntrinsic;
+  def int_riscv_vx_tfu_sinpi : VortexTFUIntrinsic;
+  def int_riscv_vx_tfu_cospi : VortexTFUIntrinsic;
+  def int_riscv_vx_tfu_tanh  : VortexTFUIntrinsic;
+
 } // TargetPrefix = "riscv"
 
 //===----------------------------------------------------------------------===//

@@ -23463,6 +23463,29 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
     ID = Intrinsic::riscv_cv_alu_subuRN;
     break;
 
+  // XVortexTFU
+  case RISCV::BI__builtin_riscv_vx_tfu_rcpf:
+    ID = Intrinsic::riscv_vx_tfu_rcp;
+    break;
+  case RISCV::BI__builtin_riscv_vx_tfu_rsqrtf:
+    ID = Intrinsic::riscv_vx_tfu_rsqrt;
+    break;
+  case RISCV::BI__builtin_riscv_vx_tfu_ex2f:
+    ID = Intrinsic::riscv_vx_tfu_ex2;
+    break;
+  case RISCV::BI__builtin_riscv_vx_tfu_lg2f:
+    ID = Intrinsic::riscv_vx_tfu_lg2;
+    break;
+  case RISCV::BI__builtin_riscv_vx_tfu_sinpif:
+    ID = Intrinsic::riscv_vx_tfu_sinpi;
+    break;
+  case RISCV::BI__builtin_riscv_vx_tfu_cospif:
+    ID = Intrinsic::riscv_vx_tfu_cospi;
+    break;
+  case RISCV::BI__builtin_riscv_vx_tfu_tanhf:
+    ID = Intrinsic::riscv_vx_tfu_tanh;
+    break;
+
     // Vector builtins are handled from here.
 #include "clang/Basic/riscv_vector_builtin_cg.inc"
 
