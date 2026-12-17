@@ -46,6 +46,7 @@
 #include "llvm/Support/KnownBits.h"
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
+#include <cmath>
 #include <optional>
 
 using namespace llvm;
@@ -635,6 +636,15 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     } else {
       setOperationAction({ISD::FMAXIMUM, ISD::FMINIMUM}, MVT::f32, Custom);
     }
+  }
+
+  // XVortexTFU: f32 transcendentals with afn go to the TFU (lowerVortexTFU);
+  // without afn they keep their libcalls.
+  if (Subtarget.hasVendorXVortexTFU()) {
+    setOperationAction({ISD::FEXP2, ISD::FEXP, ISD::FEXP10, ISD::FLOG2,
+                        ISD::FLOG, ISD::FLOG10, ISD::FSIN, ISD::FCOS,
+                        ISD::FTANH},
+                       MVT::f32, Custom);
   }
 
   if (Subtarget.hasStdExtFOrZfinx() && Subtarget.is64Bit())
@@ -7214,11 +7224,217 @@ static SDValue combineXVortexVariableLaneOfLoad(SDNode *N, SelectionDAG &DAG,
   return Elt;
 }
 
+// XVortexTFU lowering. The TFU reads a subnormal input as zero; the fixups
+// below restore the IEEE result where the function's f32 denormal inputs are
+// IEEE, and are left out where they are flushed anyway (preserve-sign,
+// positive-zero).
+static bool vortexTFUNeedsDenormFixup(const SelectionDAG &DAG) {
+  DenormalMode::DenormalModeKind In =
+      DAG.getMachineFunction().getDenormalMode(APFloat::IEEEsingle()).Input;
+  return In != DenormalMode::PreserveSign && In != DenormalMode::PositiveZero;
+}
+
+namespace {
+// Builds TFU operations and their fixups. A fixup chooses between FP32 bit
+// patterns with a mask, never with a select: on Vortex a select can become a
+// divergent branch (vx_split/vx_join) that costs more than the TFU operation.
+// The bit patterns live in XLenVT; on RV64 only their low 32 bits matter.
+class VortexTFUBuilder {
+  SelectionDAG &DAG;
+  SDLoc DL;
+  MVT XLenVT;
+  bool Is64;
+
+public:
+  VortexTFUBuilder(SelectionDAG &DAG, const SDLoc &DL,
+                   const RISCVSubtarget &Subtarget)
+      : DAG(DAG), DL(DL), XLenVT(Subtarget.getXLenVT()),
+        Is64(Subtarget.is64Bit()) {}
+
+  SDValue tfu(Intrinsic::ID ID, SDValue X) const {
+    return DAG.getNode(ISD::INTRINSIC_WO_CHAIN, DL, MVT::f32,
+                       DAG.getTargetConstant(ID, DL, XLenVT), X);
+  }
+  SDValue fmul(SDValue A, SDValue B, SDNodeFlags Flags = {}) const {
+    return DAG.getNode(ISD::FMUL, DL, MVT::f32, A, B, Flags);
+  }
+  SDValue fmul(SDValue A, double C, SDNodeFlags Flags) const {
+    return fmul(A, DAG.getConstantFP(C, DL, MVT::f32), Flags);
+  }
+  SDValue fma(SDValue A, SDValue B, SDValue C) const {
+    return DAG.getNode(ISD::FMA, DL, MVT::f32, A, B, C);
+  }
+  SDValue fconst(float C) const { return DAG.getConstantFP(C, DL, MVT::f32); }
+  SDValue fneg(SDValue A) const {
+    return DAG.getNode(ISD::FNEG, DL, MVT::f32, A);
+  }
+  SDValue bits(SDValue F) const {
+    return Is64 ? DAG.getNode(RISCVISD::FMV_X_ANYEXTW_RV64, DL, XLenVT, F)
+                : DAG.getNode(ISD::BITCAST, DL, XLenVT, F);
+  }
+  SDValue fp(SDValue I) const {
+    return Is64 ? DAG.getNode(RISCVISD::FMV_W_X_RV64, DL, MVT::f32, I)
+                : DAG.getNode(ISD::BITCAST, DL, MVT::f32, I);
+  }
+  SDValue imm(uint32_t V) const { return DAG.getConstant(V, DL, XLenVT); }
+  SDValue band(SDValue A, SDValue B) const {
+    return DAG.getNode(ISD::AND, DL, XLenVT, A, B);
+  }
+  // All ones where (B & Field) == Value, else zero.
+  SDValue maskIfEq(SDValue B, uint32_t Field, uint32_t Value) const {
+    SDValue Cond =
+        DAG.getSetCC(DL, XLenVT, band(B, imm(Field)), imm(Value), ISD::SETEQ);
+    return DAG.getNode(ISD::SUB, DL, XLenVT, imm(0), Cond);
+  }
+  // All ones where X is +-0, +-inf or NaN: |X| - 1 >= 0x7f7fffff, unsigned.
+  SDValue maskIfZeroOrNonFinite(SDValue XB) const {
+    SDValue Abs = band(XB, imm(0x7fffffff));
+    SDValue Dec = DAG.getNode(ISD::ADD, DL, XLenVT, Abs,
+                              DAG.getAllOnesConstant(DL, XLenVT));
+    SDValue Cond = DAG.getSetCC(DL, XLenVT, Dec, imm(0x7f7fffff), ISD::SETUGE);
+    return DAG.getNode(ISD::SUB, DL, XLenVT, imm(0), Cond);
+  }
+  // All ones where X is zero or subnormal (its exponent field is zero).
+  SDValue maskIfExpZero(SDValue XB) const {
+    return maskIfEq(XB, 0x7f800000, 0);
+  }
+  // M ? A : B, bit by bit.
+  SDValue merge(SDValue M, SDValue A, SDValue B) const {
+    SDValue Diff = DAG.getNode(ISD::XOR, DL, XLenVT, A, B);
+    return DAG.getNode(ISD::XOR, DL, XLenVT, B, band(Diff, M));
+  }
+  // The FP32 value A where M is all ones, else B.
+  SDValue pick(SDValue M, uint32_t A, uint32_t B) const {
+    return fp(merge(M, imm(A), imm(B)));
+  }
+};
+} // namespace
+
+static constexpr uint32_t VXF32One = 0x3f800000;        // 1.0
+static constexpr uint32_t VXF32Exp2P24 = 0x4b800000;    // 2^24
+static constexpr uint32_t VXF32TwentyFour = 0x41c00000; // 24.0
+
+// log2(x), with a subnormal x scaled by 2^24 into the normal range and 24
+// taken off the result.
+static SDValue lowerVortexTFULog2(const VortexTFUBuilder &B, SelectionDAG &DAG,
+                                  const SDLoc &DL, SDValue X,
+                                  SDNodeFlags Flags) {
+  if (!vortexTFUNeedsDenormFixup(DAG))
+    return B.tfu(Intrinsic::riscv_vx_tfu_lg2, X);
+  SDValue M = B.maskIfExpZero(B.bits(X));
+  SDValue L = B.tfu(Intrinsic::riscv_vx_tfu_lg2,
+                    B.fmul(X, B.pick(M, VXF32Exp2P24, VXF32One)));
+  SDValue Bias = B.fp(B.band(M, B.imm(VXF32TwentyFour)));
+  return DAG.getNode(ISD::FSUB, DL, MVT::f32, L, Bias, Flags);
+}
+
+// A constant C as an unevaluated sum Hi + Lo of two floats. Hi is C rounded
+// toward zero, so Lo has the sign of Hi and an infinite X gives X * Hi + X * Lo
+// = a same-signed inf, not inf - inf.
+struct VortexTFUSplitConst {
+  float Hi, Lo;
+  VortexTFUSplitConst(double C) {
+    Hi = static_cast<float>(C);
+    if (std::fabs(static_cast<double>(Hi)) > std::fabs(C))
+      Hi = std::nextafter(Hi, 0.0f);
+    Lo = static_cast<float>(C - Hi);
+  }
+};
+
+// X * C with one rounding of the exact product: fma(X, Hi, RN(X * Lo)). The
+// FMA and the product carry no flags, so nothing reassociates them back into
+// X * Hi.
+static SDValue vortexTFUMulSplit(const VortexTFUBuilder &B, SDValue X,
+                                 VortexTFUSplitConst C) {
+  return B.fma(X, B.fconst(C.Hi), B.fmul(X, B.fconst(C.Lo)));
+}
+
+// 2^(x * L) for L = log2(e) or log2(10). Rounding the reduced argument
+// t = RN(x * Hi) would cost up to |x| * 2^-24 * ln2 relative, so its error
+// c = x * L - t is recovered exactly to first order (two FMAs) and applied as
+// e * (1 + c * ln2), with e = ex2(t) and |c| <= 2^-18. An infinite x makes c
+// NaN, and an infinite e gives inf - inf; without ninf, a zero, infinite or
+// NaN e is returned as it is.
+static SDValue lowerVortexTFUExp(const VortexTFUBuilder &B, SDValue X,
+                                 VortexTFUSplitConst L, bool NoInfs) {
+  SDValue Hi = B.fconst(L.Hi);
+  SDValue T = B.fmul(X, Hi);
+  SDValue D = B.fma(X, Hi, B.fneg(T));
+  SDValue C = B.fma(X, B.fconst(L.Lo), D);
+  SDValue E = B.tfu(Intrinsic::riscv_vx_tfu_ex2, T);
+  SDValue R = B.fma(E, B.fmul(C, B.fconst(float(numbers::ln2))), E);
+  if (NoInfs)
+    return R;
+  SDValue EB = B.bits(E);
+  return B.fp(B.merge(B.maskIfZeroOrNonFinite(EB), EB, B.bits(R)));
+}
+
+SDValue RISCVTargetLowering::lowerVortexTFU(SDValue Op,
+                                            SelectionDAG &DAG) const {
+  if (Op.getValueType() != MVT::f32 || !Op->getFlags().hasApproximateFuncs())
+    return SDValue();
+
+  SDLoc DL(Op);
+  SDNodeFlags Flags = Op->getFlags();
+  SDValue X = Op.getOperand(0);
+  VortexTFUBuilder B(DAG, DL, Subtarget);
+  bool NoInfs = Flags.hasNoInfs() || DAG.getTarget().Options.NoInfsFPMath;
+  constexpr double Log2Of10 = 3.32192809488736234787;
+  constexpr double Log10Of2 = 0.301029995663981195214;
+
+  switch (Op.getOpcode()) {
+  default:
+    llvm_unreachable("Unexpected TFU operation");
+  case ISD::FEXP2:
+    return B.tfu(Intrinsic::riscv_vx_tfu_ex2, X);
+  case ISD::FEXP:
+    return lowerVortexTFUExp(B, X, numbers::log2e, NoInfs);
+  case ISD::FEXP10:
+    return lowerVortexTFUExp(B, X, Log2Of10, NoInfs);
+  case ISD::FLOG2:
+    return lowerVortexTFULog2(B, DAG, DL, X, Flags);
+  case ISD::FLOG:
+    return B.fmul(lowerVortexTFULog2(B, DAG, DL, X, Flags), numbers::ln2,
+                  Flags);
+  case ISD::FLOG10:
+    return vortexTFUMulSplit(B, lowerVortexTFULog2(B, DAG, DL, X, Flags),
+                             Log10Of2);
+  // The reduced argument t = x / pi is rounded once, so sinpi and cospi see
+  // an error of at most ulp(t) / 2, pi * 2^-25 on [-pi, pi]. |x| >= 2^23 * pi
+  // gives sin = +-0 and cos = +-1. sinpi returns +-0 below 2^-25, so sin(x)
+  // is +-0 for |x| below about 9.4e-8 and for subnormal x.
+  case ISD::FSIN:
+    return B.tfu(Intrinsic::riscv_vx_tfu_sinpi,
+                 vortexTFUMulSplit(B, X, numbers::inv_pi));
+  case ISD::FCOS:
+    return B.tfu(Intrinsic::riscv_vx_tfu_cospi,
+                 vortexTFUMulSplit(B, X, numbers::inv_pi));
+  case ISD::FTANH: {
+    SDValue T = B.tfu(Intrinsic::riscv_vx_tfu_tanh, X);
+    if (!vortexTFUNeedsDenormFixup(DAG))
+      return T;
+    // tanh(x) = x for a subnormal x, which the TFU reads as zero.
+    SDValue XB = B.bits(X);
+    return B.fp(B.merge(B.maskIfExpZero(XB), XB, B.bits(T)));
+  }
+  }
+}
+
 SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
                                             SelectionDAG &DAG) const {
   switch (Op.getOpcode()) {
   default:
     report_fatal_error("unimplemented operand");
+  case ISD::FEXP2:
+  case ISD::FEXP:
+  case ISD::FEXP10:
+  case ISD::FLOG2:
+  case ISD::FLOG:
+  case ISD::FLOG10:
+  case ISD::FSIN:
+  case ISD::FCOS:
+  case ISD::FTANH:
+    return lowerVortexTFU(Op, DAG);
   case ISD::ATOMIC_FENCE:
     return LowerATOMIC_FENCE(Op, DAG, Subtarget);
   case ISD::GlobalAddress:
