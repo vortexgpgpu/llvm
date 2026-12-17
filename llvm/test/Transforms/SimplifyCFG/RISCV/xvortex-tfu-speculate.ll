@@ -60,7 +60,7 @@ join:
   ret half %r
 }
 
-; Two TFU sequences of six instructions stay under the branch.
+; Two TFU sequences of seven instructions stay under the branch.
 define float @exp_afn(float %x, i1 %c) {
 ; CHECK-LABEL: define float @exp_afn(
 ; CHECK-SAME: float [[X:%.*]], i1 [[C:%.*]]) #[[ATTR0]] {

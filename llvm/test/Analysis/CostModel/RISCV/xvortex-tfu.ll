@@ -129,9 +129,9 @@ define void @afn_ninf(float %x) {
 ; CHECK-FPU-NEXT:  Cost Model: Found an estimated cost of 0 for instruction: ret void
 ;
 ; CHECK-TFU-LABEL: 'afn_ninf'
-; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp = call ninf afn float @llvm.exp.f32(float %x)
+; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp = call ninf afn float @llvm.exp.f32(float %x)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: %exp2 = call ninf afn float @llvm.exp2.f32(float %x)
-; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp10 = call ninf afn float @llvm.exp10.f32(float %x)
+; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp10 = call ninf afn float @llvm.exp10.f32(float %x)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 9 for instruction: %log = call ninf afn float @llvm.log.f32(float %x)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 9 for instruction: %log2 = call ninf afn float @llvm.log2.f32(float %x)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 9 for instruction: %log10 = call ninf afn float @llvm.log10.f32(float %x)
@@ -153,9 +153,9 @@ define void @afn_ninf(float %x) {
 ; SIZE-FPU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: ret void
 ;
 ; SIZE-TFU-LABEL: 'afn_ninf'
-; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp = call ninf afn float @llvm.exp.f32(float %x)
+; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp = call ninf afn float @llvm.exp.f32(float %x)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: %exp2 = call ninf afn float @llvm.exp2.f32(float %x)
-; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp10 = call ninf afn float @llvm.exp10.f32(float %x)
+; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp10 = call ninf afn float @llvm.exp10.f32(float %x)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 13 for instruction: %log = call ninf afn float @llvm.log.f32(float %x)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 12 for instruction: %log2 = call ninf afn float @llvm.log2.f32(float %x)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 14 for instruction: %log10 = call ninf afn float @llvm.log10.f32(float %x)
@@ -177,9 +177,9 @@ define void @afn_ninf(float %x) {
 ; SIZELAT-FPU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: ret void
 ;
 ; SIZELAT-TFU-LABEL: 'afn_ninf'
-; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp = call ninf afn float @llvm.exp.f32(float %x)
+; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp = call ninf afn float @llvm.exp.f32(float %x)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: %exp2 = call ninf afn float @llvm.exp2.f32(float %x)
-; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp10 = call ninf afn float @llvm.exp10.f32(float %x)
+; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp10 = call ninf afn float @llvm.exp10.f32(float %x)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 9 for instruction: %log = call ninf afn float @llvm.log.f32(float %x)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 9 for instruction: %log2 = call ninf afn float @llvm.log2.f32(float %x)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 9 for instruction: %log10 = call ninf afn float @llvm.log10.f32(float %x)
@@ -352,15 +352,15 @@ define void @vectors(<1 x float> %v1, <2 x float> %v2, <4 x float> %v4) {
 ; CHECK-FPU-NEXT:  Cost Model: Found an estimated cost of 0 for instruction: ret void
 ;
 ; CHECK-TFU-LABEL: 'vectors'
-; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp.v1 = call ninf afn <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
+; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp.v1 = call ninf afn <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 10 for instruction: %exp.v1.libm = call <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: %sqrt.v1 = call <1 x float> @llvm.sqrt.v1f32(<1 x float> %v1)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 2 for instruction: %div.v1 = fdiv <1 x float> %v1, %v1
-; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 18 for instruction: %exp.v2 = call ninf afn <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
+; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 20 for instruction: %exp.v2 = call ninf afn <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 26 for instruction: %exp.v2.libm = call <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 8 for instruction: %sqrt.v2 = call <2 x float> @llvm.sqrt.v2f32(<2 x float> %v2)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 10 for instruction: %div.v2 = fdiv <2 x float> %v2, %v2
-; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 38 for instruction: %exp.v4 = call ninf afn <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
+; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 42 for instruction: %exp.v4 = call ninf afn <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 54 for instruction: %exp.v4.libm = call <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 18 for instruction: %sqrt.v4 = call <4 x float> @llvm.sqrt.v4f32(<4 x float> %v4)
 ; CHECK-TFU-NEXT:  Cost Model: Found an estimated cost of 22 for instruction: %div.v4 = fdiv <4 x float> %v4, %v4
@@ -382,15 +382,15 @@ define void @vectors(<1 x float> %v1, <2 x float> %v2, <4 x float> %v4) {
 ; SIZE-FPU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: ret void
 ;
 ; SIZE-TFU-LABEL: 'vectors'
-; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp.v1 = call ninf afn <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
+; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp.v1 = call ninf afn <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: %exp.v1.libm = call <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: %sqrt.v1 = call <1 x float> @llvm.sqrt.v1f32(<1 x float> %v1)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 4 for instruction: %div.v1 = fdiv <1 x float> %v1, %v1
-; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 18 for instruction: %exp.v2 = call ninf afn <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
+; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 20 for instruction: %exp.v2 = call ninf afn <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 8 for instruction: %exp.v2.libm = call <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 8 for instruction: %sqrt.v2 = call <2 x float> @llvm.sqrt.v2f32(<2 x float> %v2)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 4 for instruction: %div.v2 = fdiv <2 x float> %v2, %v2
-; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 38 for instruction: %exp.v4 = call ninf afn <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
+; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 42 for instruction: %exp.v4 = call ninf afn <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 18 for instruction: %exp.v4.libm = call <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 18 for instruction: %sqrt.v4 = call <4 x float> @llvm.sqrt.v4f32(<4 x float> %v4)
 ; SIZE-TFU-NEXT:  Cost Model: Found an estimated cost of 4 for instruction: %div.v4 = fdiv <4 x float> %v4, %v4
@@ -412,15 +412,15 @@ define void @vectors(<1 x float> %v1, <2 x float> %v2, <4 x float> %v4) {
 ; SIZELAT-FPU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: ret void
 ;
 ; SIZELAT-TFU-LABEL: 'vectors'
-; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 6 for instruction: %exp.v1 = call ninf afn <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
+; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 7 for instruction: %exp.v1 = call ninf afn <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 10 for instruction: %exp.v1.libm = call <1 x float> @llvm.exp.v1f32(<1 x float> %v1)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 1 for instruction: %sqrt.v1 = call <1 x float> @llvm.sqrt.v1f32(<1 x float> %v1)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 4 for instruction: %div.v1 = fdiv <1 x float> %v1, %v1
-; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 18 for instruction: %exp.v2 = call ninf afn <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
+; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 20 for instruction: %exp.v2 = call ninf afn <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 26 for instruction: %exp.v2.libm = call <2 x float> @llvm.exp.v2f32(<2 x float> %v2)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 8 for instruction: %sqrt.v2 = call <2 x float> @llvm.sqrt.v2f32(<2 x float> %v2)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 4 for instruction: %div.v2 = fdiv <2 x float> %v2, %v2
-; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 38 for instruction: %exp.v4 = call ninf afn <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
+; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 42 for instruction: %exp.v4 = call ninf afn <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 54 for instruction: %exp.v4.libm = call <4 x float> @llvm.exp.v4f32(<4 x float> %v4)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 18 for instruction: %sqrt.v4 = call <4 x float> @llvm.sqrt.v4f32(<4 x float> %v4)
 ; SIZELAT-TFU-NEXT:  Cost Model: Found an estimated cost of 4 for instruction: %div.v4 = fdiv <4 x float> %v4, %v4

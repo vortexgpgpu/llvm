@@ -973,7 +973,7 @@ unsigned RISCVTTIImpl::getVortexTFUSequenceLength(Intrinsic::ID IID,
   case Intrinsic::exp:
   case Intrinsic::exp10:
     // Without ninf, a mask returns a zero or non-finite 2^x unrefined.
-    return FMF.noInfs() ? 6 : 17;
+    return FMF.noInfs() ? 7 : 17;
   case Intrinsic::log2:
     return VortexTFUDenormFixup ? 12 : 1;
   case Intrinsic::log:

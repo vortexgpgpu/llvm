@@ -1017,8 +1017,10 @@ define float @sin_strict_afn(float %x) #1 {
   ret float %r
 }
 
-define float @exp10_afn_ninf(float %x) {
-; TFU32-LABEL: exp10_afn_ninf:
+; ninf covers x and the result, not x * log2(e or 10), which overflows for a
+; large negative x: fmin bounds the correction, so the result is 0, not NaN.
+define float @exp_afn_ninf(float %x) {
+; TFU32-LABEL: exp_afn_ninf:
 ; TFU32:       # %bb.0:
 ; TFU32-NEXT:    lui a0, %hi(.LCPI25_0)
 ; TFU32-NEXT:    flw fa5, %lo(.LCPI25_0)(a0)
@@ -1029,12 +1031,13 @@ define float @exp10_afn_ninf(float %x) {
 ; TFU32-NEXT:    fmul.s fa2, fa0, fa5
 ; TFU32-NEXT:    fmsub.s fa5, fa0, fa5, fa2
 ; TFU32-NEXT:    fmadd.s fa5, fa0, fa4, fa5
+; TFU32-NEXT:    fmin.s fa5, fa5, fa3
 ; TFU32-NEXT:    fmul.s fa5, fa5, fa3
 ; TFU32-NEXT:    vx_ex2.s fa4, fa2
 ; TFU32-NEXT:    fmadd.s fa0, fa4, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
-; TFU64-LABEL: exp10_afn_ninf:
+; TFU64-LABEL: exp_afn_ninf:
 ; TFU64:       # %bb.0:
 ; TFU64-NEXT:    lui a0, %hi(.LCPI25_0)
 ; TFU64-NEXT:    flw fa5, %lo(.LCPI25_0)(a0)
@@ -1045,6 +1048,53 @@ define float @exp10_afn_ninf(float %x) {
 ; TFU64-NEXT:    fmul.s fa2, fa0, fa5
 ; TFU64-NEXT:    fmsub.s fa5, fa0, fa5, fa2
 ; TFU64-NEXT:    fmadd.s fa5, fa0, fa4, fa5
+; TFU64-NEXT:    fmin.s fa5, fa5, fa3
+; TFU64-NEXT:    fmul.s fa5, fa5, fa3
+; TFU64-NEXT:    vx_ex2.s fa4, fa2
+; TFU64-NEXT:    fmadd.s fa0, fa4, fa5, fa4
+; TFU64-NEXT:    ret
+;
+; NOTFU32-LABEL: exp_afn_ninf:
+; NOTFU32:       # %bb.0:
+; NOTFU32-NEXT:    tail expf
+;
+; NOTFU64-LABEL: exp_afn_ninf:
+; NOTFU64:       # %bb.0:
+; NOTFU64-NEXT:    tail expf
+  %r = call afn ninf float @llvm.exp.f32(float %x)
+  ret float %r
+}
+
+define float @exp10_afn_ninf(float %x) {
+; TFU32-LABEL: exp10_afn_ninf:
+; TFU32:       # %bb.0:
+; TFU32-NEXT:    lui a0, %hi(.LCPI26_0)
+; TFU32-NEXT:    flw fa5, %lo(.LCPI26_0)(a0)
+; TFU32-NEXT:    lui a0, %hi(.LCPI26_1)
+; TFU32-NEXT:    flw fa4, %lo(.LCPI26_1)(a0)
+; TFU32-NEXT:    lui a0, %hi(.LCPI26_2)
+; TFU32-NEXT:    flw fa3, %lo(.LCPI26_2)(a0)
+; TFU32-NEXT:    fmul.s fa2, fa0, fa5
+; TFU32-NEXT:    fmsub.s fa5, fa0, fa5, fa2
+; TFU32-NEXT:    fmadd.s fa5, fa0, fa4, fa5
+; TFU32-NEXT:    fmin.s fa5, fa5, fa3
+; TFU32-NEXT:    fmul.s fa5, fa5, fa3
+; TFU32-NEXT:    vx_ex2.s fa4, fa2
+; TFU32-NEXT:    fmadd.s fa0, fa4, fa5, fa4
+; TFU32-NEXT:    ret
+;
+; TFU64-LABEL: exp10_afn_ninf:
+; TFU64:       # %bb.0:
+; TFU64-NEXT:    lui a0, %hi(.LCPI26_0)
+; TFU64-NEXT:    flw fa5, %lo(.LCPI26_0)(a0)
+; TFU64-NEXT:    lui a0, %hi(.LCPI26_1)
+; TFU64-NEXT:    flw fa4, %lo(.LCPI26_1)(a0)
+; TFU64-NEXT:    lui a0, %hi(.LCPI26_2)
+; TFU64-NEXT:    flw fa3, %lo(.LCPI26_2)(a0)
+; TFU64-NEXT:    fmul.s fa2, fa0, fa5
+; TFU64-NEXT:    fmsub.s fa5, fa0, fa5, fa2
+; TFU64-NEXT:    fmadd.s fa5, fa0, fa4, fa5
+; TFU64-NEXT:    fmin.s fa5, fa5, fa3
 ; TFU64-NEXT:    fmul.s fa5, fa5, fa3
 ; TFU64-NEXT:    vx_ex2.s fa4, fa2
 ; TFU64-NEXT:    fmadd.s fa0, fa4, fa5, fa4
@@ -1104,15 +1154,16 @@ define float @exp_all_but_afn(float %x) {
 define float @exp10_unsafe_fp_math(float %x) #2 {
 ; TFU32-LABEL: exp10_unsafe_fp_math:
 ; TFU32:       # %bb.0:
-; TFU32-NEXT:    lui a0, %hi(.LCPI28_0)
-; TFU32-NEXT:    flw fa5, %lo(.LCPI28_0)(a0)
-; TFU32-NEXT:    lui a0, %hi(.LCPI28_1)
-; TFU32-NEXT:    flw fa4, %lo(.LCPI28_1)(a0)
-; TFU32-NEXT:    lui a0, %hi(.LCPI28_2)
-; TFU32-NEXT:    flw fa3, %lo(.LCPI28_2)(a0)
+; TFU32-NEXT:    lui a0, %hi(.LCPI29_0)
+; TFU32-NEXT:    flw fa5, %lo(.LCPI29_0)(a0)
+; TFU32-NEXT:    lui a0, %hi(.LCPI29_1)
+; TFU32-NEXT:    flw fa4, %lo(.LCPI29_1)(a0)
+; TFU32-NEXT:    lui a0, %hi(.LCPI29_2)
+; TFU32-NEXT:    flw fa3, %lo(.LCPI29_2)(a0)
 ; TFU32-NEXT:    fmul.s fa2, fa0, fa5
 ; TFU32-NEXT:    fmsub.s fa5, fa0, fa5, fa2
 ; TFU32-NEXT:    fmadd.s fa5, fa0, fa4, fa5
+; TFU32-NEXT:    fmin.s fa5, fa5, fa3
 ; TFU32-NEXT:    fmul.s fa5, fa5, fa3
 ; TFU32-NEXT:    vx_ex2.s fa4, fa2
 ; TFU32-NEXT:    fmadd.s fa0, fa4, fa5, fa4
@@ -1120,15 +1171,16 @@ define float @exp10_unsafe_fp_math(float %x) #2 {
 ;
 ; TFU64-LABEL: exp10_unsafe_fp_math:
 ; TFU64:       # %bb.0:
-; TFU64-NEXT:    lui a0, %hi(.LCPI28_0)
-; TFU64-NEXT:    flw fa5, %lo(.LCPI28_0)(a0)
-; TFU64-NEXT:    lui a0, %hi(.LCPI28_1)
-; TFU64-NEXT:    flw fa4, %lo(.LCPI28_1)(a0)
-; TFU64-NEXT:    lui a0, %hi(.LCPI28_2)
-; TFU64-NEXT:    flw fa3, %lo(.LCPI28_2)(a0)
+; TFU64-NEXT:    lui a0, %hi(.LCPI29_0)
+; TFU64-NEXT:    flw fa5, %lo(.LCPI29_0)(a0)
+; TFU64-NEXT:    lui a0, %hi(.LCPI29_1)
+; TFU64-NEXT:    flw fa4, %lo(.LCPI29_1)(a0)
+; TFU64-NEXT:    lui a0, %hi(.LCPI29_2)
+; TFU64-NEXT:    flw fa3, %lo(.LCPI29_2)(a0)
 ; TFU64-NEXT:    fmul.s fa2, fa0, fa5
 ; TFU64-NEXT:    fmsub.s fa5, fa0, fa5, fa2
 ; TFU64-NEXT:    fmadd.s fa5, fa0, fa4, fa5
+; TFU64-NEXT:    fmin.s fa5, fa5, fa3
 ; TFU64-NEXT:    fmul.s fa5, fa5, fa3
 ; TFU64-NEXT:    vx_ex2.s fa4, fa2
 ; TFU64-NEXT:    fmadd.s fa0, fa4, fa5, fa4
@@ -1152,8 +1204,8 @@ define float @log10_unsafe_fp_math(float %x) #2 {
 ; TFU32-NEXT:    lui a1, 522240
 ; TFU32-NEXT:    lui a2, 269312
 ; TFU32-NEXT:    and a0, a0, a1
-; TFU32-NEXT:    lui a1, %hi(.LCPI29_0)
-; TFU32-NEXT:    flw fa5, %lo(.LCPI29_0)(a1)
+; TFU32-NEXT:    lui a1, %hi(.LCPI30_0)
+; TFU32-NEXT:    flw fa5, %lo(.LCPI30_0)(a1)
 ; TFU32-NEXT:    lui a1, 475136
 ; TFU32-NEXT:    snez a0, a0
 ; TFU32-NEXT:    addi a0, a0, -1
@@ -1162,10 +1214,10 @@ define float @log10_unsafe_fp_math(float %x) #2 {
 ; TFU32-NEXT:    fmv.w.x fa4, a2
 ; TFU32-NEXT:    lui a1, 260096
 ; TFU32-NEXT:    xor a0, a0, a1
-; TFU32-NEXT:    lui a1, %hi(.LCPI29_1)
+; TFU32-NEXT:    lui a1, %hi(.LCPI30_1)
 ; TFU32-NEXT:    fmv.w.x fa3, a0
 ; TFU32-NEXT:    fmul.s fa3, fa0, fa3
-; TFU32-NEXT:    flw fa2, %lo(.LCPI29_1)(a1)
+; TFU32-NEXT:    flw fa2, %lo(.LCPI30_1)(a1)
 ; TFU32-NEXT:    vx_lg2.s fa3, fa3
 ; TFU32-NEXT:    fsub.s fa4, fa3, fa4
 ; TFU32-NEXT:    fmul.s fa5, fa4, fa5
@@ -1178,8 +1230,8 @@ define float @log10_unsafe_fp_math(float %x) #2 {
 ; TFU64-NEXT:    lui a1, 522240
 ; TFU64-NEXT:    lui a2, 269312
 ; TFU64-NEXT:    and a0, a0, a1
-; TFU64-NEXT:    lui a1, %hi(.LCPI29_0)
-; TFU64-NEXT:    flw fa5, %lo(.LCPI29_0)(a1)
+; TFU64-NEXT:    lui a1, %hi(.LCPI30_0)
+; TFU64-NEXT:    flw fa5, %lo(.LCPI30_0)(a1)
 ; TFU64-NEXT:    lui a1, 475136
 ; TFU64-NEXT:    snez a0, a0
 ; TFU64-NEXT:    addi a0, a0, -1
@@ -1188,10 +1240,10 @@ define float @log10_unsafe_fp_math(float %x) #2 {
 ; TFU64-NEXT:    fmv.w.x fa4, a2
 ; TFU64-NEXT:    lui a1, 260096
 ; TFU64-NEXT:    xor a0, a0, a1
-; TFU64-NEXT:    lui a1, %hi(.LCPI29_1)
+; TFU64-NEXT:    lui a1, %hi(.LCPI30_1)
 ; TFU64-NEXT:    fmv.w.x fa3, a0
 ; TFU64-NEXT:    fmul.s fa3, fa0, fa3
-; TFU64-NEXT:    flw fa2, %lo(.LCPI29_1)(a1)
+; TFU64-NEXT:    flw fa2, %lo(.LCPI30_1)(a1)
 ; TFU64-NEXT:    vx_lg2.s fa3, fa3
 ; TFU64-NEXT:    fsub.s fa4, fa3, fa4
 ; TFU64-NEXT:    fmul.s fa5, fa4, fa5
@@ -1212,10 +1264,10 @@ define float @log10_unsafe_fp_math(float %x) #2 {
 define float @cos_unsafe_fp_math(float %x) #2 {
 ; TFU32-LABEL: cos_unsafe_fp_math:
 ; TFU32:       # %bb.0:
-; TFU32-NEXT:    lui a0, %hi(.LCPI30_0)
-; TFU32-NEXT:    flw fa5, %lo(.LCPI30_0)(a0)
-; TFU32-NEXT:    lui a0, %hi(.LCPI30_1)
-; TFU32-NEXT:    flw fa4, %lo(.LCPI30_1)(a0)
+; TFU32-NEXT:    lui a0, %hi(.LCPI31_0)
+; TFU32-NEXT:    flw fa5, %lo(.LCPI31_0)(a0)
+; TFU32-NEXT:    lui a0, %hi(.LCPI31_1)
+; TFU32-NEXT:    flw fa4, %lo(.LCPI31_1)(a0)
 ; TFU32-NEXT:    fmul.s fa5, fa0, fa5
 ; TFU32-NEXT:    fmadd.s fa5, fa0, fa4, fa5
 ; TFU32-NEXT:    vx_cospi.s fa0, fa5
@@ -1223,10 +1275,10 @@ define float @cos_unsafe_fp_math(float %x) #2 {
 ;
 ; TFU64-LABEL: cos_unsafe_fp_math:
 ; TFU64:       # %bb.0:
-; TFU64-NEXT:    lui a0, %hi(.LCPI30_0)
-; TFU64-NEXT:    flw fa5, %lo(.LCPI30_0)(a0)
-; TFU64-NEXT:    lui a0, %hi(.LCPI30_1)
-; TFU64-NEXT:    flw fa4, %lo(.LCPI30_1)(a0)
+; TFU64-NEXT:    lui a0, %hi(.LCPI31_0)
+; TFU64-NEXT:    flw fa5, %lo(.LCPI31_0)(a0)
+; TFU64-NEXT:    lui a0, %hi(.LCPI31_1)
+; TFU64-NEXT:    flw fa4, %lo(.LCPI31_1)(a0)
 ; TFU64-NEXT:    fmul.s fa5, fa0, fa5
 ; TFU64-NEXT:    fmadd.s fa5, fa0, fa4, fa5
 ; TFU64-NEXT:    vx_cospi.s fa0, fa5

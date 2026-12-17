@@ -7327,6 +7327,10 @@ public:
   SDValue fma(SDValue A, SDValue B, SDValue C) const {
     return DAG.getNode(ISD::FMA, DL, MVT::f32, A, B, C);
   }
+  // The smaller operand, or the other one if one is NaN.
+  SDValue fmin(SDValue A, SDValue B) const {
+    return DAG.getNode(ISD::FMINNUM, DL, MVT::f32, A, B);
+  }
   SDValue fconst(float C) const { return DAG.getConstantFP(C, DL, MVT::f32); }
   SDValue fneg(SDValue A) const {
     return DAG.getNode(ISD::FNEG, DL, MVT::f32, A);
@@ -7423,9 +7427,12 @@ static SDValue vortexTFUMulSplit(const VortexTFUBuilder &B, SDValue X,
 // 2^(x * L) for L = log2(e) or log2(10). Rounding the reduced argument
 // t = RN(x * Hi) would cost up to |x| * 2^-24 * ln2 relative, so its error
 // c = x * L - t is recovered exactly to first order (two FMAs) and applied as
-// e * (1 + c * ln2), with e = ex2(t) and |c| <= 2^-18. An infinite x makes c
-// NaN, and an infinite e gives inf - inf; without ninf, a zero, infinite or
-// NaN e is returned as it is.
+// e * (1 + c * ln2), with e = ex2(t) and |c| <= 2^-18 unless e is zero or
+// infinite. An x below -FLT_MAX / L, or -inf, makes t -inf and c +inf or NaN.
+// That is our overflow, not the user's, so ninf does not excuse it: an upper
+// bound on c, which fmin also returns for a NaN c, keeps the product with
+// e = 0 zero. A NaN x still gives a NaN e. An infinite e gives inf - inf;
+// without ninf, a zero, infinite or NaN e is returned as it is.
 static SDValue lowerVortexTFUExp(const VortexTFUBuilder &B, SDValue X,
                                  VortexTFUSplitConst L, bool NoInfs) {
   SDValue Hi = B.fconst(L.Hi);
@@ -7433,9 +7440,11 @@ static SDValue lowerVortexTFUExp(const VortexTFUBuilder &B, SDValue X,
   SDValue D = B.fma(X, Hi, B.fneg(T));
   SDValue C = B.fma(X, B.fconst(L.Lo), D);
   SDValue E = B.tfu(Intrinsic::riscv_vx_tfu_ex2, T);
-  SDValue R = B.fma(E, B.fmul(C, B.fconst(float(numbers::ln2))), E);
+  SDValue Ln2 = B.fconst(float(numbers::ln2));
+  // Any bound of at least 2^-18 does; ln2 is in a register already.
   if (NoInfs)
-    return R;
+    return B.fma(E, B.fmul(B.fmin(C, Ln2), Ln2), E);
+  SDValue R = B.fma(E, B.fmul(C, Ln2), E);
   SDValue EB = B.bits(E);
   return B.fp(B.merge(B.maskIfZeroOrNonFinite(EB), EB, B.bits(R)));
 }
