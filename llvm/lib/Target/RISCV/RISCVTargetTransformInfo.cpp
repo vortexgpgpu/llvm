@@ -1079,10 +1079,6 @@ RISCVTTIImpl::getIntrinsicInstrCost(const IntrinsicCostAttributes &ICA,
     break;
   case Intrinsic::sqrt: {
     auto LT = getTypeLegalizationCost(RetTy);
-    // XVortexTFU makes f32 sqrt custom; it is fsqrt.s or a short rsqrt
-    // sequence.
-    if (ST->hasVendorXVortexTFU() && RetTy->isFloatTy())
-      return LT.first;
     if (ST->hasVInstructions() && LT.second.isVector()) {
       SmallVector<unsigned, 4> ConvOp;
       SmallVector<unsigned, 2> FsqrtOp;

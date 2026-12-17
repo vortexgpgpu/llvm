@@ -639,13 +639,13 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
   }
 
   // XVortexTFU: f32 transcendentals with afn go to the TFU (lowerVortexTFU);
-  // without afn they keep their libcalls. Divide and sqrt use rcp and rsqrt
+  // without afn they keep their libcalls. Divide and 1/sqrt use rcp and rsqrt
   // when the function enables their estimates (lowerVortexTFUDiv,
-  // lowerVortexTFUSqrt).
+  // getSqrtEstimate); sqrt itself stays fsqrt.s.
   if (Subtarget.hasVendorXVortexTFU()) {
     setOperationAction({ISD::FEXP2, ISD::FEXP, ISD::FEXP10, ISD::FLOG2,
                         ISD::FLOG, ISD::FLOG10, ISD::FSIN, ISD::FCOS,
-                        ISD::FTANH, ISD::FSQRT, ISD::FDIV},
+                        ISD::FTANH, ISD::FDIV},
                        MVT::f32, Custom);
   }
 
@@ -7382,7 +7382,6 @@ public:
 static constexpr uint32_t VXF32One = 0x3f800000;        // 1.0
 static constexpr uint32_t VXF32Exp2P24 = 0x4b800000;    // 2^24
 static constexpr uint32_t VXF32Exp2P12 = 0x45800000;    // 2^12
-static constexpr uint32_t VXF32Exp2M12 = 0x39800000;    // 2^-12
 static constexpr uint32_t VXF32Exp2M24 = 0x33800000;    // 2^-24
 static constexpr uint32_t VXF32TwentyFour = 0x41c00000; // 24.0
 
@@ -7492,63 +7491,6 @@ SDValue RISCVTargetLowering::lowerVortexTFU(SDValue Op,
   }
 }
 
-// sqrt(a) = a * rsqrt(a), refined by Steps Newton steps in the form the
-// generic sqrt estimate uses (DAGCombiner::buildSqrtNRTwoConst): each step is
-// E = (E * -0.5) * ((A * E) * E - 3), and the last one yields the root,
-// ((A * E) * -0.5) * ((A * E) * E - 3).
-static SDValue vortexTFUSqrtOf(const VortexTFUBuilder &B, SelectionDAG &DAG,
-                               const SDLoc &DL, SDValue A, int Steps,
-                               SDNodeFlags Flags) {
-  SDValue E = B.tfu(Intrinsic::riscv_vx_tfu_rsqrt, A);
-  if (Steps == 0)
-    return B.fmul(A, E);
-  SDValue MinusThree = DAG.getConstantFP(-3.0, DL, MVT::f32);
-  for (int I = 0; I < Steps; ++I) {
-    SDValue AE = B.fmul(A, E, Flags);
-    SDValue RHS = DAG.getNode(ISD::FADD, DL, MVT::f32, B.fmul(AE, E, Flags),
-                              MinusThree, Flags);
-    SDValue LHS = B.fmul(I + 1 < Steps ? E : AE, -0.5, Flags);
-    E = B.fmul(LHS, RHS, Flags);
-  }
-  return E;
-}
-
-// sqrt(x) = x * rsqrt(x) with afn, when the function enables sqrt estimates,
-// with the function's sqrt refinement steps. Otherwise fsqrt.s.
-SDValue RISCVTargetLowering::lowerVortexTFUSqrt(SDValue Op,
-                                                SelectionDAG &DAG) const {
-  MachineFunction &MF = DAG.getMachineFunction();
-  if (!Op->getFlags().hasApproximateFuncs() ||
-      getRecipEstimateSqrtEnabled(MVT::f32, MF) != ReciprocalEstimate::Enabled)
-    return Op;
-  int Steps = getSqrtRefinementSteps(MVT::f32, MF);
-  if (Steps == ReciprocalEstimate::Unspecified)
-    Steps = 0;
-
-  SDLoc DL(Op);
-  SDNodeFlags Flags = Op->getFlags();
-  SDValue X = Op.getOperand(0);
-  VortexTFUBuilder B(DAG, DL, Subtarget);
-  SDValue XB = B.bits(X);
-  SDValue M = B.maskIfExpZero(XB);
-  SDValue RB;
-  if (vortexTFUNeedsDenormFixup(DAG)) {
-    // A subnormal x is scaled by 2^24, its root by 2^-12. ±0 gives 0 * inf,
-    // so it returns x.
-    SDValue XS = B.fmul(X, B.pick(M, VXF32Exp2P24, VXF32One));
-    SDValue R = B.fmul(vortexTFUSqrtOf(B, DAG, DL, XS, Steps, Flags),
-                       B.pick(M, VXF32Exp2M12, VXF32One));
-    RB = B.merge(B.maskIfEq(XB, 0x7fffffff, 0), XB, B.bits(R));
-  } else {
-    // ±0 and subnormal x give a zero with the sign of x.
-    SDValue R = vortexTFUSqrtOf(B, DAG, DL, X, Steps, Flags);
-    RB = B.merge(M, B.band(XB, B.imm(0x80000000)), B.bits(R));
-  }
-  // +inf gives inf * 0, so it returns x.
-  RB = B.merge(B.maskIfEq(XB, 0xffffffff, 0x7f800000), XB, RB);
-  return B.fp(RB);
-}
-
 // a / b = (a * rcp(b * s)) * s with arcp and ninf, when the function enables
 // divide estimates, with the function's divide refinement steps in the
 // generic form (DAGCombiner::BuildDivEstimate) on b * s. s is 2^24 for a zero
@@ -7632,8 +7574,8 @@ SDValue RISCVTargetLowering::getSqrtEstimate(SDValue Operand, SelectionDAG &DAG,
                                              int Enabled, int &RefinementSteps,
                                              bool &UseOneConstNR,
                                              bool Reciprocal) const {
-  // Only rsqrt: the generic sqrt estimate fixes 0 and denormal inputs with an
-  // FP select, so sqrt is lowered by lowerVortexTFUSqrt instead.
+  // Only 1/sqrt. sqrt(x) = x * rsqrt(x) needs fixups for zero, subnormal and
+  // infinite x, and is slower than fsqrt.s even at one FSQRT PE per 16 lanes.
   if (!Reciprocal || Operand.getValueType() != MVT::f32 ||
       !Subtarget.hasVendorXVortexTFU() ||
       Enabled != ReciprocalEstimate::Enabled)
@@ -7654,11 +7596,8 @@ SDValue RISCVTargetLowering::getSqrtEstimate(SDValue Operand, SelectionDAG &DAG,
 
 SDValue RISCVTargetLowering::LowerOperation(SDValue Op,
                                             SelectionDAG &DAG) const {
-  // Scalar f32 sqrt and divide are custom only with XVortexTFU; the FSQRT and
-  // FDIV cases below handle vectors.
-  if (Op.getOpcode() == ISD::FSQRT && Op.getValueType() == MVT::f32 &&
-      Subtarget.hasVendorXVortexTFU())
-    return lowerVortexTFUSqrt(Op, DAG);
+  // Scalar f32 divide is custom only with XVortexTFU; the FDIV case below
+  // handles vectors.
   if (Op.getOpcode() == ISD::FDIV && Op.getValueType() == MVT::f32 &&
       Subtarget.hasVendorXVortexTFU())
     return lowerVortexTFUDiv(Op, DAG);

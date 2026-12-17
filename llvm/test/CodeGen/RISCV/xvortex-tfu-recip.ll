@@ -18,12 +18,13 @@
 ; RUN:         --implicit-check-not=vx_split --implicit-check-not=vx_join \
 ; RUN:         --implicit-check-not=vx_rcp --implicit-check-not=vx_rsqrt
 
-; With xvortextfu, f32 divide, reciprocal square root and square root use
-; the TFU's rcp and rsqrt only where the function enables estimates
-; ("reciprocal-estimates", clang's -mrecip): by default fdiv.s and fsqrt.s
-; stay. The estimates take no refinement step unless one is asked for. With
-; IEEE f32 denormals a subnormal input is scaled into the normal range, with
-; integer masks and no branch; sqrt returns x for +-0 and +inf. A divisor
+; With xvortextfu, f32 divide and reciprocal square root use the TFU's rcp and
+; rsqrt only where the function enables estimates ("reciprocal-estimates",
+; clang's -mrecip): by default fdiv.s and fsqrt.s stay. Square root itself is
+; always fsqrt.s: x * rsqrt(x) needs fixups that make it slower. The estimates
+; take no refinement step unless one is asked for. With IEEE f32 denormals a
+; subnormal input is scaled into the normal range, with integer masks and no
+; branch. A divisor
 ; that is zero or subnormal (read as zero by the TFU) is scaled by 2^24, one
 ; with |b| >= 2^126 (subnormal reciprocal) by 2^-24, and the quotient by the
 ; same factor after the multiply by the dividend: a / b = (a * rcp(b * s)) * s.
@@ -508,76 +509,12 @@ define float @sqrt_default(float %x) {
 define float @sqrt_estimate(float %x) #0 {
 ; TFU32-LABEL: sqrt_estimate:
 ; TFU32:       # %bb.0:
-; TFU32-NEXT:    fmv.x.w a0, fa0
-; TFU32-NEXT:    lui a1, 522240
-; TFU32-NEXT:    lui a2, 475136
-; TFU32-NEXT:    lui a3, 24576
-; TFU32-NEXT:    and a4, a0, a1
-; TFU32-NEXT:    snez a4, a4
-; TFU32-NEXT:    addi a4, a4, -1
-; TFU32-NEXT:    and a2, a4, a2
-; TFU32-NEXT:    and a3, a4, a3
-; TFU32-NEXT:    lui a4, 260096
-; TFU32-NEXT:    xor a2, a2, a4
-; TFU32-NEXT:    xor a3, a3, a4
-; TFU32-NEXT:    slli a4, a0, 1
-; TFU32-NEXT:    xor a1, a0, a1
-; TFU32-NEXT:    srli a4, a4, 1
-; TFU32-NEXT:    snez a1, a1
-; TFU32-NEXT:    snez a4, a4
-; TFU32-NEXT:    addi a4, a4, -1
-; TFU32-NEXT:    fmv.w.x fa5, a2
-; TFU32-NEXT:    fmul.s fa5, fa0, fa5
-; TFU32-NEXT:    vx_rsqrt.s fa4, fa5
-; TFU32-NEXT:    fmul.s fa5, fa5, fa4
-; TFU32-NEXT:    fmv.w.x fa4, a3
-; TFU32-NEXT:    fmul.s fa5, fa5, fa4
-; TFU32-NEXT:    fmv.x.w a2, fa5
-; TFU32-NEXT:    xor a3, a0, a2
-; TFU32-NEXT:    and a3, a3, a4
-; TFU32-NEXT:    xor a2, a2, a3
-; TFU32-NEXT:    xor a0, a0, a2
-; TFU32-NEXT:    addi a1, a1, -1
-; TFU32-NEXT:    and a0, a0, a1
-; TFU32-NEXT:    xor a0, a2, a0
-; TFU32-NEXT:    fmv.w.x fa0, a0
+; TFU32-NEXT:    fsqrt.s fa0, fa0
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: sqrt_estimate:
 ; TFU64:       # %bb.0:
-; TFU64-NEXT:    fmv.x.w a0, fa0
-; TFU64-NEXT:    lui a1, 522240
-; TFU64-NEXT:    lui a2, 475136
-; TFU64-NEXT:    lui a3, 24576
-; TFU64-NEXT:    and a4, a0, a1
-; TFU64-NEXT:    snez a4, a4
-; TFU64-NEXT:    addi a4, a4, -1
-; TFU64-NEXT:    and a2, a4, a2
-; TFU64-NEXT:    and a3, a4, a3
-; TFU64-NEXT:    lui a4, 260096
-; TFU64-NEXT:    xor a2, a2, a4
-; TFU64-NEXT:    xor a3, a3, a4
-; TFU64-NEXT:    slli a4, a0, 33
-; TFU64-NEXT:    xor a1, a0, a1
-; TFU64-NEXT:    srli a4, a4, 33
-; TFU64-NEXT:    snez a1, a1
-; TFU64-NEXT:    snez a4, a4
-; TFU64-NEXT:    addi a4, a4, -1
-; TFU64-NEXT:    fmv.w.x fa5, a2
-; TFU64-NEXT:    fmul.s fa5, fa0, fa5
-; TFU64-NEXT:    vx_rsqrt.s fa4, fa5
-; TFU64-NEXT:    fmul.s fa5, fa5, fa4
-; TFU64-NEXT:    fmv.w.x fa4, a3
-; TFU64-NEXT:    fmul.s fa5, fa5, fa4
-; TFU64-NEXT:    fmv.x.w a2, fa5
-; TFU64-NEXT:    xor a3, a0, a2
-; TFU64-NEXT:    and a3, a3, a4
-; TFU64-NEXT:    xor a2, a2, a3
-; TFU64-NEXT:    xor a0, a0, a2
-; TFU64-NEXT:    addi a1, a1, -1
-; TFU64-NEXT:    and a0, a0, a1
-; TFU64-NEXT:    xor a0, a2, a0
-; TFU64-NEXT:    fmv.w.x fa0, a0
+; TFU64-NEXT:    fsqrt.s fa0, fa0
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: sqrt_estimate:
@@ -596,50 +533,12 @@ define float @sqrt_estimate(float %x) #0 {
 define float @sqrt_estimate_flush(float %x) #1 {
 ; TFU32-LABEL: sqrt_estimate_flush:
 ; TFU32:       # %bb.0:
-; TFU32-NEXT:    fmv.x.w a0, fa0
-; TFU32-NEXT:    lui a1, 524288
-; TFU32-NEXT:    vx_rsqrt.s fa5, fa0
-; TFU32-NEXT:    lui a2, 522240
-; TFU32-NEXT:    and a1, a0, a1
-; TFU32-NEXT:    fmul.s fa5, fa0, fa5
-; TFU32-NEXT:    and a3, a0, a2
-; TFU32-NEXT:    xor a2, a0, a2
-; TFU32-NEXT:    fmv.x.w a4, fa5
-; TFU32-NEXT:    snez a3, a3
-; TFU32-NEXT:    snez a2, a2
-; TFU32-NEXT:    xor a1, a1, a4
-; TFU32-NEXT:    addi a3, a3, -1
-; TFU32-NEXT:    and a1, a1, a3
-; TFU32-NEXT:    xor a1, a4, a1
-; TFU32-NEXT:    xor a0, a0, a1
-; TFU32-NEXT:    addi a2, a2, -1
-; TFU32-NEXT:    and a0, a0, a2
-; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa0, a0
+; TFU32-NEXT:    fsqrt.s fa0, fa0
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: sqrt_estimate_flush:
 ; TFU64:       # %bb.0:
-; TFU64-NEXT:    vx_rsqrt.s fa5, fa0
-; TFU64-NEXT:    fmv.x.w a0, fa0
-; TFU64-NEXT:    lui a1, 522240
-; TFU64-NEXT:    fmul.s fa5, fa0, fa5
-; TFU64-NEXT:    srliw a2, a0, 31
-; TFU64-NEXT:    and a3, a0, a1
-; TFU64-NEXT:    xor a1, a0, a1
-; TFU64-NEXT:    fmv.x.w a4, fa5
-; TFU64-NEXT:    slli a2, a2, 31
-; TFU64-NEXT:    snez a3, a3
-; TFU64-NEXT:    snez a1, a1
-; TFU64-NEXT:    xor a2, a2, a4
-; TFU64-NEXT:    addi a3, a3, -1
-; TFU64-NEXT:    and a2, a2, a3
-; TFU64-NEXT:    xor a2, a4, a2
-; TFU64-NEXT:    xor a0, a0, a2
-; TFU64-NEXT:    addi a1, a1, -1
-; TFU64-NEXT:    and a0, a0, a1
-; TFU64-NEXT:    xor a0, a2, a0
-; TFU64-NEXT:    fmv.w.x fa0, a0
+; TFU64-NEXT:    fsqrt.s fa0, fa0
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: sqrt_estimate_flush:
@@ -1222,76 +1121,12 @@ define float @sqrt_only_div(float %a, float %b) #5 {
 define float @sqrt_only_sqrt(float %x) #5 {
 ; TFU32-LABEL: sqrt_only_sqrt:
 ; TFU32:       # %bb.0:
-; TFU32-NEXT:    fmv.x.w a0, fa0
-; TFU32-NEXT:    lui a1, 522240
-; TFU32-NEXT:    lui a2, 475136
-; TFU32-NEXT:    lui a3, 24576
-; TFU32-NEXT:    and a4, a0, a1
-; TFU32-NEXT:    snez a4, a4
-; TFU32-NEXT:    addi a4, a4, -1
-; TFU32-NEXT:    and a2, a4, a2
-; TFU32-NEXT:    and a3, a4, a3
-; TFU32-NEXT:    lui a4, 260096
-; TFU32-NEXT:    xor a2, a2, a4
-; TFU32-NEXT:    xor a3, a3, a4
-; TFU32-NEXT:    slli a4, a0, 1
-; TFU32-NEXT:    xor a1, a0, a1
-; TFU32-NEXT:    srli a4, a4, 1
-; TFU32-NEXT:    snez a1, a1
-; TFU32-NEXT:    snez a4, a4
-; TFU32-NEXT:    addi a4, a4, -1
-; TFU32-NEXT:    fmv.w.x fa5, a2
-; TFU32-NEXT:    fmul.s fa5, fa0, fa5
-; TFU32-NEXT:    vx_rsqrt.s fa4, fa5
-; TFU32-NEXT:    fmul.s fa5, fa5, fa4
-; TFU32-NEXT:    fmv.w.x fa4, a3
-; TFU32-NEXT:    fmul.s fa5, fa5, fa4
-; TFU32-NEXT:    fmv.x.w a2, fa5
-; TFU32-NEXT:    xor a3, a0, a2
-; TFU32-NEXT:    and a3, a3, a4
-; TFU32-NEXT:    xor a2, a2, a3
-; TFU32-NEXT:    xor a0, a0, a2
-; TFU32-NEXT:    addi a1, a1, -1
-; TFU32-NEXT:    and a0, a0, a1
-; TFU32-NEXT:    xor a0, a2, a0
-; TFU32-NEXT:    fmv.w.x fa0, a0
+; TFU32-NEXT:    fsqrt.s fa0, fa0
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: sqrt_only_sqrt:
 ; TFU64:       # %bb.0:
-; TFU64-NEXT:    fmv.x.w a0, fa0
-; TFU64-NEXT:    lui a1, 522240
-; TFU64-NEXT:    lui a2, 475136
-; TFU64-NEXT:    lui a3, 24576
-; TFU64-NEXT:    and a4, a0, a1
-; TFU64-NEXT:    snez a4, a4
-; TFU64-NEXT:    addi a4, a4, -1
-; TFU64-NEXT:    and a2, a4, a2
-; TFU64-NEXT:    and a3, a4, a3
-; TFU64-NEXT:    lui a4, 260096
-; TFU64-NEXT:    xor a2, a2, a4
-; TFU64-NEXT:    xor a3, a3, a4
-; TFU64-NEXT:    slli a4, a0, 33
-; TFU64-NEXT:    xor a1, a0, a1
-; TFU64-NEXT:    srli a4, a4, 33
-; TFU64-NEXT:    snez a1, a1
-; TFU64-NEXT:    snez a4, a4
-; TFU64-NEXT:    addi a4, a4, -1
-; TFU64-NEXT:    fmv.w.x fa5, a2
-; TFU64-NEXT:    fmul.s fa5, fa0, fa5
-; TFU64-NEXT:    vx_rsqrt.s fa4, fa5
-; TFU64-NEXT:    fmul.s fa5, fa5, fa4
-; TFU64-NEXT:    fmv.w.x fa4, a3
-; TFU64-NEXT:    fmul.s fa5, fa5, fa4
-; TFU64-NEXT:    fmv.x.w a2, fa5
-; TFU64-NEXT:    xor a3, a0, a2
-; TFU64-NEXT:    and a3, a3, a4
-; TFU64-NEXT:    xor a2, a2, a3
-; TFU64-NEXT:    xor a0, a0, a2
-; TFU64-NEXT:    addi a1, a1, -1
-; TFU64-NEXT:    and a0, a0, a1
-; TFU64-NEXT:    xor a0, a2, a0
-; TFU64-NEXT:    fmv.w.x fa0, a0
+; TFU64-NEXT:    fsqrt.s fa0, fa0
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: sqrt_only_sqrt:
@@ -1332,69 +1167,17 @@ define float @notdiv_div(float %a, float %b) #6 {
   ret float %r
 }
 
-; One refinement step under preserve-sign and under IEEE denormals; the
-; custom sqrt takes the same Newton step as the generic sqrt estimate.
+; One refinement step under preserve-sign and under IEEE denormals; sqrt takes
+; none.
 define float @sqrt_estimate_step(float %x) #2 {
 ; TFU32-LABEL: sqrt_estimate_step:
 ; TFU32:       # %bb.0:
-; TFU32-NEXT:    vx_rsqrt.s fa5, fa0
-; TFU32-NEXT:    lui a0, 787456
-; TFU32-NEXT:    lui a1, 782336
-; TFU32-NEXT:    fmv.x.w a2, fa0
-; TFU32-NEXT:    lui a3, 524288
-; TFU32-NEXT:    lui a4, 522240
-; TFU32-NEXT:    fmul.s fa4, fa0, fa5
-; TFU32-NEXT:    fmv.w.x fa3, a0
-; TFU32-NEXT:    fmv.w.x fa2, a1
-; TFU32-NEXT:    and a3, a2, a3
-; TFU32-NEXT:    and a0, a2, a4
-; TFU32-NEXT:    xor a4, a2, a4
-; TFU32-NEXT:    fmadd.s fa5, fa4, fa5, fa3
-; TFU32-NEXT:    fmul.s fa4, fa4, fa2
-; TFU32-NEXT:    snez a0, a0
-; TFU32-NEXT:    snez a1, a4
-; TFU32-NEXT:    fmul.s fa5, fa4, fa5
-; TFU32-NEXT:    addi a0, a0, -1
-; TFU32-NEXT:    fmv.x.w a4, fa5
-; TFU32-NEXT:    xor a3, a3, a4
-; TFU32-NEXT:    and a0, a3, a0
-; TFU32-NEXT:    xor a0, a4, a0
-; TFU32-NEXT:    xor a2, a2, a0
-; TFU32-NEXT:    addi a1, a1, -1
-; TFU32-NEXT:    and a1, a2, a1
-; TFU32-NEXT:    xor a0, a0, a1
-; TFU32-NEXT:    fmv.w.x fa0, a0
+; TFU32-NEXT:    fsqrt.s fa0, fa0
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: sqrt_estimate_step:
 ; TFU64:       # %bb.0:
-; TFU64-NEXT:    vx_rsqrt.s fa5, fa0
-; TFU64-NEXT:    lui a0, 787456
-; TFU64-NEXT:    lui a1, 782336
-; TFU64-NEXT:    fmv.x.w a2, fa0
-; TFU64-NEXT:    lui a3, 522240
-; TFU64-NEXT:    fmul.s fa4, fa0, fa5
-; TFU64-NEXT:    fmv.w.x fa3, a0
-; TFU64-NEXT:    fmv.w.x fa2, a1
-; TFU64-NEXT:    srliw a0, a2, 31
-; TFU64-NEXT:    and a1, a2, a3
-; TFU64-NEXT:    xor a3, a2, a3
-; TFU64-NEXT:    fmadd.s fa5, fa4, fa5, fa3
-; TFU64-NEXT:    fmul.s fa4, fa4, fa2
-; TFU64-NEXT:    slli a0, a0, 31
-; TFU64-NEXT:    snez a1, a1
-; TFU64-NEXT:    snez a3, a3
-; TFU64-NEXT:    fmul.s fa5, fa4, fa5
-; TFU64-NEXT:    addi a1, a1, -1
-; TFU64-NEXT:    fmv.x.w a4, fa5
-; TFU64-NEXT:    xor a0, a0, a4
-; TFU64-NEXT:    and a0, a0, a1
-; TFU64-NEXT:    xor a0, a4, a0
-; TFU64-NEXT:    xor a2, a2, a0
-; TFU64-NEXT:    addi a3, a3, -1
-; TFU64-NEXT:    and a2, a2, a3
-; TFU64-NEXT:    xor a0, a0, a2
-; TFU64-NEXT:    fmv.w.x fa0, a0
+; TFU64-NEXT:    fsqrt.s fa0, fa0
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: sqrt_estimate_step:
@@ -1560,90 +1343,12 @@ define float @rsqrt_estimate_step_ieee(float %x) #7 {
 define float @sqrt_estimate_step_ieee(float %x) #7 {
 ; TFU32-LABEL: sqrt_estimate_step_ieee:
 ; TFU32:       # %bb.0:
-; TFU32-NEXT:    fmv.x.w a0, fa0
-; TFU32-NEXT:    lui a1, 522240
-; TFU32-NEXT:    lui a2, 475136
-; TFU32-NEXT:    lui a3, 260096
-; TFU32-NEXT:    lui a4, 787456
-; TFU32-NEXT:    fmv.w.x fa5, a4
-; TFU32-NEXT:    and a4, a0, a1
-; TFU32-NEXT:    snez a4, a4
-; TFU32-NEXT:    addi a4, a4, -1
-; TFU32-NEXT:    and a2, a4, a2
-; TFU32-NEXT:    xor a2, a2, a3
-; TFU32-NEXT:    fmv.w.x fa4, a2
-; TFU32-NEXT:    lui a2, 782336
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
-; TFU32-NEXT:    vx_rsqrt.s fa3, fa4
-; TFU32-NEXT:    fmul.s fa4, fa4, fa3
-; TFU32-NEXT:    fmadd.s fa5, fa4, fa3, fa5
-; TFU32-NEXT:    fmv.w.x fa3, a2
-; TFU32-NEXT:    lui a2, 24576
-; TFU32-NEXT:    and a2, a4, a2
-; TFU32-NEXT:    slli a4, a0, 1
-; TFU32-NEXT:    xor a1, a0, a1
-; TFU32-NEXT:    srli a4, a4, 1
-; TFU32-NEXT:    snez a1, a1
-; TFU32-NEXT:    snez a4, a4
-; TFU32-NEXT:    addi a4, a4, -1
-; TFU32-NEXT:    xor a2, a2, a3
-; TFU32-NEXT:    fmul.s fa4, fa4, fa3
-; TFU32-NEXT:    fmv.w.x fa3, a2
-; TFU32-NEXT:    fmul.s fa5, fa4, fa5
-; TFU32-NEXT:    fmul.s fa5, fa5, fa3
-; TFU32-NEXT:    fmv.x.w a2, fa5
-; TFU32-NEXT:    xor a3, a0, a2
-; TFU32-NEXT:    and a3, a3, a4
-; TFU32-NEXT:    xor a2, a2, a3
-; TFU32-NEXT:    xor a0, a0, a2
-; TFU32-NEXT:    addi a1, a1, -1
-; TFU32-NEXT:    and a0, a0, a1
-; TFU32-NEXT:    xor a0, a2, a0
-; TFU32-NEXT:    fmv.w.x fa0, a0
+; TFU32-NEXT:    fsqrt.s fa0, fa0
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: sqrt_estimate_step_ieee:
 ; TFU64:       # %bb.0:
-; TFU64-NEXT:    fmv.x.w a0, fa0
-; TFU64-NEXT:    lui a1, 522240
-; TFU64-NEXT:    lui a2, 475136
-; TFU64-NEXT:    lui a3, 260096
-; TFU64-NEXT:    lui a4, 787456
-; TFU64-NEXT:    fmv.w.x fa5, a4
-; TFU64-NEXT:    and a4, a0, a1
-; TFU64-NEXT:    snez a4, a4
-; TFU64-NEXT:    addi a4, a4, -1
-; TFU64-NEXT:    and a2, a4, a2
-; TFU64-NEXT:    xor a2, a2, a3
-; TFU64-NEXT:    fmv.w.x fa4, a2
-; TFU64-NEXT:    lui a2, 782336
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
-; TFU64-NEXT:    vx_rsqrt.s fa3, fa4
-; TFU64-NEXT:    fmul.s fa4, fa4, fa3
-; TFU64-NEXT:    fmadd.s fa5, fa4, fa3, fa5
-; TFU64-NEXT:    fmv.w.x fa3, a2
-; TFU64-NEXT:    lui a2, 24576
-; TFU64-NEXT:    and a2, a4, a2
-; TFU64-NEXT:    slli a4, a0, 33
-; TFU64-NEXT:    xor a1, a0, a1
-; TFU64-NEXT:    srli a4, a4, 33
-; TFU64-NEXT:    snez a1, a1
-; TFU64-NEXT:    snez a4, a4
-; TFU64-NEXT:    addi a4, a4, -1
-; TFU64-NEXT:    xor a2, a2, a3
-; TFU64-NEXT:    fmul.s fa4, fa4, fa3
-; TFU64-NEXT:    fmv.w.x fa3, a2
-; TFU64-NEXT:    fmul.s fa5, fa4, fa5
-; TFU64-NEXT:    fmul.s fa5, fa5, fa3
-; TFU64-NEXT:    fmv.x.w a2, fa5
-; TFU64-NEXT:    xor a3, a0, a2
-; TFU64-NEXT:    and a3, a3, a4
-; TFU64-NEXT:    xor a2, a2, a3
-; TFU64-NEXT:    xor a0, a0, a2
-; TFU64-NEXT:    addi a1, a1, -1
-; TFU64-NEXT:    and a0, a0, a1
-; TFU64-NEXT:    xor a0, a2, a0
-; TFU64-NEXT:    fmv.w.x fa0, a0
+; TFU64-NEXT:    fsqrt.s fa0, fa0
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: sqrt_estimate_step_ieee:

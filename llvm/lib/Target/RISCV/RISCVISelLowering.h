@@ -979,7 +979,6 @@ private:
   SDValue lowerINSERT_VECTOR_ELT(SDValue Op, SelectionDAG &DAG) const;
   SDValue lowerXVortexBuildVector(SDValue Op, SelectionDAG &DAG) const;
   SDValue lowerVortexTFU(SDValue Op, SelectionDAG &DAG) const;
-  SDValue lowerVortexTFUSqrt(SDValue Op, SelectionDAG &DAG) const;
   SDValue lowerVortexTFUDiv(SDValue Op, SelectionDAG &DAG) const;
   SDValue buildVortexTFUDiv(SDNode *Div, SDValue Num, const SDLoc &DL,
                             SelectionDAG &DAG) const;
