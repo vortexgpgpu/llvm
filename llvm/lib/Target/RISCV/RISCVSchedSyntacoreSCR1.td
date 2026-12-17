@@ -109,6 +109,7 @@ defm : UnsupportedSchedF;
 defm : UnsupportedSchedSFB;
 defm : UnsupportedSchedV;
 defm : UnsupportedSchedZabha;
+defm : UnsupportedSchedXVortexTFU;
 defm : UnsupportedSchedZba;
 defm : UnsupportedSchedZbb;
 defm : UnsupportedSchedZbc;

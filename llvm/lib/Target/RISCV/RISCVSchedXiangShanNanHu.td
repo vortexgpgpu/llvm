@@ -311,6 +311,7 @@ defm : UnsupportedSchedZfa;
 defm : UnsupportedSchedZfhmin;
 defm : UnsupportedSchedSFB;
 defm : UnsupportedSchedZabha;
+defm : UnsupportedSchedXVortexTFU;
 defm : UnsupportedSchedXsfvcp;
 defm : UnsupportedSchedZvk;
 }

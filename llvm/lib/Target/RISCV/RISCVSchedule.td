@@ -411,4 +411,5 @@ def : ReadAdvance<ReadAtomicSTD, 0>;
 include "RISCVScheduleZb.td"
 include "RISCVScheduleV.td"
 include "RISCVScheduleXSf.td"
+include "RISCVScheduleXVortex.td"
 include "RISCVScheduleZvk.td"

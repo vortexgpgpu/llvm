@@ -27,7 +27,7 @@ let hasSideEffects = 0, mayLoad = 0, mayStore = 0,
 class VXTFUInst<bits<5> fn, string opcodestr>
     : RVInstR<0b0000000, 0b000, OPC_CUSTOM_2, (outs FPR32:$rd),
               (ins FPR32:$rs1), opcodestr, "$rd, $rs1">,
-      Sched<[]> {
+      Sched<[WriteVXTFU, ReadVXTFU]> {
   let rs2 = fn;
 }
 

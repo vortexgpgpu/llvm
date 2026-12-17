@@ -1494,6 +1494,7 @@ defm "" : LMULReadAdvance<"ReadVSM3MEV", 0>;
 //===----------------------------------------------------------------------===//
 // Unsupported extensions
 defm : UnsupportedSchedZabha;
+defm : UnsupportedSchedXVortexTFU;
 defm : UnsupportedSchedZbc;
 defm : UnsupportedSchedZbkb;
 defm : UnsupportedSchedZbkx;

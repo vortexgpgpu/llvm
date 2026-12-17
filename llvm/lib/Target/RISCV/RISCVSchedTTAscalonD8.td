@@ -321,6 +321,7 @@ def : ReadAdvance<ReadSingleBitImm, 0>;
 defm : UnsupportedSchedV;
 defm : UnsupportedSchedXsfvcp;
 defm : UnsupportedSchedZabha;
+defm : UnsupportedSchedXVortexTFU;
 defm : UnsupportedSchedZbc;
 defm : UnsupportedSchedZbkb;
 defm : UnsupportedSchedZbkx;

@@ -245,6 +245,7 @@ multiclass SCR7_Unsupported {
   defm : UnsupportedSchedV;
   defm : UnsupportedSchedXsfvcp;
   defm : UnsupportedSchedZabha;
+  defm : UnsupportedSchedXVortexTFU;
   defm : UnsupportedSchedZfa;
   defm : UnsupportedSchedZfhmin;
   defm : UnsupportedSchedZvk;
