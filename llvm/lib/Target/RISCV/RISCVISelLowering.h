@@ -615,6 +615,13 @@ public:
   InstructionCost getVSlideVXCost(MVT VT) const;
   InstructionCost getVSlideVICost(MVT VT) const;
 
+  // XVortexTFU: the reciprocal square root estimate, only when the function
+  // enables it ("reciprocal-estimates", -mrecip). Divide is lowered by
+  // lowerVortexTFUDiv.
+  SDValue getSqrtEstimate(SDValue Operand, SelectionDAG &DAG, int Enabled,
+                          int &RefinementSteps, bool &UseOneConstNR,
+                          bool Reciprocal) const override;
+
   // Provide custom lowering hooks for some operations.
   SDValue LowerOperation(SDValue Op, SelectionDAG &DAG) const override;
   void ReplaceNodeResults(SDNode *N, SmallVectorImpl<SDValue> &Results,
@@ -972,6 +979,11 @@ private:
   SDValue lowerINSERT_VECTOR_ELT(SDValue Op, SelectionDAG &DAG) const;
   SDValue lowerXVortexBuildVector(SDValue Op, SelectionDAG &DAG) const;
   SDValue lowerVortexTFU(SDValue Op, SelectionDAG &DAG) const;
+  SDValue lowerVortexTFUSqrt(SDValue Op, SelectionDAG &DAG) const;
+  SDValue lowerVortexTFUDiv(SDValue Op, SelectionDAG &DAG) const;
+  SDValue buildVortexTFUDiv(SDNode *Div, SDValue Num, const SDLoc &DL,
+                            SelectionDAG &DAG) const;
+  SDValue combineVortexTFURecipMul(SDNode *N, SelectionDAG &DAG) const;
   SDValue lowerEXTRACT_VECTOR_ELT(SDValue Op, SelectionDAG &DAG) const;
   SDValue LowerINTRINSIC_WO_CHAIN(SDValue Op, SelectionDAG &DAG) const;
   SDValue LowerINTRINSIC_W_CHAIN(SDValue Op, SelectionDAG &DAG) const;
