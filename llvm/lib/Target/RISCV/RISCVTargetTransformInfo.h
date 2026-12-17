@@ -37,6 +37,9 @@ class RISCVTTIImpl : public BasicTTIImplBase<RISCVTTIImpl> {
   const RISCVTargetLowering *TLI;
   vortex::DivergenceTracker divergence_tracker_;
   bool hasBranchDivergence_;
+  // The function's f32 denormal inputs are IEEE, so the XVortexTFU sequences
+  // carry subnormal fixups.
+  bool VortexTFUDenormFixup;
 
   const RISCVSubtarget *getST() const { return ST; }
   const RISCVTargetLowering *getTLI() const { return TLI; }
@@ -58,13 +61,24 @@ class RISCVTTIImpl : public BasicTTIImplBase<RISCVTTIImpl> {
   /// type.
   InstructionCost getConstantPoolLoadCost(Type *Ty,
                                           TTI::TargetCostKind CostKind);
+
+  /// Return the number of instructions, constants excluded, that the afn f32
+  /// transcendental \p IID becomes with XVortexTFU.
+  unsigned getVortexTFUSequenceLength(Intrinsic::ID IID,
+                                      FastMathFlags FMF) const;
+
 public:
   explicit RISCVTTIImpl(const RISCVTargetMachine *TM, const Function &F)
       : BaseT(TM, F.getDataLayout())
       , ST(TM->getSubtargetImpl(F))
       , TLI(ST->getTargetLowering())
       , divergence_tracker_(F)
-      , hasBranchDivergence_(ST->hasVendorXVortex()) {}
+      , hasBranchDivergence_(ST->hasVendorXVortex()) {
+    DenormalMode::DenormalModeKind In =
+        F.getDenormalMode(APFloat::IEEEsingle()).Input;
+    VortexTFUDenormFixup =
+        In != DenormalMode::PreserveSign && In != DenormalMode::PositiveZero;
+  }
 
   /// Return the cost of materializing an immediate for a value operand of
   /// a store instruction.

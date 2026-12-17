@@ -962,6 +962,32 @@ static unsigned getISDForVPIntrinsicID(Intrinsic::ID ID) {
   return ISD::DELETED_NODE;
 }
 
+// Keep in step with RISCVTargetLowering::lowerVortexTFU.
+unsigned RISCVTTIImpl::getVortexTFUSequenceLength(Intrinsic::ID IID,
+                                                  FastMathFlags FMF) const {
+  switch (IID) {
+  default:
+    llvm_unreachable("Unexpected TFU operation");
+  case Intrinsic::exp2:
+    return 1;
+  case Intrinsic::exp:
+  case Intrinsic::exp10:
+    // Without ninf, a mask returns a zero or non-finite 2^x unrefined.
+    return FMF.noInfs() ? 6 : 17;
+  case Intrinsic::log2:
+    return VortexTFUDenormFixup ? 12 : 1;
+  case Intrinsic::log:
+    return VortexTFUDenormFixup ? 13 : 2;
+  case Intrinsic::log10:
+    return VortexTFUDenormFixup ? 14 : 3;
+  case Intrinsic::sin:
+  case Intrinsic::cos:
+    return 3;
+  case Intrinsic::tanh:
+    return VortexTFUDenormFixup ? 10 : 1;
+  }
+}
+
 InstructionCost
 RISCVTTIImpl::getIntrinsicInstrCost(const IntrinsicCostAttributes &ICA,
                                     TTI::TargetCostKind CostKind) {
@@ -982,8 +1008,14 @@ RISCVTTIImpl::getIntrinsicInstrCost(const IntrinsicCostAttributes &ICA,
   case Intrinsic::roundeven: {
     // These all use the same code.
     auto LT = getTypeLegalizationCost(RetTy);
-    if (!LT.second.isVector() && TLI->isOperationCustom(ISD::FCEIL, LT.second))
+    if (!LT.second.isVector() &&
+        TLI->isOperationCustom(ISD::FCEIL, LT.second)) {
+      // XVortex rounds without a branch and picks the result with integer
+      // operations.
+      if (ST->hasVendorXVortex())
+        return LT.first * (ST->hasStdExtZicond() ? 13 : 14);
       return LT.first * 8;
+    }
     break;
   }
   case Intrinsic::umin:
@@ -1067,16 +1099,26 @@ RISCVTTIImpl::getIntrinsicInstrCost(const IntrinsicCostAttributes &ICA,
   case Intrinsic::log10:
   case Intrinsic::sin:
   case Intrinsic::cos:
-  case Intrinsic::tanh:
-    // XVortexTFU makes these f32 operations custom, but only afn reaches the
-    // TFU: the others are still libcalls.
-    if (ST->hasVendorXVortexTFU() && RetTy->isFloatTy() &&
-        !ICA.getFlags().approxFunc())
-      return CostKind == TTI::TCK_CodeSize
-                 ? 1
-                 : getCallInstrCost(nullptr, RetTy, ICA.getArgTypes(),
-                                    CostKind);
-    break;
+  case Intrinsic::tanh: {
+    // XVortexTFU makes these operations custom on f32, also for the types that
+    // legalize to it. Only afn on f32 itself reaches the TFU. The rest are
+    // libcalls: f16 and bf16 lose the flag when they are promoted.
+    auto LT = getTypeLegalizationCost(RetTy);
+    if (!ST->hasVendorXVortexTFU() || LT.second != MVT::f32)
+      break;
+    InstructionCost CallCost =
+        CostKind == TTI::TCK_CodeSize
+            ? 1
+            : getCallInstrCost(nullptr, RetTy, ICA.getArgTypes(), CostKind);
+    if (!ICA.getFlags().approxFunc() || !RetTy->getScalarType()->isFloatTy())
+      return LT.first * CallCost;
+    // A TFU sequence runs faster than the call it replaces, however long it is.
+    InstructionCost Length =
+        getVortexTFUSequenceLength(ICA.getID(), ICA.getFlags());
+    if (CostKind != TTI::TCK_CodeSize)
+      Length = std::min(Length, CallCost - 1);
+    return LT.first * Length;
+  }
   case Intrinsic::sqrt: {
     auto LT = getTypeLegalizationCost(RetTy);
     if (ST->hasVInstructions() && LT.second.isVector()) {
@@ -2122,11 +2164,14 @@ InstructionCost RISCVTTIImpl::getArithmeticInstrCost(
     TTI::OperandValueInfo Op1Info, TTI::OperandValueInfo Op2Info,
     ArrayRef<const Value *> Args, const Instruction *CxtI) {
 
-  // XVortexTFU makes f32 fdiv custom; it is fdiv.s or a short rcp sequence,
-  // so cost it as the legal fdiv.s.
-  if (Opcode == Instruction::FDiv && Ty->isFloatTy() &&
-      ST->hasVendorXVortexTFU() && CostKind == TTI::TCK_RecipThroughput)
-    return getTypeLegalizationCost(Ty).first * 2;
+  // XVortexTFU makes f32 fdiv custom, also for the types that legalize to it.
+  // Cost it as the legal fdiv.s.
+  if (Opcode == Instruction::FDiv && ST->hasVendorXVortexTFU() &&
+      CostKind == TTI::TCK_RecipThroughput) {
+    auto LT = getTypeLegalizationCost(Ty);
+    if (LT.second == MVT::f32)
+      return LT.first * 2;
+  }
 
   // TODO: Handle more cost kinds.
   if (CostKind != TTI::TCK_RecipThroughput)
