@@ -986,6 +986,100 @@ define <2 x float> @div_v2f32_estimate(<2 x float> %a, <2 x float> %b) #0 {
   ret <2 x float> %r
 }
 
+; A vector 1/sqrt is scalarized too: each element is one rsqrt.
+define <2 x float> @rsqrt_v2f32_estimate(<2 x float> %x) #0 {
+; TFU32-LABEL: rsqrt_v2f32_estimate:
+; TFU32:       # %bb.0:
+; TFU32-NEXT:    fmv.x.w a0, fa1
+; TFU32-NEXT:    lui a1, 522240
+; TFU32-NEXT:    lui a2, 499712
+; TFU32-NEXT:    lui a3, 475136
+; TFU32-NEXT:    fmv.x.w a4, fa0
+; TFU32-NEXT:    and a0, a0, a1
+; TFU32-NEXT:    and a1, a4, a1
+; TFU32-NEXT:    snez a0, a0
+; TFU32-NEXT:    snez a1, a1
+; TFU32-NEXT:    addi a0, a0, -1
+; TFU32-NEXT:    addi a1, a1, -1
+; TFU32-NEXT:    and a4, a0, a2
+; TFU32-NEXT:    and a0, a0, a3
+; TFU32-NEXT:    and a2, a1, a2
+; TFU32-NEXT:    and a1, a1, a3
+; TFU32-NEXT:    lui a3, 260096
+; TFU32-NEXT:    xor a4, a4, a3
+; TFU32-NEXT:    xor a0, a0, a3
+; TFU32-NEXT:    xor a2, a2, a3
+; TFU32-NEXT:    xor a1, a1, a3
+; TFU32-NEXT:    fmv.w.x fa5, a4
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmv.w.x fa3, a2
+; TFU32-NEXT:    fmul.s fa4, fa1, fa4
+; TFU32-NEXT:    fmv.w.x fa2, a1
+; TFU32-NEXT:    fmul.s fa2, fa0, fa2
+; TFU32-NEXT:    vx_rsqrt.s fa4, fa4
+; TFU32-NEXT:    vx_rsqrt.s fa2, fa2
+; TFU32-NEXT:    fmul.s fa1, fa4, fa5
+; TFU32-NEXT:    fmul.s fa0, fa2, fa3
+; TFU32-NEXT:    ret
+;
+; TFU64-LABEL: rsqrt_v2f32_estimate:
+; TFU64:       # %bb.0:
+; TFU64-NEXT:    fmv.x.w a0, fa1
+; TFU64-NEXT:    lui a1, 522240
+; TFU64-NEXT:    lui a2, 499712
+; TFU64-NEXT:    lui a3, 475136
+; TFU64-NEXT:    fmv.x.w a4, fa0
+; TFU64-NEXT:    and a0, a0, a1
+; TFU64-NEXT:    and a1, a4, a1
+; TFU64-NEXT:    snez a0, a0
+; TFU64-NEXT:    snez a1, a1
+; TFU64-NEXT:    addi a0, a0, -1
+; TFU64-NEXT:    addi a1, a1, -1
+; TFU64-NEXT:    and a4, a0, a2
+; TFU64-NEXT:    and a0, a0, a3
+; TFU64-NEXT:    and a2, a1, a2
+; TFU64-NEXT:    and a1, a1, a3
+; TFU64-NEXT:    lui a3, 260096
+; TFU64-NEXT:    xor a4, a4, a3
+; TFU64-NEXT:    xor a0, a0, a3
+; TFU64-NEXT:    xor a2, a2, a3
+; TFU64-NEXT:    xor a1, a1, a3
+; TFU64-NEXT:    fmv.w.x fa5, a4
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmv.w.x fa3, a2
+; TFU64-NEXT:    fmul.s fa4, fa1, fa4
+; TFU64-NEXT:    fmv.w.x fa2, a1
+; TFU64-NEXT:    fmul.s fa2, fa0, fa2
+; TFU64-NEXT:    vx_rsqrt.s fa4, fa4
+; TFU64-NEXT:    vx_rsqrt.s fa2, fa2
+; TFU64-NEXT:    fmul.s fa1, fa4, fa5
+; TFU64-NEXT:    fmul.s fa0, fa2, fa3
+; TFU64-NEXT:    ret
+;
+; NOTFU32-LABEL: rsqrt_v2f32_estimate:
+; NOTFU32:       # %bb.0:
+; NOTFU32-NEXT:    fsqrt.s fa5, fa0
+; NOTFU32-NEXT:    fsqrt.s fa4, fa1
+; NOTFU32-NEXT:    lui a0, 260096
+; NOTFU32-NEXT:    fmv.w.x fa3, a0
+; NOTFU32-NEXT:    fdiv.s fa1, fa3, fa4
+; NOTFU32-NEXT:    fdiv.s fa0, fa3, fa5
+; NOTFU32-NEXT:    ret
+;
+; NOTFU64-LABEL: rsqrt_v2f32_estimate:
+; NOTFU64:       # %bb.0:
+; NOTFU64-NEXT:    fsqrt.s fa5, fa0
+; NOTFU64-NEXT:    fsqrt.s fa4, fa1
+; NOTFU64-NEXT:    lui a0, 260096
+; NOTFU64-NEXT:    fmv.w.x fa3, a0
+; NOTFU64-NEXT:    fdiv.s fa1, fa3, fa4
+; NOTFU64-NEXT:    fdiv.s fa0, fa3, fa5
+; NOTFU64-NEXT:    ret
+  %s = call fast <2 x float> @llvm.sqrt.v2f32(<2 x float> %x)
+  %r = fdiv fast <2 x float> <float 1.0, float 1.0>, %s
+  ret <2 x float> %r
+}
+
 ; A constrained (strictfp) sqrt keeps fsqrt.s.
 define float @sqrt_strict_afn(float %x) #3 {
 ; TFU32-LABEL: sqrt_strict_afn:
