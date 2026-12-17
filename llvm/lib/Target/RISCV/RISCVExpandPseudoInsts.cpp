@@ -251,8 +251,9 @@ bool RISCVExpandPseudo::expandCCOp(MachineBasicBlock &MBB,
   auto CC = static_cast<RISCVCC::CondCode>(MI.getOperand(3).getImm());
   CC = RISCVCC::getOppositeBranchCondition(CC);
 
-  llvm::errs() << "error: unimplemented divergent codegen found!\n";
-  std::abort();
+  // The branch below has no vx_split/vx_join.
+  if (STI->hasVendorXVortex())
+    report_fatal_error("XVortex cannot expand a conditional-move pseudo");
 
   // Insert branch instruction.
   BuildMI(MBB, MBBI, DL, TII->getBrCond(CC))
