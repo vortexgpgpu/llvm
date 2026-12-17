@@ -3476,6 +3476,64 @@ lowerVectorStrictFTRUNC_FCEIL_FFLOOR_FROUND(SDValue Op, SelectionDAG &DAG,
   return DAG.getMergeValues({Truncated, Chain}, DL);
 }
 
+// XVortex: round Src to an integral value with no branch. RISCVISD::FROUND
+// guards the conversion with a branch, and an FP select is a vx_split/vx_join
+// pair, so the result is picked between FP bit patterns with integer
+// operations. Src is returned as it is from MaxVal up, where it has no fraction
+// bits, and for infinities and NaN.
+static SDValue lowerXVortexFROUND(SDValue Src, SDValue MaxVal,
+                                  RISCVFPRndMode::RoundingMode FRM,
+                                  const SDLoc &DL, SelectionDAG &DAG,
+                                  const RISCVSubtarget &Subtarget) {
+  MVT VT = Src.getSimpleValueType();
+  MVT XLenVT = Subtarget.getXLenVT();
+  assert(VT.getSizeInBits() <= XLenVT.getSizeInBits() && "Unexpected FP type");
+
+  auto ToBits = [&](SDValue F) {
+    if (VT == MVT::f16)
+      return DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, XLenVT, F);
+    if (VT == MVT::f32 && Subtarget.is64Bit())
+      return DAG.getNode(RISCVISD::FMV_X_ANYEXTW_RV64, DL, XLenVT, F);
+    return DAG.getBitcast(XLenVT, F);
+  };
+  auto FromBits = [&](SDValue I) {
+    if (VT == MVT::f16)
+      return DAG.getNode(RISCVISD::FMV_H_X, DL, VT, I);
+    if (VT == MVT::f32 && Subtarget.is64Bit())
+      return DAG.getNode(RISCVISD::FMV_W_X_RV64, DL, VT, I);
+    return DAG.getBitcast(VT, I);
+  };
+
+  // Below MaxVal the integer fits, and converts back exactly. The sign of Src
+  // is restored for a result of zero.
+  unsigned CvtOpc = VT != MVT::f64 && Subtarget.is64Bit()
+                        ? RISCVISD::FCVT_W_RV64
+                        : RISCVISD::FCVT_X;
+  SDValue Int = DAG.getNode(CvtOpc, DL, XLenVT, Src,
+                            DAG.getTargetConstant(FRM, DL, XLenVT));
+  SDValue Rounded =
+      DAG.getNode(ISD::FCOPYSIGN, DL, VT,
+                  DAG.getNode(ISD::SINT_TO_FP, DL, VT, Int), Src);
+
+  // False for NaN.
+  SDValue InRange =
+      DAG.getSetCC(DL, XLenVT, DAG.getNode(ISD::FABS, DL, VT, Src), MaxVal,
+                   ISD::SETOLT);
+
+  SDValue RoundedBits = ToBits(Rounded);
+  SDValue SrcBits = ToBits(Src);
+  if (Subtarget.hasStdExtZicond())
+    return FromBits(DAG.getNode(
+        ISD::OR, DL, XLenVT,
+        DAG.getNode(RISCVISD::CZERO_EQZ, DL, XLenVT, RoundedBits, InRange),
+        DAG.getNode(RISCVISD::CZERO_NEZ, DL, XLenVT, SrcBits, InRange)));
+
+  SDValue Mask = DAG.getNegative(InRange, DL, XLenVT);
+  SDValue Diff = DAG.getNode(ISD::XOR, DL, XLenVT, RoundedBits, SrcBits);
+  return FromBits(DAG.getNode(ISD::XOR, DL, XLenVT, SrcBits,
+                              DAG.getNode(ISD::AND, DL, XLenVT, Diff, Mask)));
+}
+
 static SDValue
 lowerFTRUNC_FCEIL_FFLOOR_FROUND(SDValue Op, SelectionDAG &DAG,
                                 const RISCVSubtarget &Subtarget) {
@@ -3500,6 +3558,9 @@ lowerFTRUNC_FCEIL_FFLOOR_FROUND(SDValue Op, SelectionDAG &DAG,
   SDValue MaxValNode = DAG.getConstantFP(MaxVal, DL, VT);
 
   RISCVFPRndMode::RoundingMode FRM = matchRoundingOp(Op.getOpcode());
+  if (Subtarget.hasVendorXVortex())
+    return lowerXVortexFROUND(Src, MaxValNode, FRM, DL, DAG, Subtarget);
+
   return DAG.getNode(RISCVISD::FROUND, DL, VT, Src, MaxValNode,
                      DAG.getTargetConstant(FRM, DL, Subtarget.getXLenVT()));
 }
@@ -21055,6 +21116,10 @@ static MachineBasicBlock *emitVFROUND_NOEXCEPT_MASK(MachineInstr &MI,
 
 static MachineBasicBlock *emitFROUND(MachineInstr &MI, MachineBasicBlock *MBB,
                                      const RISCVSubtarget &Subtarget) {
+  // The branch below has no vx_split/vx_join.
+  assert(!Subtarget.hasVendorXVortex() &&
+         "XVortex lowers rounding without a branch");
+
   unsigned CmpOpc, F2IOpc, I2FOpc, FSGNJOpc, FSGNJXOpc;
   const TargetRegisterClass *RC;
   switch (MI.getOpcode()) {
@@ -21149,9 +21214,6 @@ static MachineBasicBlock *emitFROUND(MachineInstr &MI, MachineBasicBlock *MBB,
       BuildMI(MBB, DL, TII.get(CmpOpc), CmpReg).addReg(FabsReg).addReg(MaxReg);
   if (MI.getFlag(MachineInstr::MIFlag::NoFPExcept))
     MIB->setFlag(MachineInstr::MIFlag::NoFPExcept);
-
-  llvm::errs() << "error: unimplemented divergent codegen found!\n";
-  std::abort();
 
   // Insert branch.
   BuildMI(MBB, DL, TII.get(RISCV::BEQ))
