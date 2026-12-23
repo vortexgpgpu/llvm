@@ -39,6 +39,20 @@ using namespace llvm;
 #define GEN_CHECK_COMPRESS_INSTR
 #include "RISCVGenCompressInstEmitter.inc"
 
+static bool namesWindowedReg(const MachineInstr &MI) {
+  return any_of(MI.operands(), [](const MachineOperand &MO) {
+    return MO.isReg() && MO.getReg().isPhysical() &&
+           RISCVRVC::isWindowedReg(MO.getReg());
+  });
+}
+
+// Whether MI is emitted compressed: RISCVRVC::compress keeps the Vortex
+// window registers in 32-bit encodings.
+static bool isEmittedCompressed(const MachineInstr &MI,
+                                const RISCVSubtarget &STI) {
+  return !namesWindowedReg(MI) && isCompressibleInst(MI, STI);
+}
+
 #define GET_INSTRINFO_CTOR_DTOR
 #define GET_INSTRINFO_NAMED_OPS
 #include "RISCVGenInstrInfo.inc"
@@ -1727,7 +1741,7 @@ unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     MachineMemOperand *MMO = *(MI.memoperands_begin());
     if (STI.hasStdExtZihintntl() && MMO->isNonTemporal()) {
       if (STI.hasStdExtCOrZca() && STI.enableRVCHintInstrs()) {
-        if (isCompressibleInst(MI, STI))
+        if (isEmittedCompressed(MI, STI))
           return 4; // c.ntl.all + c.load/c.store
         return 6;   // c.ntl.all + load/store
       }
@@ -1739,15 +1753,16 @@ unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     return getInstBundleLength(MI);
 
   if (MI.getParent() && MI.getParent()->getParent()) {
-    if (isCompressibleInst(MI, STI))
+    if (isEmittedCompressed(MI, STI))
       return 2;
   }
 
   switch (Opcode) {
   case RISCV::PseudoMV_FPR16INX:
   case RISCV::PseudoMV_FPR32INX:
-    // MV is always compressible to either c.mv or c.li rd, 0.
-    return STI.hasStdExtCOrZca() ? 2 : 4;
+    // MV is always compressible to either c.mv or c.li rd, 0, unless it
+    // names a Vortex window register.
+    return STI.hasStdExtCOrZca() && !namesWindowedReg(MI) ? 2 : 4;
   case TargetOpcode::STACKMAP:
     // The upper bound for a stackmap intrinsic is the full length of its shadow
     return StackMapOpers(&MI).getNumPatchBytes();

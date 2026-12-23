@@ -137,8 +137,20 @@ parseFeatureBits(bool IsRV64, const FeatureBitset &FeatureBits) {
 #define GEN_COMPRESS_INSTR
 #include "RISCVGenCompressInstEmitter.inc"
 
+bool RISCVRVC::isWindowedReg(MCRegister Reg) {
+  return (Reg >= RISCV::X32 && Reg <= RISCV::X255) ||
+         (Reg >= RISCV::X32_W && Reg <= RISCV::X255_W) ||
+         (Reg >= RISCV::X32_H && Reg <= RISCV::X255_H);
+}
+
 bool RISCVRVC::compress(MCInst &OutInst, const MCInst &MI,
                         const MCSubtargetInfo &STI) {
+  // A compressed register field holds 5 bits, and 0 there selects another
+  // instruction (c.mv rd, x0 is c.jr rd), so x32, x64, ... would change the
+  // instruction. Vortex window registers stay in 32-bit encodings.
+  for (const MCOperand &MO : MI)
+    if (MO.isReg() && isWindowedReg(MO.getReg()))
+      return false;
   return compressInst(OutInst, MI, STI);
 }
 

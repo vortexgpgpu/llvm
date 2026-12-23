@@ -541,6 +541,8 @@ parseFeatureBits(bool IsRV64, const FeatureBitset &FeatureBits);
 } // namespace RISCVFeatures
 
 namespace RISCVRVC {
+// x32..x255 (and their f16/f32 views): Vortex window registers.
+bool isWindowedReg(MCRegister Reg);
 bool compress(MCInst &OutInst, const MCInst &MI, const MCSubtargetInfo &STI);
 bool uncompress(MCInst &OutInst, const MCInst &MI, const MCSubtargetInfo &STI);
 } // namespace RISCVRVC

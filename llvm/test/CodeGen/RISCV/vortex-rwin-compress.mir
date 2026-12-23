@@ -1,0 +1,29 @@
+# RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window \
+# RUN:   -show-mc-encoding %s -o - | FileCheck %s
+
+# A compressed register field holds 5 bits, and a zero there selects another
+# instruction: `c.mv a0, x0` is `c.jr a0`. An instruction that names a window
+# register keeps its 32-bit encoding; the others are still compressed.
+
+# CHECK-LABEL: comp:
+# CHECK:      mv a0, x32  # encoding: [0x13,0x05,0x00,0x00]
+# CHECK:      mv x32, a1  # encoding: [0x13,0x80,0x05,0x00]
+# CHECK:      add x40, x40, x41  # encoding: [0x33,0x04,0x94,0x00]
+# CHECK:      mv a2, a1  # encoding: [0x2e,0x86]
+
+--- |
+  define void @comp() { ret void }
+...
+---
+name: comp
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x11, $x32, $x40, $x41
+    $x10 = ADDI $x32, 0
+    $x32 = ADDI $x11, 0
+    $x40 = ADD $x40, $x41
+    $x12 = ADDI $x11, 0
+    PseudoRET implicit $x10, implicit $x12, implicit $x32, implicit $x40
+...
