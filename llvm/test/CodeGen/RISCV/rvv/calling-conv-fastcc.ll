@@ -746,11 +746,11 @@ define fastcc <vscale x 16 x i32> @pass_vector_arg_indirect_stack_no_gpr(<vscale
 ; RV32-NEXT:    li t3, 8
 ; RV32-NEXT:    li t4, 9
 ; RV32-NEXT:    li t5, 10
-; RV32-NEXT:    li t6, 11
 ; RV32-NEXT:    vs8r.v v8, (a0)
+; RV32-NEXT:    li t6, 11
 ; RV32-NEXT:    sw a0, 0(sp)
-; RV32-NEXT:    li a0, 0
 ; RV32-NEXT:    vmv.v.i v16, 0
+; RV32-NEXT:    li a0, 0
 ; RV32-NEXT:    call vector_arg_indirect_stack_no_gpr
 ; RV32-NEXT:    addi sp, sp, 16
 ; RV32-NEXT:    addi sp, s0, -80
@@ -796,11 +796,11 @@ define fastcc <vscale x 16 x i32> @pass_vector_arg_indirect_stack_no_gpr(<vscale
 ; RV64-NEXT:    li t3, 8
 ; RV64-NEXT:    li t4, 9
 ; RV64-NEXT:    li t5, 10
-; RV64-NEXT:    li t6, 11
 ; RV64-NEXT:    vs8r.v v8, (a0)
+; RV64-NEXT:    li t6, 11
 ; RV64-NEXT:    sd a0, 0(sp)
-; RV64-NEXT:    li a0, 0
 ; RV64-NEXT:    vmv.v.i v16, 0
+; RV64-NEXT:    li a0, 0
 ; RV64-NEXT:    call vector_arg_indirect_stack_no_gpr
 ; RV64-NEXT:    addi sp, sp, 16
 ; RV64-NEXT:    addi sp, s0, -96
