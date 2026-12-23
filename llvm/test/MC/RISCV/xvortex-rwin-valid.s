@@ -25,12 +25,13 @@ vx_rwin 0, 0, 0, 0
 # CHECK-ASM-SAME: encoding: [0x33,0x84,0xa4,0x00]
 add x40, x41, x42
 
-# They are never compressed: c.mv t0, x0 would be c.jr t0.
+# They are compressed only where the expansion gives back the same registers
+# (xvortex-rwin-compress.s): c.mv t0, x0 would be c.jr t0.
 # CHECK-C: mv t0, x32
 # CHECK-C-SAME: encoding: [0x93,0x02,0x00,0x00]
 mv t0, x32
 # CHECK-C: add x40, x40, x41
-# CHECK-C-SAME: encoding: [0x33,0x04,0x94,0x00]
+# CHECK-C-SAME: encoding: [0x26,0x94]
 add x40, x40, x41
 # CHECK-C: mv t0, t1
 # CHECK-C-SAME: encoding: [0x9a,0x82]

@@ -143,14 +143,91 @@ bool RISCVRVC::isWindowedReg(MCRegister Reg) {
          (Reg >= RISCV::X32_H && Reg <= RISCV::X255_H);
 }
 
+// The register of the same kind (x, f32 or f16 view) that a window register's
+// low 5 bits name in window 0.
+static MCRegister windowZeroAlias(MCRegister Reg) {
+  static_assert(RISCV::X31 == RISCV::X0 + 31 && RISCV::X255 == RISCV::X32 + 223 &&
+                    RISCV::X31_W == RISCV::X0_W + 31 &&
+                    RISCV::X255_W == RISCV::X32_W + 223 &&
+                    RISCV::X31_H == RISCV::X0_H + 31 &&
+                    RISCV::X255_H == RISCV::X32_H + 223,
+                "x registers are numbered in order");
+  if (Reg >= RISCV::X32 && Reg <= RISCV::X255)
+    return RISCV::X0 + (Reg - RISCV::X32) % 32;
+  if (Reg >= RISCV::X32_W && Reg <= RISCV::X255_W)
+    return RISCV::X0_W + (Reg - RISCV::X32_W) % 32;
+  if (Reg >= RISCV::X32_H && Reg <= RISCV::X255_H)
+    return RISCV::X0_H + (Reg - RISCV::X32_H) % 32;
+  return Reg;
+}
+
+static bool sameInst(const MCInst &A, const MCInst &B) {
+  if (A.getOpcode() != B.getOpcode() || A.getNumOperands() != B.getNumOperands())
+    return false;
+  for (unsigned I = 0, E = A.getNumOperands(); I < E; ++I) {
+    const MCOperand &X = A.getOperand(I), &Y = B.getOperand(I);
+    if (X.isReg() != Y.isReg() || X.isImm() != Y.isImm() ||
+        (X.isReg() && X.getReg() != Y.getReg()) ||
+        (X.isImm() && X.getImm() != Y.getImm()) || (!X.isReg() && !X.isImm()))
+      return false;
+  }
+  return true;
+}
+
+static MCInst inWindowZero(const MCInst &MI) {
+  MCInst Low = MI;
+  for (MCOperand &MO : Low)
+    if (MO.isReg())
+      MO.setReg(windowZeroAlias(MO.getReg()));
+  return Low;
+}
+
+// The hardware expands a compressed instruction from its 16 bits, where a
+// register field holds the low bits of the register (5, or 3 for x8..x15),
+// and only then applies the register windows, which the window placement
+// chose field by field for the 32-bit form. An instruction that names a
+// window register is compressed only when that gives back the same registers:
+//  - its expansion is the instruction itself, operand for operand, so each
+//    register stays in the field its window was chosen for (not `mv` as
+//    `addi rd, rs, 0`, which c.mv expands to `add rd, x0, rs`, nor an `add`
+//    the compressor commuted);
+//  - with each register cut to the low 5 bits the encoding holds, it still
+//    compresses to the same instruction: field 0 or 2 can select another one
+//    (`c.mv rd, x0` is `c.jr rd`, `c.lui x2` is `c.addi16sp`, `c.addi x0` a
+//    hint), and the 3-bit forms only take x8..x15.
+// Operands other than registers and immediates (symbols, labels) keep the
+// 32-bit form; getInstSizeInBytes decides the same way.
+static bool compressWindowed(MCInst &OutInst, const MCInst &MI,
+                             const MCSubtargetInfo &STI) {
+  for (const MCOperand &MO : MI)
+    if (!MO.isReg() && !MO.isImm())
+      return false;
+  MCInst C, U, CLow;
+  if (!compressInst(C, MI, STI) || !uncompressInst(U, C, STI))
+    return false;
+  // The tables expand c.mv to `addi rd, rs, 0`; the hardware, as the
+  // specification, to `add rd, x0, rs2`.
+  if (C.getOpcode() == RISCV::C_MV) {
+    U = MCInst();
+    U.setOpcode(RISCV::ADD);
+    U.addOperand(C.getOperand(0));
+    U.addOperand(MCOperand::createReg(RISCV::X0));
+    U.addOperand(C.getOperand(1));
+  }
+  if (!sameInst(U, MI))
+    return false;
+  if (!compressInst(CLow, inWindowZero(MI), STI) ||
+      !sameInst(CLow, inWindowZero(C)))
+    return false;
+  OutInst = C;
+  return true;
+}
+
 bool RISCVRVC::compress(MCInst &OutInst, const MCInst &MI,
                         const MCSubtargetInfo &STI) {
-  // A compressed register field holds 5 bits, and 0 there selects another
-  // instruction (c.mv rd, x0 is c.jr rd), so x32, x64, ... would change the
-  // instruction. Vortex window registers stay in 32-bit encodings.
   for (const MCOperand &MO : MI)
     if (MO.isReg() && isWindowedReg(MO.getReg()))
-      return false;
+      return compressWindowed(OutInst, MI, STI);
   return compressInst(OutInst, MI, STI);
 }
 

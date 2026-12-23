@@ -46,11 +46,27 @@ static bool namesWindowedReg(const MachineInstr &MI) {
   });
 }
 
-// Whether MI is emitted compressed: RISCVRVC::compress keeps the Vortex
-// window registers in 32-bit encodings.
+// Whether MI is emitted compressed. With a Vortex window register, the
+// compressor itself decides (RISCVRVC::compress): MI is lowered as the
+// AsmPrinter lowers it, and anything but registers and immediates stays in
+// the 32-bit form there too.
 static bool isEmittedCompressed(const MachineInstr &MI,
                                 const RISCVSubtarget &STI) {
-  return !namesWindowedReg(MI) && isCompressibleInst(MI, STI);
+  if (!namesWindowedReg(MI))
+    return isCompressibleInst(MI, STI);
+  MCInst In, Out;
+  In.setOpcode(MI.getOpcode());
+  for (const MachineOperand &MO : MI.operands()) {
+    if (MO.isReg() && MO.isImplicit())
+      continue;
+    if (MO.isReg())
+      In.addOperand(MCOperand::createReg(MO.getReg()));
+    else if (MO.isImm())
+      In.addOperand(MCOperand::createImm(MO.getImm()));
+    else
+      return false;
+  }
+  return RISCVRVC::compress(Out, In, STI);
 }
 
 #define GET_INSTRINFO_CTOR_DTOR
