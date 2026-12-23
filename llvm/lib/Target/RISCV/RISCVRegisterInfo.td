@@ -492,6 +492,7 @@ def GPRF16 : RISCVRegisterClass<[f16], 16, (add (sequence "X%u_H", 10, 17),
 def GPRF16C : RISCVRegisterClass<[f16], 16, (add (sequence "X%u_H", 10, 15),
                                                  (sequence "X%u_H", 8, 9))>;
 def GPRF16NoX0 : RISCVRegisterClass<[f16], 16, (sub GPRF16, X0_H)>;
+def GPRF16LoNoX0 : RISCVRegisterClass<[f16], 16, (sub GPRF16NoX0, (sequence "X%u_H", 32, 255))>;
 
 // With register windows, FP values (Zfinx) fill the windowed registers from
 // x32 up, leaving x0..x31 to addresses and counters, so the operands of an FP

@@ -22674,7 +22674,7 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
       if (VT.isVector())
         break;
       if (VT == MVT::f16 && Subtarget.hasStdExtZhinxmin())
-        return std::make_pair(0U, &RISCV::GPRF16NoX0RegClass);
+        return std::make_pair(0U, &RISCV::GPRF16LoNoX0RegClass);
       if (VT == MVT::f32 && Subtarget.hasStdExtZfinx())
         return std::make_pair(0U, &RISCV::GPRF32LoNoX0RegClass);
       if (VT == MVT::f64 && Subtarget.hasStdExtZdinx() && !Subtarget.is64Bit())
@@ -22685,7 +22685,7 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
         if (Subtarget.hasStdExtZfhmin())
           return std::make_pair(0U, &RISCV::FPR16RegClass);
         if (Subtarget.hasStdExtZhinxmin())
-          return std::make_pair(0U, &RISCV::GPRF16NoX0RegClass);
+          return std::make_pair(0U, &RISCV::GPRF16LoNoX0RegClass);
       } else if (VT == MVT::f32) {
         if (Subtarget.hasStdExtF())
           return std::make_pair(0U, &RISCV::FPR32RegClass);
@@ -22935,6 +22935,11 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
 
   std::pair<Register, const TargetRegisterClass *> Res =
       TargetLowering::getRegForInlineAsmConstraint(TRI, Constraint, VT);
+
+  // x32 and up name Vortex window registers: only those the windows reach.
+  if (Res.first.isPhysical() && RISCVRVC::isWindowedReg(Res.first) &&
+      TRI->getEncodingValue(Res.first) >= RISCV::getVortexMaxRegs(Subtarget))
+    return std::make_pair(0U, nullptr);
 
   // If we picked one of the Zfinx register classes, remap it to the GPR class.
   // FIXME: When Zfinx is supported in CodeGen this will need to take the
@@ -24247,8 +24252,16 @@ void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
     MachineRegisterInfo &MRI = MF.getRegInfo();
     for (MachineBasicBlock &MBB : MF)
       for (MachineInstr &MI : MBB) {
-        if (MI.isInlineAsm() ||
-            !(isWarpParkingPoint(MI) || MI.isCall() || MI.isIndirectBranch()))
+        // Inline asm text is assembled in window zero: keep the integer
+        // operands it may print (a memory operand's base, say) in x0..x31.
+        // Registers bound by name stay where they are.
+        if (MI.isInlineAsm()) {
+          for (MachineOperand &MO : MI.explicit_operands())
+            if (MO.isReg() && MO.getReg().isVirtual())
+              MRI.constrainRegClass(MO.getReg(), &RISCV::GPRLoRegClass);
+          continue;
+        }
+        if (!(isWarpParkingPoint(MI) || MI.isCall() || MI.isIndirectBranch()))
           continue;
         for (MachineOperand &MO : MI.explicit_operands())
           if (MO.isReg() && MO.getReg().isVirtual() &&

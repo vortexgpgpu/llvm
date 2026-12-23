@@ -361,6 +361,18 @@ bool RISCVAsmPrinter::PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
     return false;
 
   const MachineOperand &MO = MI->getOperand(OpNo);
+  // Inline asm runs with the Vortex register windows zero, so a register above
+  // x31 written into its text would be assembled as another register.
+  if (MO.isReg() && MO.getReg().isPhysical() &&
+      STI->getRegisterInfo()->getEncodingValue(MO.getReg()) >= 32) {
+    MI->emitInlineAsmError(
+        Twine("inline asm text names ") +
+        RISCVInstPrinter::getRegisterName(MO.getReg()) +
+        ", which only a register window reaches; the text may name x0 to x31 "
+        "only (bind such a register to an operand the text does not print)");
+    OS << RISCVInstPrinter::getRegisterName(MO.getReg());
+    return false;
+  }
   if (ExtraCode && ExtraCode[0]) {
     if (ExtraCode[1] != 0)
       return true; // Unknown modifier.
@@ -441,6 +453,13 @@ bool RISCVAsmPrinter::PrintAsmMemoryOperand(const MachineInstr *MI,
   // RISCVDAGToDAGISel::SelectInlineAsmMemoryOperand).
   if (!AddrReg.isReg())
     return true;
+  if (AddrReg.getReg().isPhysical() &&
+      STI->getRegisterInfo()->getEncodingValue(AddrReg.getReg()) >= 32) {
+    MI->emitInlineAsmError(
+        Twine("inline asm memory operand is based on ") +
+        RISCVInstPrinter::getRegisterName(AddrReg.getReg()) +
+        ", which only a register window reaches");
+  }
   if (!Offset.isImm() && !Offset.isGlobal() && !Offset.isBlockAddress() &&
       !Offset.isMCSymbol())
     return true;
