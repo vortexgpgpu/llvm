@@ -227,8 +227,10 @@ let RegAltNameIndices = [ABIRegAltName] in {
     def X#I#_H : RISCVRegHi<I, "x"#I, ["x"#I]>;
     let SubRegIndices = [sub_16] in
     def X#I#_W : RISCVRegHiWithSubRegs<I, "x"#I, [!cast<Register>("X"#I#"_H")], ["x"#I]>;
+    // DWARF numbers 3072-4095 are the psABI's custom-extension range.
     let SubRegIndices = [sub_32] in
-    def X#I : RISCVRegHiWithSubRegs<I, "x"#I, [!cast<Register>("X"#I#"_W")], ["x"#I]>;
+    def X#I : RISCVRegHiWithSubRegs<I, "x"#I, [!cast<Register>("X"#I#"_W")], ["x"#I]>,
+              DwarfRegNum<[!add(3072, I)]>;
   }
 }
 
