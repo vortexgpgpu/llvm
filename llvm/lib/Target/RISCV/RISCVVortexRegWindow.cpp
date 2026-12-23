@@ -47,6 +47,7 @@
 #include "RISCV.h"
 #include "RISCVInstrInfo.h"
 #include "RISCVSubtarget.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
@@ -813,22 +814,87 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
   // Fetch parity: with entries and exits fixed, replan every block in layout
   // order from the parity of its first slot. A block keeps the exit state its
   // successors were planned from; an unknown exit may become any state.
+  // The branch relaxation after this pass turns a conditional branch that the
+  // inserted writes put out of reach into an inverted branch over a jump, 4
+  // bytes more, which shifts every slot after it: count those too.
   if (FetchParity && fetchParityKnown(MF)) {
     MF.ensureAlignment(Align(8));
-    unsigned Slot = 0; // parity of the next 4-byte slot from the function start
-    for (MachineBasicBlock &MBB : MF) {
-      if (MBB.getAlignment() >= Align(8))
-        Slot = 0;
-      auto It = Plans.find(&MBB);
-      if (It != Plans.end()) {
-        unsigned X = Exit[&MBB];
-        It->second = planBlock(Reqs[&MBB], Entry[&MBB], X, Slot,
-                               /*ForceExit=*/X != NS);
-        Slot ^= (It->second.Inserts.size() + It->second.Prefixes.size()) & 1;
-      }
+    DenseMap<const MachineBasicBlock *, unsigned> Size, Grow;
+    for (const MachineBasicBlock &MBB : MF) {
+      unsigned B = 0;
       for (const MachineInstr &MI : MBB)
-        Slot ^= (TII->getInstSizeInBytes(MI) / 4) & 1;
+        B += TII->getInstSizeInBytes(MI);
+      Size[&MBB] = B;
     }
+    auto Ops = [&](const MachineBasicBlock &MBB) -> unsigned {
+      auto It = Plans.find(&MBB);
+      return It == Plans.end()
+                 ? 0
+                 : It->second.Inserts.size() + It->second.Prefixes.size();
+    };
+    // Grows the blocks whose branches will not reach with the planned writes
+    // in; true if any grew. Like the relaxation, a block never shrinks back.
+    auto Relax = [&]() {
+      bool Grew = false;
+      for (unsigned Round = 0; Round < 8; ++Round) {
+        DenseMap<const MachineBasicBlock *, uint64_t> Start;
+        uint64_t Off = 0;
+        for (const MachineBasicBlock &MBB : MF) {
+          Off = alignTo(Off, MBB.getAlignment());
+          Start[&MBB] = Off;
+          Off += Size[&MBB] + 4 * Ops(MBB) + Grow.lookup(&MBB);
+        }
+        bool Changed = false;
+        for (MachineBasicBlock &MBB : MF) {
+          uint64_t End = Start[&MBB] + Size[&MBB] + 4 * Ops(MBB);
+          unsigned G = 0;
+          for (MachineInstr &MI : MBB.terminators()) {
+            switch (MI.getOpcode()) {
+            case RISCV::BEQ:
+            case RISCV::BNE:
+            case RISCV::BLT:
+            case RISCV::BGE:
+            case RISCV::BLTU:
+            case RISCV::BGEU:
+              break;
+            default:
+              continue;
+            }
+            MachineBasicBlock *Dest = TII->getBranchDestBlock(MI);
+            int64_t Disp = int64_t(Start[Dest]) - int64_t(End);
+            if (!TII->isBranchOffsetInRange(MI.getOpcode(), Disp))
+              G += 4;
+          }
+          if (G > Grow.lookup(&MBB)) {
+            Grow[&MBB] = G;
+            Changed = Grew = true;
+          }
+        }
+        if (!Changed)
+          break;
+      }
+      return Grew;
+    };
+    // Replan every block in layout order from the parity of its first slot.
+    auto Replan = [&]() {
+      unsigned Slot = 0; // parity of the next 4-byte slot from the start
+      for (MachineBasicBlock &MBB : MF) {
+        if (MBB.getAlignment() >= Align(8))
+          Slot = 0;
+        auto It = Plans.find(&MBB);
+        if (It != Plans.end()) {
+          unsigned X = Exit[&MBB];
+          It->second = planBlock(Reqs[&MBB], Entry[&MBB], X, Slot,
+                                 /*ForceExit=*/X != NS);
+          Slot ^= Ops(MBB) & 1;
+        }
+        Slot ^= ((Size[&MBB] + Grow.lookup(&MBB)) / 4) & 1;
+      }
+    };
+    Relax();
+    Replan();
+    if (Relax())
+      Replan();
   }
 
   bool Modified = false;
