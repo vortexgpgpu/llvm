@@ -13,8 +13,10 @@
 #include "RISCVRegisterInfo.h"
 #include "RISCV.h"
 #include "RISCVSubtarget.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/BinaryFormat/Dwarf.h"
+#include "llvm/CodeGen/LiveRegMatrix.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
@@ -38,6 +40,16 @@ static cl::opt<bool>
                          cl::init(false),
                          cl::desc("Disable two address hints for register "
                                   "allocation"));
+
+// The Vortex register file is banked by the low bits of the register number
+// (VX_CFG_NUM_GPR_BANKS, 4 by default), and each bank serves one operand per
+// cycle, so two source operands of an instruction in one bank cost the
+// operand collector an extra pass.
+static cl::opt<unsigned> VortexGPRBanks(
+    "riscv-vortex-gpr-banks", cl::Hidden, cl::init(4),
+    cl::desc("Register file banks of the Vortex target (register number "
+             "modulo the count); allocation keeps the source operands of an "
+             "instruction in different banks. 0 or 1 turns this off"));
 
 static_assert(RISCV::X1 == RISCV::X0 + 1, "Register list not consecutive");
 static_assert(RISCV::X31 == RISCV::X0 + 31, "Register list not consecutive");
@@ -1197,5 +1209,79 @@ bool RISCVRegisterInfo::getRegAllocationHints(
     if (TwoAddrHints.count(OrderReg))
       Hints.push_back(OrderReg);
 
+  if (Subtarget.hasVendorXVortex())
+    addVortexBankHints(VirtReg, Order, Hints, MF, VRM, Matrix);
+
   return BaseImplRetVal;
+}
+
+// Vortex register-file banks: rank the allocation order by how many source
+// operands, already assigned, VirtReg would share a bank with in the
+// instructions that read it (a block that loops on itself weighs 8x), and hint
+// the order sorted by that cost after the copy and two-address hints. The sort
+// is stable and keeps each 32-register block in its place, so among equal
+// costs the order is unchanged and a value never moves to another register
+// window to avoid a conflict. A callee-saved register nothing uses yet is left
+// out, so the ranking adds no save and restore.
+void RISCVRegisterInfo::addVortexBankHints(
+    Register VirtReg, ArrayRef<MCPhysReg> Order,
+    SmallVectorImpl<MCPhysReg> &Hints, const MachineFunction &MF,
+    const VirtRegMap *VRM, const LiveRegMatrix *Matrix) const {
+  unsigned NumBanks = VortexGPRBanks;
+  if (NumBanks < 2 || Order.empty())
+    return;
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
+
+  SmallVector<unsigned, 8> BankCost(NumBanks, 0);
+  bool AnyCost = false;
+  SmallPtrSet<const MachineInstr *, 16> Seen;
+  for (const MachineInstr &MI : MRI.reg_nodbg_instructions(VirtReg)) {
+    if (MI.isCopy() || !Seen.insert(&MI).second ||
+        !MI.readsVirtualRegister(VirtReg))
+      continue;
+    const MachineBasicBlock *MBB = MI.getParent();
+    unsigned Weight = MBB->isSuccessor(MBB) ? 8 : 1;
+    for (const MachineOperand &MO : MI.operands()) {
+      if (!MO.isReg() || !MO.isUse() || MO.isImplicit() || MO.isUndef())
+        continue;
+      Register Reg = MO.getReg();
+      if (!Reg || Reg == VirtReg)
+        continue;
+      MCRegister PhysReg = Reg.isPhysical() ? Reg.asMCReg()
+                           : VRM            ? VRM->getPhys(Reg)
+                                            : MCRegister();
+      if (!PhysReg || MRI.isConstantPhysReg(PhysReg))
+        continue;
+      BankCost[getEncodingValue(PhysReg) % NumBanks] += Weight;
+      AnyCost = true;
+    }
+  }
+  if (!AnyCost || *llvm::min_element(BankCost) == *llvm::max_element(BankCost))
+    return;
+
+  // Each 32-register block keeps its place in the order.
+  SmallDenseMap<unsigned, unsigned, 8> BlockRank;
+  for (MCPhysReg Reg : Order)
+    BlockRank.try_emplace(getEncodingValue(Reg) / 32, BlockRank.size());
+  const MCPhysReg *CSRs = MRI.getCalleeSavedRegs();
+  auto IsUnusedCSR = [&](MCPhysReg Reg) {
+    if (!Matrix || !CSRs)
+      return false;
+    for (unsigned I = 0; CSRs[I]; ++I)
+      if (regsOverlap(CSRs[I], Reg))
+        return !Matrix->isPhysRegUsed(Reg);
+    return false;
+  };
+  auto Key = [&](MCPhysReg Reg) {
+    unsigned Enc = getEncodingValue(Reg);
+    return std::make_pair(BlockRank.lookup(Enc / 32), BankCost[Enc % NumBanks]);
+  };
+  SmallVector<MCPhysReg, 32> Ranked;
+  for (MCPhysReg Reg : Order)
+    if (!is_contained(Hints, Reg) && !MRI.isReserved(Reg) && !IsUnusedCSR(Reg))
+      Ranked.push_back(Reg);
+  llvm::stable_sort(Ranked, [&](MCPhysReg A, MCPhysReg B) {
+    return Key(A) < Key(B);
+  });
+  Hints.append(Ranked.begin(), Ranked.end());
 }

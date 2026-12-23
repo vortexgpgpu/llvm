@@ -29,7 +29,7 @@ define void @far_objects(<4 x float> %v, <4 x float> %w, <2 x float> %x) {
 ; CHECK-NEXT:    fmv.s ft3, fa3
 ; CHECK-NEXT:    lui a2, 1
 ; CHECK-NEXT:    addi a2, a2, 12
-; CHECK-NEXT:    add a2, sp, a2
+; CHECK-NEXT:    add a3, sp, a2
 ; CHECK-NEXT:    fmv.s ft10, fa6
 ; CHECK-NEXT:    fmv.s ft2, fa2
 ; CHECK-NEXT:    fmv.w.x fa3, a1
@@ -44,8 +44,8 @@ define void @far_objects(<4 x float> %v, <4 x float> %w, <2 x float> %x) {
 ; CHECK-NEXT:    add a0, sp, a0
 ; CHECK-NEXT:    vx_fsw.q ft0, 48(a0)
 ; CHECK-NEXT:    fmv.s ft8, fa4
-; CHECK-NEXT:    vx_fsw.q ft8, 16(a2)
-; CHECK-NEXT:    vx_fsw.q ft0, 0(a2)
+; CHECK-NEXT:    vx_fsw.q ft8, 16(a3)
+; CHECK-NEXT:    vx_fsw.q ft0, 0(a3)
 ; CHECK-NEXT:    vx_fsw.d fa2, 0(a1)
 ; CHECK-NEXT:    addi a0, sp, 12
 ; CHECK-NEXT:    lui a1, 1

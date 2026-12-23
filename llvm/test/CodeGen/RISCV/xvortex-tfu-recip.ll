@@ -78,11 +78,11 @@ define float @div_estimate(float %a, float %b) #0 {
 ; TFU32-NEXT:    lui a2, 260096
 ; TFU32-NEXT:    xor a1, a1, a2
 ; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa5, a0
-; TFU32-NEXT:    fmul.s fa4, fa1, fa5
-; TFU32-NEXT:    vx_rcp.s fa4, fa4
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
-; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmul.s fa5, fa1, fa4
+; TFU32-NEXT:    vx_rcp.s fa5, fa5
+; TFU32-NEXT:    fmul.s fa5, fa0, fa5
+; TFU32-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: div_estimate:
@@ -103,11 +103,11 @@ define float @div_estimate(float %a, float %b) #0 {
 ; TFU64-NEXT:    lui a2, 260096
 ; TFU64-NEXT:    xor a1, a1, a2
 ; TFU64-NEXT:    xor a0, a1, a0
-; TFU64-NEXT:    fmv.w.x fa5, a0
-; TFU64-NEXT:    fmul.s fa4, fa1, fa5
-; TFU64-NEXT:    vx_rcp.s fa4, fa4
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
-; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmul.s fa5, fa1, fa4
+; TFU64-NEXT:    vx_rcp.s fa5, fa5
+; TFU64-NEXT:    fmul.s fa5, fa0, fa5
+; TFU64-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: div_estimate:
@@ -142,11 +142,11 @@ define float @div_estimate_flush(float %a, float %b) #1 {
 ; TFU32-NEXT:    lui a2, 260096
 ; TFU32-NEXT:    xor a1, a1, a2
 ; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa5, a0
-; TFU32-NEXT:    fmul.s fa4, fa1, fa5
-; TFU32-NEXT:    vx_rcp.s fa4, fa4
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
-; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmul.s fa5, fa1, fa4
+; TFU32-NEXT:    vx_rcp.s fa5, fa5
+; TFU32-NEXT:    fmul.s fa5, fa0, fa5
+; TFU32-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: div_estimate_flush:
@@ -167,11 +167,11 @@ define float @div_estimate_flush(float %a, float %b) #1 {
 ; TFU64-NEXT:    lui a2, 260096
 ; TFU64-NEXT:    xor a1, a1, a2
 ; TFU64-NEXT:    xor a0, a1, a0
-; TFU64-NEXT:    fmv.w.x fa5, a0
-; TFU64-NEXT:    fmul.s fa4, fa1, fa5
-; TFU64-NEXT:    vx_rcp.s fa4, fa4
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
-; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmul.s fa5, fa1, fa4
+; TFU64-NEXT:    vx_rcp.s fa5, fa5
+; TFU64-NEXT:    fmul.s fa5, fa0, fa5
+; TFU64-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: div_estimate_flush:
@@ -404,8 +404,8 @@ define float @rsqrt_estimate(float %x) #0 {
 ; TFU32-NEXT:    xor a2, a2, a1
 ; TFU32-NEXT:    xor a0, a0, a1
 ; TFU32-NEXT:    fmv.w.x fa5, a2
-; TFU32-NEXT:    fmv.w.x fa4, a0
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
+; TFU32-NEXT:    fmv.w.x fa3, a0
+; TFU32-NEXT:    fmul.s fa4, fa0, fa3
 ; TFU32-NEXT:    vx_rsqrt.s fa4, fa4
 ; TFU32-NEXT:    fmul.s fa0, fa4, fa5
 ; TFU32-NEXT:    ret
@@ -425,8 +425,8 @@ define float @rsqrt_estimate(float %x) #0 {
 ; TFU64-NEXT:    xor a2, a2, a1
 ; TFU64-NEXT:    xor a0, a0, a1
 ; TFU64-NEXT:    fmv.w.x fa5, a2
-; TFU64-NEXT:    fmv.w.x fa4, a0
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
+; TFU64-NEXT:    fmv.w.x fa3, a0
+; TFU64-NEXT:    fmul.s fa4, fa0, fa3
 ; TFU64-NEXT:    vx_rsqrt.s fa4, fa4
 ; TFU64-NEXT:    fmul.s fa0, fa4, fa5
 ; TFU64-NEXT:    ret
@@ -573,13 +573,13 @@ define float @div_estimate_step(float %a, float %b) #2 {
 ; TFU32-NEXT:    lui a2, 260096
 ; TFU32-NEXT:    xor a1, a1, a2
 ; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa5, a0
-; TFU32-NEXT:    fmul.s fa4, fa1, fa5
-; TFU32-NEXT:    vx_rcp.s fa3, fa4
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmul.s fa5, fa1, fa4
+; TFU32-NEXT:    vx_rcp.s fa3, fa5
 ; TFU32-NEXT:    fmul.s fa2, fa0, fa3
-; TFU32-NEXT:    fnmsub.s fa4, fa4, fa2, fa0
-; TFU32-NEXT:    fmadd.s fa4, fa3, fa4, fa2
-; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fnmsub.s fa5, fa5, fa2, fa0
+; TFU32-NEXT:    fmadd.s fa5, fa3, fa5, fa2
+; TFU32-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: div_estimate_step:
@@ -600,13 +600,13 @@ define float @div_estimate_step(float %a, float %b) #2 {
 ; TFU64-NEXT:    lui a2, 260096
 ; TFU64-NEXT:    xor a1, a1, a2
 ; TFU64-NEXT:    xor a0, a1, a0
-; TFU64-NEXT:    fmv.w.x fa5, a0
-; TFU64-NEXT:    fmul.s fa4, fa1, fa5
-; TFU64-NEXT:    vx_rcp.s fa3, fa4
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmul.s fa5, fa1, fa4
+; TFU64-NEXT:    vx_rcp.s fa3, fa5
 ; TFU64-NEXT:    fmul.s fa2, fa0, fa3
-; TFU64-NEXT:    fnmsub.s fa4, fa4, fa2, fa0
-; TFU64-NEXT:    fmadd.s fa4, fa3, fa4, fa2
-; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fnmsub.s fa5, fa5, fa2, fa0
+; TFU64-NEXT:    fmadd.s fa5, fa3, fa5, fa2
+; TFU64-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: div_estimate_step:
@@ -739,11 +739,11 @@ define float @div_arcp_ninf(float %a, float %b) #0 {
 ; TFU32-NEXT:    lui a2, 260096
 ; TFU32-NEXT:    xor a1, a1, a2
 ; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa5, a0
-; TFU32-NEXT:    fmul.s fa4, fa1, fa5
-; TFU32-NEXT:    vx_rcp.s fa4, fa4
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
-; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmul.s fa5, fa1, fa4
+; TFU32-NEXT:    vx_rcp.s fa5, fa5
+; TFU32-NEXT:    fmul.s fa5, fa0, fa5
+; TFU32-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: div_arcp_ninf:
@@ -764,11 +764,11 @@ define float @div_arcp_ninf(float %a, float %b) #0 {
 ; TFU64-NEXT:    lui a2, 260096
 ; TFU64-NEXT:    xor a1, a1, a2
 ; TFU64-NEXT:    xor a0, a1, a0
-; TFU64-NEXT:    fmv.w.x fa5, a0
-; TFU64-NEXT:    fmul.s fa4, fa1, fa5
-; TFU64-NEXT:    vx_rcp.s fa4, fa4
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
-; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmul.s fa5, fa1, fa4
+; TFU64-NEXT:    vx_rcp.s fa5, fa5
+; TFU64-NEXT:    fmul.s fa5, fa0, fa5
+; TFU64-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: div_arcp_ninf:
@@ -793,9 +793,9 @@ define <2 x float> @div_v2f32_estimate(<2 x float> %a, <2 x float> %b) #0 {
 ; TFU32-NEXT:    lui a2, 475136
 ; TFU32-NEXT:    lui a3, 49152
 ; TFU32-NEXT:    lui a4, 260096
-; TFU32-NEXT:    fmv.x.w a5, fa2
+; TFU32-NEXT:    fmv.x.w a6, fa2
 ; TFU32-NEXT:    and a0, a0, a1
-; TFU32-NEXT:    and a1, a5, a1
+; TFU32-NEXT:    and a1, a6, a1
 ; TFU32-NEXT:    snez a5, a0
 ; TFU32-NEXT:    snez a6, a1
 ; TFU32-NEXT:    addi a5, a5, -1
@@ -835,9 +835,9 @@ define <2 x float> @div_v2f32_estimate(<2 x float> %a, <2 x float> %b) #0 {
 ; TFU64-NEXT:    lui a2, 475136
 ; TFU64-NEXT:    lui a3, 49152
 ; TFU64-NEXT:    lui a4, 260096
-; TFU64-NEXT:    fmv.x.w a5, fa2
+; TFU64-NEXT:    fmv.x.w a6, fa2
 ; TFU64-NEXT:    and a0, a0, a1
-; TFU64-NEXT:    and a1, a5, a1
+; TFU64-NEXT:    and a1, a6, a1
 ; TFU64-NEXT:    snez a5, a0
 ; TFU64-NEXT:    snez a6, a1
 ; TFU64-NEXT:    addi a5, a5, -1
@@ -1024,11 +1024,11 @@ define float @div_only_div(float %a, float %b) #4 {
 ; TFU32-NEXT:    lui a2, 260096
 ; TFU32-NEXT:    xor a1, a1, a2
 ; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa5, a0
-; TFU32-NEXT:    fmul.s fa4, fa1, fa5
-; TFU32-NEXT:    vx_rcp.s fa4, fa4
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
-; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmul.s fa5, fa1, fa4
+; TFU32-NEXT:    vx_rcp.s fa5, fa5
+; TFU32-NEXT:    fmul.s fa5, fa0, fa5
+; TFU32-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: div_only_div:
@@ -1049,11 +1049,11 @@ define float @div_only_div(float %a, float %b) #4 {
 ; TFU64-NEXT:    lui a2, 260096
 ; TFU64-NEXT:    xor a1, a1, a2
 ; TFU64-NEXT:    xor a0, a1, a0
-; TFU64-NEXT:    fmv.w.x fa5, a0
-; TFU64-NEXT:    fmul.s fa4, fa1, fa5
-; TFU64-NEXT:    vx_rcp.s fa4, fa4
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
-; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmul.s fa5, fa1, fa4
+; TFU64-NEXT:    vx_rcp.s fa5, fa5
+; TFU64-NEXT:    fmul.s fa5, fa0, fa5
+; TFU64-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: div_only_div:
@@ -1212,13 +1212,13 @@ define float @div_estimate_step_ieee(float %a, float %b) #7 {
 ; TFU32-NEXT:    lui a2, 260096
 ; TFU32-NEXT:    xor a1, a1, a2
 ; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa5, a0
-; TFU32-NEXT:    fmul.s fa4, fa1, fa5
-; TFU32-NEXT:    vx_rcp.s fa3, fa4
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmul.s fa5, fa1, fa4
+; TFU32-NEXT:    vx_rcp.s fa3, fa5
 ; TFU32-NEXT:    fmul.s fa2, fa0, fa3
-; TFU32-NEXT:    fnmsub.s fa4, fa4, fa2, fa0
-; TFU32-NEXT:    fmadd.s fa4, fa3, fa4, fa2
-; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fnmsub.s fa5, fa5, fa2, fa0
+; TFU32-NEXT:    fmadd.s fa5, fa3, fa5, fa2
+; TFU32-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: div_estimate_step_ieee:
@@ -1239,13 +1239,13 @@ define float @div_estimate_step_ieee(float %a, float %b) #7 {
 ; TFU64-NEXT:    lui a2, 260096
 ; TFU64-NEXT:    xor a1, a1, a2
 ; TFU64-NEXT:    xor a0, a1, a0
-; TFU64-NEXT:    fmv.w.x fa5, a0
-; TFU64-NEXT:    fmul.s fa4, fa1, fa5
-; TFU64-NEXT:    vx_rcp.s fa3, fa4
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmul.s fa5, fa1, fa4
+; TFU64-NEXT:    vx_rcp.s fa3, fa5
 ; TFU64-NEXT:    fmul.s fa2, fa0, fa3
-; TFU64-NEXT:    fnmsub.s fa4, fa4, fa2, fa0
-; TFU64-NEXT:    fmadd.s fa4, fa3, fa4, fa2
-; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fnmsub.s fa5, fa5, fa2, fa0
+; TFU64-NEXT:    fmadd.s fa5, fa3, fa5, fa2
+; TFU64-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: div_estimate_step_ieee:
@@ -1279,8 +1279,8 @@ define float @rsqrt_estimate_step_ieee(float %x) #7 {
 ; TFU32-NEXT:    lui a1, 787456
 ; TFU32-NEXT:    fmv.w.x fa5, a2
 ; TFU32-NEXT:    lui a2, 782336
-; TFU32-NEXT:    fmv.w.x fa4, a0
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
+; TFU32-NEXT:    fmv.w.x fa3, a0
+; TFU32-NEXT:    fmul.s fa4, fa0, fa3
 ; TFU32-NEXT:    vx_rsqrt.s fa4, fa4
 ; TFU32-NEXT:    fmul.s fa5, fa4, fa5
 ; TFU32-NEXT:    fmv.w.x fa4, a1
@@ -1308,8 +1308,8 @@ define float @rsqrt_estimate_step_ieee(float %x) #7 {
 ; TFU64-NEXT:    lui a1, 787456
 ; TFU64-NEXT:    fmv.w.x fa5, a2
 ; TFU64-NEXT:    lui a2, 782336
-; TFU64-NEXT:    fmv.w.x fa4, a0
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
+; TFU64-NEXT:    fmv.w.x fa3, a0
+; TFU64-NEXT:    fmul.s fa4, fa0, fa3
 ; TFU64-NEXT:    vx_rsqrt.s fa4, fa4
 ; TFU64-NEXT:    fmul.s fa5, fa4, fa5
 ; TFU64-NEXT:    fmv.w.x fa4, a1
@@ -1473,11 +1473,11 @@ define float @div_unsafe_fp_math(float %a, float %b) #8 {
 ; TFU32-NEXT:    lui a2, 260096
 ; TFU32-NEXT:    xor a1, a1, a2
 ; TFU32-NEXT:    xor a0, a1, a0
-; TFU32-NEXT:    fmv.w.x fa5, a0
-; TFU32-NEXT:    fmul.s fa4, fa1, fa5
-; TFU32-NEXT:    vx_rcp.s fa4, fa4
-; TFU32-NEXT:    fmul.s fa4, fa0, fa4
-; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fmv.w.x fa4, a0
+; TFU32-NEXT:    fmul.s fa5, fa1, fa4
+; TFU32-NEXT:    vx_rcp.s fa5, fa5
+; TFU32-NEXT:    fmul.s fa5, fa0, fa5
+; TFU32-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU32-NEXT:    ret
 ;
 ; TFU64-LABEL: div_unsafe_fp_math:
@@ -1498,11 +1498,11 @@ define float @div_unsafe_fp_math(float %a, float %b) #8 {
 ; TFU64-NEXT:    lui a2, 260096
 ; TFU64-NEXT:    xor a1, a1, a2
 ; TFU64-NEXT:    xor a0, a1, a0
-; TFU64-NEXT:    fmv.w.x fa5, a0
-; TFU64-NEXT:    fmul.s fa4, fa1, fa5
-; TFU64-NEXT:    vx_rcp.s fa4, fa4
-; TFU64-NEXT:    fmul.s fa4, fa0, fa4
-; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fmv.w.x fa4, a0
+; TFU64-NEXT:    fmul.s fa5, fa1, fa4
+; TFU64-NEXT:    vx_rcp.s fa5, fa5
+; TFU64-NEXT:    fmul.s fa5, fa0, fa5
+; TFU64-NEXT:    fmul.s fa0, fa5, fa4
 ; TFU64-NEXT:    ret
 ;
 ; NOTFU32-LABEL: div_unsafe_fp_math:
@@ -1541,11 +1541,11 @@ define float @div_repeated_divisor(float %a, float %c, float %b, ptr %p) #0 {
 ; TFU32-NEXT:    xor a1, a2, a1
 ; TFU32-NEXT:    fmv.w.x fa5, a1
 ; TFU32-NEXT:    fmul.s fa4, fa2, fa5
-; TFU32-NEXT:    vx_rcp.s fa4, fa4
-; TFU32-NEXT:    fmul.s fa3, fa0, fa4
-; TFU32-NEXT:    fmul.s fa4, fa1, fa4
-; TFU32-NEXT:    fmul.s fa0, fa3, fa5
-; TFU32-NEXT:    fmul.s fa5, fa4, fa5
+; TFU32-NEXT:    vx_rcp.s fa3, fa4
+; TFU32-NEXT:    fmul.s fa4, fa0, fa3
+; TFU32-NEXT:    fmul.s fa3, fa1, fa3
+; TFU32-NEXT:    fmul.s fa0, fa4, fa5
+; TFU32-NEXT:    fmul.s fa5, fa3, fa5
 ; TFU32-NEXT:    fsw fa5, 0(a0)
 ; TFU32-NEXT:    ret
 ;
@@ -1569,11 +1569,11 @@ define float @div_repeated_divisor(float %a, float %c, float %b, ptr %p) #0 {
 ; TFU64-NEXT:    xor a1, a2, a1
 ; TFU64-NEXT:    fmv.w.x fa5, a1
 ; TFU64-NEXT:    fmul.s fa4, fa2, fa5
-; TFU64-NEXT:    vx_rcp.s fa4, fa4
-; TFU64-NEXT:    fmul.s fa3, fa0, fa4
-; TFU64-NEXT:    fmul.s fa4, fa1, fa4
-; TFU64-NEXT:    fmul.s fa0, fa3, fa5
-; TFU64-NEXT:    fmul.s fa5, fa4, fa5
+; TFU64-NEXT:    vx_rcp.s fa3, fa4
+; TFU64-NEXT:    fmul.s fa4, fa0, fa3
+; TFU64-NEXT:    fmul.s fa3, fa1, fa3
+; TFU64-NEXT:    fmul.s fa0, fa4, fa5
+; TFU64-NEXT:    fmul.s fa5, fa3, fa5
 ; TFU64-NEXT:    fsw fa5, 0(a0)
 ; TFU64-NEXT:    ret
 ;
@@ -1581,9 +1581,9 @@ define float @div_repeated_divisor(float %a, float %c, float %b, ptr %p) #0 {
 ; NOTFU32:       # %bb.0:
 ; NOTFU32-NEXT:    lui a1, 260096
 ; NOTFU32-NEXT:    fmv.w.x fa5, a1
-; NOTFU32-NEXT:    fdiv.s fa5, fa5, fa2
-; NOTFU32-NEXT:    fmul.s fa0, fa0, fa5
-; NOTFU32-NEXT:    fmul.s fa5, fa1, fa5
+; NOTFU32-NEXT:    fdiv.s fa3, fa5, fa2
+; NOTFU32-NEXT:    fmul.s fa0, fa0, fa3
+; NOTFU32-NEXT:    fmul.s fa5, fa1, fa3
 ; NOTFU32-NEXT:    fsw fa5, 0(a0)
 ; NOTFU32-NEXT:    ret
 ;
@@ -1591,9 +1591,9 @@ define float @div_repeated_divisor(float %a, float %c, float %b, ptr %p) #0 {
 ; NOTFU64:       # %bb.0:
 ; NOTFU64-NEXT:    lui a1, 260096
 ; NOTFU64-NEXT:    fmv.w.x fa5, a1
-; NOTFU64-NEXT:    fdiv.s fa5, fa5, fa2
-; NOTFU64-NEXT:    fmul.s fa0, fa0, fa5
-; NOTFU64-NEXT:    fmul.s fa5, fa1, fa5
+; NOTFU64-NEXT:    fdiv.s fa3, fa5, fa2
+; NOTFU64-NEXT:    fmul.s fa0, fa0, fa3
+; NOTFU64-NEXT:    fmul.s fa5, fa1, fa3
 ; NOTFU64-NEXT:    fsw fa5, 0(a0)
 ; NOTFU64-NEXT:    ret
   %q1 = fdiv fast float %a, %b

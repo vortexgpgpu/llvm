@@ -136,6 +136,11 @@ struct RISCVRegisterInfo : public RISCVGenRegisterInfo {
                              const MachineFunction &MF, const VirtRegMap *VRM,
                              const LiveRegMatrix *Matrix) const override;
 
+  void addVortexBankHints(Register VirtReg, ArrayRef<MCPhysReg> Order,
+                          SmallVectorImpl<MCPhysReg> &Hints,
+                          const MachineFunction &MF, const VirtRegMap *VRM,
+                          const LiveRegMatrix *Matrix) const;
+
   static bool isVRRegClass(const TargetRegisterClass *RC) {
     return RISCVRI::isVRegClass(RC->TSFlags) &&
            RISCVRI::getNF(RC->TSFlags) == 1;

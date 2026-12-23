@@ -398,9 +398,9 @@ define void @stack_v4f32(ptr %p) {
 ; VX-NEXT:    .cfi_offset ra, -4
 ; VX-NEXT:    vx_flw.q fa2, 0(a0)
 ; VX-NEXT:    vx_flw.d fa0, 0(a0)
-; VX-NEXT:    addi a0, sp, 12
-; VX-NEXT:    vx_fsw.q fa2, 0(a0)
-; VX-NEXT:    vx_fsw.d fa0, 16(a0)
+; VX-NEXT:    addi a1, sp, 12
+; VX-NEXT:    vx_fsw.q fa2, 0(a1)
+; VX-NEXT:    vx_fsw.d fa0, 16(a1)
 ; VX-NEXT:    addi a0, sp, 8
 ; VX-NEXT:    call use
 ; VX-NEXT:    lw ra, 44(sp) # 4-byte Folded Reload
