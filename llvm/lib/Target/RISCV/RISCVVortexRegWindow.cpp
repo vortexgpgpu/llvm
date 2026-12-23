@@ -222,6 +222,20 @@ RISCVVortexRegWindow::operandFields(const MachineInstr &MI) {
         }
       }
     }
+    // Tied operands (amocas's rd in and out) are one register, encoded once:
+    // the one the encoder skipped takes the field of its tie.
+    const MCInstrDesc &Desc = MI.getDesc();
+    for (unsigned I = 0, E = std::min<unsigned>(MI.getNumOperands(),
+                                                Desc.getNumOperands());
+         I < E; ++I) {
+      int Tie = Desc.getOperandConstraint(I, MCOI::TIED_TO);
+      if (Tie < 0)
+        continue;
+      if (Fields[I] < 0 && Fields[Tie] >= 0)
+        Fields[I] = Fields[Tie];
+      else if (Fields[Tie] < 0 && Fields[I] >= 0)
+        Fields[Tie] = Fields[I];
+    }
   } else {
     // Not a plain 32-bit encoding: its operands must stay in window 0.
     Fields.assign(MI.getNumOperands(), -2);
@@ -258,8 +272,25 @@ Req RISCVVortexRegWindow::requirement(MachineInstr &MI) {
   default:
     break;
   }
-  if (MI.isInlineAsm() || MI.isCall() || MI.isReturn())
+  if (MI.isInlineAsm())
     return Zero;
+  // An outlined function returns through a plain `jalr x0, t0`; any jump out
+  // of the function returns to code that expects window zero.
+  bool LeavesFunction =
+      MI.isReturn() ||
+      (MI.getParent()->succ_empty() &&
+       (MI.isIndirectBranch() || (MI.getOpcode() == RISCV::JALR &&
+                                  MI.getOperand(0).getReg() == RISCV::X0)));
+  if (MI.isCall() || LeavesFunction) {
+    // the call target (jalr) is encoded in window zero
+    for (const MachineOperand &MO : MI.explicit_operands())
+      if (MO.isReg() && MO.getReg() &&
+          TRI->getEncodingValue(MO.getReg()) >= 32)
+        report_fatal_error("vortex register windows: " +
+                           TII->getName(MI.getOpcode()) +
+                           " names a register above x31");
+    return Zero;
+  }
 
   if (MI.getOpcode() == RISCV::PseudoBR) {
     R.W[0] = 0; // emitted as jal x0
