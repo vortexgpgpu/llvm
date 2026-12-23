@@ -7335,6 +7335,18 @@ public:
     return DAG.getNode(ISD::FMINNUM, DL, MVT::f32, A, B);
   }
   SDValue fconst(float C) const { return DAG.getConstantFP(C, DL, MVT::f32); }
+  // C loaded from the constant pool: a value the DAG combiner cannot fold
+  // with other constants, whatever the FP model makes of an f32 immediate.
+  SDValue fconstLoad(float C) const {
+    MachineFunction &MF = DAG.getMachineFunction();
+    const TargetLowering &TLI = DAG.getTargetLoweringInfo();
+    SDValue CP =
+        DAG.getConstantPool(ConstantFP::get(*DAG.getContext(), APFloat(C)),
+                            TLI.getPointerTy(DAG.getDataLayout()));
+    Align A = cast<ConstantPoolSDNode>(CP)->getAlign();
+    return DAG.getLoad(MVT::f32, DL, DAG.getEntryNode(), CP,
+                       MachinePointerInfo::getConstantPool(MF), A);
+  }
   SDValue fneg(SDValue A) const {
     return DAG.getNode(ISD::FNEG, DL, MVT::f32, A);
   }
@@ -7420,11 +7432,14 @@ struct VortexTFUSplitConst {
 };
 
 // X * C with one rounding of the exact product: fma(X, Hi, RN(X * Lo)). The
-// FMA and the product carry no flags, so nothing reassociates them back into
-// X * Hi.
+// FMA and the product carry no flags, but the combiner also reassociates
+// fma(X, c1, X * c2) into X * (c1 + c2) under the function's unsafe-fp-math,
+// which would round Hi + Lo back to C. Lo is therefore a constant-pool load,
+// which it does not fold. With F that is what legalization made of it anyway;
+// with Zfinx an f32 immediate is legal and stayed a foldable constant.
 static SDValue vortexTFUMulSplit(const VortexTFUBuilder &B, SDValue X,
                                  VortexTFUSplitConst C) {
-  return B.fma(X, B.fconst(C.Hi), B.fmul(X, B.fconst(C.Lo)));
+  return B.fma(X, B.fconst(C.Hi), B.fmul(X, B.fconstLoad(C.Lo)));
 }
 
 // 2^(x * L) for L = log2(e) or log2(10). Rounding the reduced argument

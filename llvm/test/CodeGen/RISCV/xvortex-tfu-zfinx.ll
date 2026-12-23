@@ -197,9 +197,9 @@ define float @exp_afn(float %x) {
 define float @sin_afn(float %x) {
 ; ZFINX32-LABEL: sin_afn:
 ; ZFINX32:       # %bb.0:
-; ZFINX32-NEXT:    lui a1, 206282
+; ZFINX32-NEXT:    lui a1, %hi(.LCPI10_0)
+; ZFINX32-NEXT:    lw a1, %lo(.LCPI10_0)(a1)
 ; ZFINX32-NEXT:    lui a2, 256560
-; ZFINX32-NEXT:    addi a1, a1, -888
 ; ZFINX32-NEXT:    fmul.s a1, a0, a1
 ; ZFINX32-NEXT:    addi a2, a2, -1661
 ; ZFINX32-NEXT:    fmadd.s a0, a0, a2, a1
@@ -208,15 +208,96 @@ define float @sin_afn(float %x) {
 ;
 ; ZDINX64-LABEL: sin_afn:
 ; ZDINX64:       # %bb.0:
-; ZDINX64-NEXT:    lui a1, 206282
+; ZDINX64-NEXT:    lui a1, %hi(.LCPI10_0)
+; ZDINX64-NEXT:    lw a1, %lo(.LCPI10_0)(a1)
 ; ZDINX64-NEXT:    lui a2, 256560
-; ZDINX64-NEXT:    addiw a1, a1, -888
 ; ZDINX64-NEXT:    fmul.s a1, a0, a1
 ; ZDINX64-NEXT:    addiw a2, a2, -1661
 ; ZDINX64-NEXT:    fmadd.s a0, a0, a2, a1
 ; ZDINX64-NEXT:    vx_sinpi.s a0, a0
 ; ZDINX64-NEXT:    ret
   %r = call afn float @llvm.sin.f32(float %x)
+  ret float %r
+}
+
+; Under the function's unsafe-fp-math the combiner would fold the split
+; constant of log10 and of the sin/cos reduction, fma(x, Hi, x * Lo), back into
+; one multiply by Hi + Lo rounded; Lo is loaded so that it cannot.
+define float @log10_afn_unsafe(float %x) #2 {
+; ZFINX32-LABEL: log10_afn_unsafe:
+; ZFINX32:       # %bb.0:
+; ZFINX32-NEXT:    # kill: def $x10_w killed $x10_w def $x10
+; ZFINX32-NEXT:    lui a1, 522240
+; ZFINX32-NEXT:    lui a2, 269312
+; ZFINX32-NEXT:    lui a3, 475136
+; ZFINX32-NEXT:    and a1, a0, a1
+; ZFINX32-NEXT:    snez a1, a1
+; ZFINX32-NEXT:    addi a1, a1, -1
+; ZFINX32-NEXT:    and a2, a1, a2
+; ZFINX32-NEXT:    and a1, a1, a3
+; ZFINX32-NEXT:    lui a3, 260096
+; ZFINX32-NEXT:    xor a1, a1, a3
+; ZFINX32-NEXT:    lui a3, %hi(.LCPI11_0)
+; ZFINX32-NEXT:    lw a3, %lo(.LCPI11_0)(a3)
+; ZFINX32-NEXT:    fmul.s a0, a0, a1
+; ZFINX32-NEXT:    lui a1, 256418
+; ZFINX32-NEXT:    vx_lg2.s a0, a0
+; ZFINX32-NEXT:    fsub.s a0, a0, a2
+; ZFINX32-NEXT:    fmul.s a2, a0, a3
+; ZFINX32-NEXT:    addi a1, a1, 154
+; ZFINX32-NEXT:    fmadd.s a0, a0, a1, a2
+; ZFINX32-NEXT:    ret
+;
+; ZDINX64-LABEL: log10_afn_unsafe:
+; ZDINX64:       # %bb.0:
+; ZDINX64-NEXT:    # kill: def $x10_w killed $x10_w def $x10
+; ZDINX64-NEXT:    lui a1, 522240
+; ZDINX64-NEXT:    lui a2, 269312
+; ZDINX64-NEXT:    lui a3, 475136
+; ZDINX64-NEXT:    and a1, a0, a1
+; ZDINX64-NEXT:    snez a1, a1
+; ZDINX64-NEXT:    addi a1, a1, -1
+; ZDINX64-NEXT:    and a2, a1, a2
+; ZDINX64-NEXT:    and a1, a1, a3
+; ZDINX64-NEXT:    lui a3, 260096
+; ZDINX64-NEXT:    xor a1, a1, a3
+; ZDINX64-NEXT:    lui a3, %hi(.LCPI11_0)
+; ZDINX64-NEXT:    lw a3, %lo(.LCPI11_0)(a3)
+; ZDINX64-NEXT:    fmul.s a0, a0, a1
+; ZDINX64-NEXT:    lui a1, 256418
+; ZDINX64-NEXT:    vx_lg2.s a0, a0
+; ZDINX64-NEXT:    fsub.s a0, a0, a2
+; ZDINX64-NEXT:    fmul.s a2, a0, a3
+; ZDINX64-NEXT:    addiw a1, a1, 154
+; ZDINX64-NEXT:    fmadd.s a0, a0, a1, a2
+; ZDINX64-NEXT:    ret
+  %r = call fast float @llvm.log10.f32(float %x)
+  ret float %r
+}
+
+define float @sin_afn_unsafe(float %x) #2 {
+; ZFINX32-LABEL: sin_afn_unsafe:
+; ZFINX32:       # %bb.0:
+; ZFINX32-NEXT:    lui a1, %hi(.LCPI12_0)
+; ZFINX32-NEXT:    lw a1, %lo(.LCPI12_0)(a1)
+; ZFINX32-NEXT:    lui a2, 256560
+; ZFINX32-NEXT:    fmul.s a1, a0, a1
+; ZFINX32-NEXT:    addi a2, a2, -1661
+; ZFINX32-NEXT:    fmadd.s a0, a0, a2, a1
+; ZFINX32-NEXT:    vx_sinpi.s a0, a0
+; ZFINX32-NEXT:    ret
+;
+; ZDINX64-LABEL: sin_afn_unsafe:
+; ZDINX64:       # %bb.0:
+; ZDINX64-NEXT:    lui a1, %hi(.LCPI12_0)
+; ZDINX64-NEXT:    lw a1, %lo(.LCPI12_0)(a1)
+; ZDINX64-NEXT:    lui a2, 256560
+; ZDINX64-NEXT:    fmul.s a1, a0, a1
+; ZDINX64-NEXT:    addiw a2, a2, -1661
+; ZDINX64-NEXT:    fmadd.s a0, a0, a2, a1
+; ZDINX64-NEXT:    vx_sinpi.s a0, a0
+; ZDINX64-NEXT:    ret
+  %r = call fast float @llvm.sin.f32(float %x)
   ret float %r
 }
 
@@ -289,3 +370,4 @@ define float @rsqrt_estimate_flush(float %x) #1 {
 
 attributes #0 = { "denormal-fp-math-f32"="preserve-sign,preserve-sign" }
 attributes #1 = { "reciprocal-estimates"="div,sqrt" "denormal-fp-math-f32"="preserve-sign,preserve-sign" }
+attributes #2 = { "unsafe-fp-math"="true" "no-infs-fp-math"="true" "no-nans-fp-math"="true" "no-signed-zeros-fp-math"="true" }
