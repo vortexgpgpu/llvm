@@ -95,7 +95,9 @@ void initializeRISCVZacasABIFixPass(PassRegistry &);
 ModulePass *createRISCVVortexKEntryPass();
 void initializeRISCVVortexKEntryPass(PassRegistry &);
 
-FunctionPass *createRISCVVortexRegWindowPass();
+// CheckOnly: replay the placed windows and fail on a mismatch, inserting
+// nothing (run after the passes that may still add instructions).
+FunctionPass *createRISCVVortexRegWindowPass(bool CheckOnly = false);
 class MachineSchedContext;
 class ScheduleDAGMILive;
 ScheduleDAGMILive *createVortexWindowSchedLive(MachineSchedContext *C);

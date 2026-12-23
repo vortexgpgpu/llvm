@@ -726,9 +726,13 @@ void RISCVPassConfig::addPreEmitPass2() {
 
   // Register windows go in last, once every register operand is final; the
   // inserted vx_rwin can push branches out of range, so relax again.
+  // The check replays the windows after that last relaxation, so an
+  // instruction inserted without its windows fails the build instead of
+  // running with the wrong registers.
   if (RISCV::getVortexMaxRegs() > 32) {
     addPass(createRISCVVortexRegWindowPass());
     addPass(&BranchRelaxationPassID);
+    addPass(createRISCVVortexRegWindowPass(/*CheckOnly=*/true));
   }
 }
 

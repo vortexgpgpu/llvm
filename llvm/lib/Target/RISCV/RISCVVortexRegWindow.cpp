@@ -13,7 +13,13 @@
 // it. Field 0 names x0 only in window 0, so an x0 operand needs window 0.
 //
 // The window state is zero at function entry, calls, returns, traps and around
-// divergence (vx_split/vx_join/vx_pred/vx_tmc), and at inline asm.
+// divergence (vx_split/vx_join/vx_pred/vx_tmc), and at inline asm. A
+// conditional branch also needs the rd window zero: branch relaxation, which
+// runs after this pass, may turn it into a branch over a `jal x0`.
+//
+// A second instance (CheckOnly) runs after that relaxation and replays the
+// windows, so an instruction inserted after placement without its windows is
+// a build error rather than code that names the wrong registers.
 //
 // Within a block the placement is exact (dynamic programming over the window
 // states). Across blocks a forward dataflow fixes each block's entry state;
@@ -94,7 +100,8 @@ public:
 class RISCVVortexRegWindow : public MachineFunctionPass {
 public:
   static char ID;
-  RISCVVortexRegWindow() : MachineFunctionPass(ID) {}
+  explicit RISCVVortexRegWindow(bool CheckOnly = false)
+      : MachineFunctionPass(ID), CheckOnly(CheckOnly) {}
 
   bool runOnMachineFunction(MachineFunction &MF) override;
   StringRef getPassName() const override { return PASS_NAME; }
@@ -113,6 +120,7 @@ private:
     SmallVector<std::pair<MachineInstr *, Req>, 4> Prefixes;
   };
 
+  bool CheckOnly;
   const RISCVInstrInfo *TII = nullptr;
   const TargetRegisterInfo *TRI = nullptr;
   const MCSubtargetInfo *STI = nullptr;
@@ -141,6 +149,7 @@ private:
                  unsigned Entry, unsigned Target) const;
   bool isRegionBoundary(const MachineInstr &MI) const;
   void reorderBlock(MachineBasicBlock &MBB, WindowDAG &DAG);
+  void checkPlacement(MachineFunction &MF);
 };
 
 } // end anonymous namespace
@@ -149,8 +158,8 @@ char RISCVVortexRegWindow::ID = 0;
 
 INITIALIZE_PASS(RISCVVortexRegWindow, DEBUG_TYPE, PASS_NAME, false, false)
 
-FunctionPass *llvm::createRISCVVortexRegWindowPass() {
-  return new RISCVVortexRegWindow();
+FunctionPass *llvm::createRISCVVortexRegWindowPass(bool CheckOnly) {
+  return new RISCVVortexRegWindow(CheckOnly);
 }
 
 // Field (0..3 for rd, rs1, rs2, rs3, or -1) of each operand of MI's opcode,
@@ -296,6 +305,9 @@ Req RISCVVortexRegWindow::requirement(MachineInstr &MI) {
                          " needs two windows in one field");
     R.W[F] = Win;
   }
+  // Branch relaxation may put a `jal x0` (rd field 0) next to the branch.
+  if (MI.isConditionalBranch() && R.W[0] == AnyWin)
+    R.W[0] = 0;
   return R;
 }
 
@@ -489,6 +501,14 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
   NB = MaxRegs / 32;
   NS = NB * NB * NB * NB;
 
+  if (CheckOnly) {
+    // The study modes leave the sticky windows zero and are not replayed.
+    if (RISCV::getVortexRwinMode() == 0)
+      checkPlacement(MF);
+    CE.reset();
+    return false;
+  }
+
   // Study modes modelling 64-bit encodings: a one-instruction prefix carries
   // the windows of the instruction after it (mode 1: only where needed; mode
   // 2: on every instruction), and the sticky windows stay zero.
@@ -646,15 +666,60 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
     }
   }
 
-  // Check: replay every block from its entry state.
-  for (auto *MBB : RPOT) {
-    unsigned S = Entry[MBB];
+  checkPlacement(MF);
+
+  CE.reset();
+  return Modified;
+}
+
+// Replays the windows of every reachable block from the state its predecessors
+// leave (window zero at the entry, unknown where they disagree) and fails on
+// an instruction whose operands are not in the windows it runs under.
+void RISCVVortexRegWindow::checkPlacement(MachineFunction &MF) {
+  auto apply = [&](const MachineInstr &MI, unsigned S) {
+    if (MI.getOpcode() != RISCV::VX_RWIN)
+      return S;
+    S = 0;
+    for (unsigned F = NumFields; F-- > 0;)
+      S = S * NB + MI.getOperand(F).getImm();
+    return S;
+  };
+
+  constexpr unsigned Undef = ~0u;
+  ReversePostOrderTraversal<MachineFunction *> RPOT(&MF);
+  DenseMap<const MachineBasicBlock *, unsigned> Entry, Exit;
+  for (bool Changed = true; Changed;) {
+    Changed = false;
+    for (MachineBasicBlock *MBB : RPOT) {
+      unsigned E = (MBB == &MF.front()) ? 0u : Undef;
+      for (MachineBasicBlock *Pred : MBB->predecessors()) {
+        auto It = Exit.find(Pred);
+        if (It == Exit.end() || It->second == Undef)
+          continue;
+        E = (E == Undef || E == It->second) ? It->second : NS;
+      }
+      unsigned X = E;
+      if (X != Undef)
+        for (const MachineInstr &MI : *MBB)
+          X = apply(MI, X);
+      auto [EIt, ENew] = Entry.try_emplace(MBB, E);
+      auto [XIt, XNew] = Exit.try_emplace(MBB, X);
+      if (ENew || XNew || EIt->second != E || XIt->second != X) {
+        EIt->second = E;
+        XIt->second = X;
+        Changed = true;
+      }
+    }
+  }
+
+  for (MachineBasicBlock *MBB : RPOT) {
+    unsigned S = Entry.lookup(MBB);
+    if (S == Undef)
+      S = NS;
     const MachineInstr *Pfx = nullptr;
-    for (auto &MI : *MBB) {
+    for (MachineInstr &MI : *MBB) {
       if (MI.getOpcode() == RISCV::VX_RWIN) {
-        S = 0;
-        for (unsigned F = NumFields; F-- > 0;)
-          S = S * NB + MI.getOperand(F).getImm();
+        S = apply(MI, S);
         continue;
       }
       if (MI.getOpcode() == RISCV::VX_RPFX) {
@@ -665,24 +730,24 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
       if (Pfx) {
         for (unsigned F = 0; F < NumFields; ++F)
           if (R.W[F] != AnyWin && R.W[F] != Pfx->getOperand(F).getImm())
-            report_fatal_error("vortex register windows: prefix check failed");
+            report_fatal_error("vortex register windows: prefix check failed "
+                               "at " + TII->getName(MI.getOpcode()) +
+                               " in " + MF.getName());
+        if (R.Fixed)
+          report_fatal_error("vortex register windows: " +
+                             TII->getName(MI.getOpcode()) +
+                             " needs the warp's windows, not a prefix, in " +
+                             MF.getName());
         Pfx = nullptr;
         continue;
       }
       if (!satisfies(S, R))
-        report_fatal_error("vortex register windows: placement check failed");
+        report_fatal_error("vortex register windows: " +
+                           TII->getName(MI.getOpcode()) +
+                           " runs in the wrong windows in " + MF.getName());
     }
-    if (S != Exit[MBB])
-      report_fatal_error("vortex register windows: exit state mismatch");
-    if (Entry[MBB] != NS) {
-      if (MBB == EntryMBB && Entry[MBB] != 0)
-        report_fatal_error("vortex register windows: nonzero entry state");
-      for (auto *Pred : MBB->predecessors())
-        if (Exit.lookup(Pred) != Entry[MBB])
-          report_fatal_error("vortex register windows: edge state mismatch");
-    }
+    if (Pfx)
+      report_fatal_error("vortex register windows: a prefix ends a block in " +
+                         MF.getName());
   }
-
-  CE.reset();
-  return Modified;
 }
