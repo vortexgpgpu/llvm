@@ -1,0 +1,64 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -riscv-vortex-max-regs=64 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s -o - \
+# RUN:   | FileCheck %s
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-commute=0 -start-before=riscv-vortex-reg-window \
+# RUN:   %s -o - | FileCheck %s --check-prefix=NOCOM
+
+# The second add takes x43 in rs2 where the first takes x41 in rs1. Commuted,
+# it runs in the first one's windows (1, 1, 0) and needs no write of its own.
+# The sub does not commute and keeps its prefix. In an fmadd only the two
+# multiplicands commute.
+
+# CHECK-LABEL: com:
+# CHECK:         vx_rwin 1, 1, 0, 0
+# CHECK-NEXT:    fence rw, rw
+# CHECK-NEXT:    add x40, x41, a0
+# CHECK-NEXT:    add x42, x43, a0
+# CHECK-NEXT:    vx_rpfx 1, 0, 1, 0
+# CHECK-NEXT:    sub x44, a0, x43
+# CHECK-NEXT:    vx_rwin 0, 0, 0, 0
+# CHECK-NEXT:    add a0, a1, a1
+
+# CHECK-LABEL: fma:
+# CHECK:         vx_rwin 1, 1, 0, 0
+# CHECK-NEXT:    fence rw, rw
+# CHECK-NEXT:    fmadd.s x40, x41, a0, a1
+# CHECK-NEXT:    fmadd.s x42, x43, a0, a1
+# CHECK-NEXT:    vx_rwin 0, 0, 0, 0
+
+# NOCOM-LABEL: com:
+# NOCOM:         add x42, a0, x43
+# NOCOM-LABEL: fma:
+# NOCOM:         vx_rpfx 1, 0, 1, 0
+# NOCOM-NEXT:    fmadd.s x42, a0, x43, a1
+
+--- |
+  define void @com() { ret void }
+  define void @fma() { ret void }
+...
+---
+name: com
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11, $x41, $x43
+    FENCE 3, 3
+    $x40 = ADD $x41, $x10
+    $x42 = ADD $x10, $x43
+    $x44 = SUB $x10, $x43
+    $x10 = ADD $x11, $x11
+    PseudoRET implicit $x10
+...
+---
+name: fma
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10_w, $x11_w, $x41_w, $x43_w
+    FENCE 3, 3
+    $x40_w = FMADD_S_INX $x41_w, $x10_w, $x11_w, 7
+    $x42_w = FMADD_S_INX $x10_w, $x43_w, $x11_w, 7
+    $x10 = ADD $x11, $x11
+    PseudoRET implicit $x10
+...

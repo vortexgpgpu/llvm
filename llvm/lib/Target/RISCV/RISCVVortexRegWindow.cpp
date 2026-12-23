@@ -37,6 +37,11 @@
 // switch may move to an earlier or later instruction where that puts the
 // writes into even slots.
 //
+// A commutable instruction (add, and, fmul, the multiplicands of fmadd, ...)
+// whose two commutable operands sit in different windows also fits the state
+// with those two fields' windows swapped; the placement commutes it where that
+// saves a write.
+//
 //===----------------------------------------------------------------------===//
 
 #include "RISCV.h"
@@ -82,6 +87,10 @@ static cl::opt<unsigned> AloneCost(
     "riscv-vortex-rwin-alone-cost", cl::Hidden, cl::init(4),
     cl::desc("Cost of a window write that does not fuse with the next "
              "instruction, against 1 for one that does"));
+static cl::opt<bool> Commute(
+    "riscv-vortex-rwin-commute", cl::Hidden, cl::init(true),
+    cl::desc("Commute an instruction's operands where that lets it run in the "
+             "current register windows"));
 static cl::opt<unsigned> ReorderReach(
     "riscv-vortex-rwin-reorder-reach", cl::Hidden, cl::init(8),
     cl::desc("How far ahead of the earliest unscheduled instruction the "
@@ -98,11 +107,20 @@ struct Req {
   // the warp's windows themselves must be W (calls, divergence, ...), so a
   // one-shot prefix does not serve it
   bool Fixed = false;
+  // a commutable instruction also fits with the windows of fields SwapA and
+  // SwapB exchanged, once its operands OpA and OpB are commuted
+  int8_t SwapA = -1, SwapB = -1;
+  uint8_t OpA = 0, OpB = 0;
   bool any() const {
     for (auto W : this->W)
       if (W != AnyWin)
         return false;
     return true;
+  }
+  Req swapped() const {
+    Req R = *this;
+    std::swap(R.W[SwapA], R.W[SwapB]);
+    return R;
   }
 };
 
@@ -135,6 +153,7 @@ private:
     unsigned Want = 0; // state at the first constrained instruction, or NS
     SmallVector<std::pair<MachineInstr *, unsigned>, 4> Inserts;
     SmallVector<std::pair<MachineInstr *, Req>, 4> Prefixes;
+    SmallVector<std::pair<MachineInstr *, Req>, 4> Commutes;
   };
 
   bool CheckOnly;
@@ -159,9 +178,15 @@ private:
         return false;
     return true;
   }
+  // S satisfies R as it is or with its commutable fields swapped
+  bool fits(unsigned S, const Req &R) const {
+    return satisfies(S, R) || (R.SwapA >= 0 && S != NS &&
+                               satisfies(S, R.swapped()));
+  }
 
   const SmallVector<int8_t, 8> &operandFields(const MachineInstr &MI);
   Req requirement(MachineInstr &MI);
+  void addCommutation(MachineInstr &MI, Req &R);
   Plan planBlock(const SmallVectorImpl<std::pair<MachineInstr *, Req>> &Reqs,
                  unsigned Entry, unsigned Target, int Parity = -1,
                  bool ForceExit = false) const;
@@ -361,6 +386,31 @@ Req RISCVVortexRegWindow::requirement(MachineInstr &MI) {
   return R;
 }
 
+// Lets a commutable instruction whose commutable operands sit in different
+// windows also run with those two fields' windows swapped.
+void RISCVVortexRegWindow::addCommutation(MachineInstr &MI, Req &R) {
+  if (!Commute || R.Fixed || R.any() || MI.isTerminator() ||
+      MI.getDesc().isPseudo() || !MI.isCommutable())
+    return;
+  for (const MachineOperand &MO : MI.operands())
+    if (MO.isReg() && MO.isTied())
+      return;
+  unsigned A = TargetInstrInfo::CommuteAnyOperandIndex;
+  unsigned B = TargetInstrInfo::CommuteAnyOperandIndex;
+  if (!TII->findCommutedOpIndices(MI, A, B))
+    return;
+  const auto &Fields = operandFields(MI);
+  if (A >= Fields.size() || B >= Fields.size())
+    return;
+  int FA = Fields[A], FB = Fields[B];
+  if (FA < 0 || FB < 0 || FA == FB || R.W[FA] == R.W[FB])
+    return;
+  R.SwapA = FA;
+  R.SwapB = FB;
+  R.OpA = A;
+  R.OpB = B;
+}
+
 // Exact per-block placement: Cost[s] is the cheapest set of vx_rwin and
 // vx_rpfx that reaches the current instruction in state s with every earlier
 // requirement met. Without a Parity every write costs 1. With one (the parity
@@ -377,8 +427,11 @@ RISCVVortexRegWindow::Plan RISCVVortexRegWindow::planBlock(
   const unsigned Flip = Par ? 1 : 0; // a write moves the next slot by one
   const unsigned W = NS + 1;
   auto At = [&](unsigned S, unsigned P) { return P * W + S; };
+  // a write costs OpUnit (AloneCost of them in an odd slot); a commuted
+  // instruction costs 1, so that ties go to the instruction as it is
+  constexpr uint32_t OpUnit = 64;
   auto OpCost = [&](unsigned P) -> uint32_t {
-    return (Par && P) ? uint32_t(AloneCost) : 1u;
+    return ((Par && P) ? uint32_t(AloneCost) : 1u) * OpUnit;
   };
   std::vector<uint32_t> Cost(NP * W, Inf), Next(NP * W);
   Cost[At(Entry, Par ? unsigned(Parity) : 0)] = 0;
@@ -418,7 +471,7 @@ RISCVVortexRegWindow::Plan RISCVVortexRegWindow::planBlock(
       for (unsigned S = 0; S <= NS; ++S) {
         uint32_t &C = Next[At(S, Q)];
         C = Inf;
-        if (!satisfies(S, R)) {
+        if (!fits(S, R)) {
           if (CanPrefix && Cost[At(S, P2)] < Inf) {
             C = Cost[At(S, P2)] + OpCost(P2);
             H[At(S, Q)] = Prefixed;
@@ -437,6 +490,8 @@ RISCVVortexRegWindow::Plan RISCVVortexRegWindow::planBlock(
           C = Switch;
           H[At(S, Q)] = Switched;
         }
+        if (C < Inf && !satisfies(S, R))
+          ++C;
       }
     }
     Cost.swap(Next);
@@ -474,6 +529,9 @@ RISCVVortexRegWindow::Plan RISCVVortexRegWindow::planBlock(
       Q ^= Flip;
       continue;
     }
+    // kept or switched into: commuted if only the swapped windows fit
+    if (!satisfies(S, Reqs[I].second))
+      P.Commutes.push_back(Reqs[I]);
     if (H == Switched) {
       P.Inserts.push_back({Reqs[I].first, S});
       Q ^= Flip;
@@ -679,6 +737,7 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
           R = Req();
         }
       }
+      addCommutation(MI, R);
       V.push_back({&MI, R});
     }
   }
@@ -780,6 +839,14 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
       for (auto W : R.W)
         B.addImm(W > 0 ? W : 0);
       ++NumRwin;
+      Modified = true;
+    }
+    for (auto &[MI, R] : Plans[MBB].Commutes) {
+      unsigned Opc = MI->getOpcode();
+      if (TII->commuteInstruction(*MI, /*NewMI=*/false, R.OpA, R.OpB) != MI ||
+          MI->getOpcode() != Opc)
+        report_fatal_error("vortex register windows: cannot commute " +
+                           TII->getName(Opc));
       Modified = true;
     }
     for (auto &[MI, S] : Plans[MBB].Inserts) {
