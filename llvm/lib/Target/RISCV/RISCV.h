@@ -94,6 +94,23 @@ void initializeRISCVZacasABIFixPass(PassRegistry &);
 ModulePass *createRISCVVortexKEntryPass();
 void initializeRISCVVortexKEntryPass(PassRegistry &);
 
+FunctionPass *createRISCVVortexRegWindowPass();
+class MachineSchedContext;
+class ScheduleDAGMILive;
+ScheduleDAGMILive *createVortexWindowSchedLive(MachineSchedContext *C);
+void initializeRISCVVortexRegWindowPass(PassRegistry &);
+
+namespace RISCV {
+// Registers per thread the Vortex register windows expose (32 = none).
+unsigned getVortexMaxRegs();
+// 0 = sticky windows; 1, 2 = per-instruction prefixes (64-bit models).
+unsigned getVortexRwinMode();
+// Allocation and scheduling heuristics that serve sticky windows.
+bool useVortexWindowHeuristics();
+bool useVortexWindowSched();
+bool useVortexWindowHints();
+} // namespace RISCV
+
 FunctionPass *createRISCVVortexWideLoadSplitPass();
 void initializeRISCVVortexWideLoadSplitPass(PassRegistry &);
 extern char &RISCVVortexWideLoadSplitID;

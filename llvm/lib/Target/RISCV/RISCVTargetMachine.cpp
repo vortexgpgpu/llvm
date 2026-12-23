@@ -192,6 +192,7 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   }
   initializeRISCVDeadRegisterDefinitionsPass(*PR);
   initializeRISCVMakeCompressibleOptPass(*PR);
+  initializeRISCVVortexRegWindowPass(*PR);
   initializeRISCVGatherScatterLoweringPass(*PR);
   initializeRISCVCodeGenPreparePass(*PR);
   initializeRISCVVortexKEntryPass(*PR);
@@ -233,13 +234,23 @@ static Reloc::Model getEffectiveRelocModel(const Triple &TT,
   return RM.value_or(Reloc::Static);
 }
 
+// Register windows are placed by the compiler, so the linker must not rewrite
+// window code: a relaxed sequence can move gp or ra into a field whose window is
+// nonzero, and deleted instructions break vx_rwin fusion pairs.
+static std::string vortexFeatures(StringRef FS) {
+  if (RISCV::getVortexMaxRegs() <= 32)
+    return FS.str();
+  return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
+}
+
 RISCVTargetMachine::RISCVTargetMachine(const Target &T, const Triple &TT,
                                        StringRef CPU, StringRef FS,
                                        const TargetOptions &Options,
                                        std::optional<Reloc::Model> RM,
                                        std::optional<CodeModel::Model> CM,
                                        CodeGenOptLevel OL, bool JIT)
-    : CodeGenTargetMachineImpl(T, computeDataLayout(TT, Options), TT, CPU, FS,
+    : CodeGenTargetMachineImpl(T, computeDataLayout(TT, Options), TT, CPU,
+                               vortexFeatures(FS),
                                Options, getEffectiveRelocModel(TT, RM),
                                getEffectiveCodeModel(CM, CodeModel::Small), OL),
       TLOF(std::make_unique<RISCVELFTargetObjectFile>()) {
@@ -272,8 +283,8 @@ RISCVTargetMachine::getSubtargetImpl(const Function &F) const {
       CPUAttr.isValid() ? CPUAttr.getValueAsString().str() : TargetCPU;
   std::string TuneCPU =
       TuneAttr.isValid() ? TuneAttr.getValueAsString().str() : CPU;
-  std::string FS =
-      FSAttr.isValid() ? FSAttr.getValueAsString().str() : TargetFS;
+  std::string FS = vortexFeatures(
+      FSAttr.isValid() ? FSAttr.getValueAsString() : StringRef(TargetFS));
 
   unsigned RVVBitsMin = RVVVectorBitsMinOpt;
   unsigned RVVBitsMax = RVVVectorBitsMaxOpt;
@@ -440,8 +451,10 @@ public:
   ScheduleDAGInstrs *
   createMachineScheduler(MachineSchedContext *C) const override {
     ScheduleDAGMILive *DAG = nullptr;
+    if (RISCV::useVortexWindowSched())
+      DAG = createVortexWindowSchedLive(C);
     if (EnableMISchedLoadStoreClustering) {
-      DAG = createGenericSchedLive(C);
+      DAG = DAG ? DAG : createGenericSchedLive(C);
       DAG->addMutation(createLoadClusterDAGMutation(
           DAG->TII, DAG->TRI, /*ReorderWhileClustering=*/true));
       DAG->addMutation(createStoreClusterDAGMutation(
@@ -703,6 +716,13 @@ void RISCVPassConfig::addPreEmitPass2() {
 
   if (gVortexBranchDivergenceMode != 0) {
     addPass(createVortexBranchDivergence2Pass(1));
+  }
+
+  // Register windows go in last, once every register operand is final; the
+  // inserted vx_rwin can push branches out of range, so relax again.
+  if (RISCV::getVortexMaxRegs() > 32) {
+    addPass(createRISCVVortexRegWindowPass());
+    addPass(&BranchRelaxationPassID);
   }
 }
 
