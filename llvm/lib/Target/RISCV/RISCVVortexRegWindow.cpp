@@ -28,6 +28,15 @@
 // loop bodies close in the state the loop header needs and the switch into
 // that state lands in the preheader.
 //
+// A window write fuses with the instruction after it only when it is the first
+// word of an 8-byte fetch pair (PC % 8 == 0); otherwise it takes a fetch slot
+// of its own. Functions are 8-byte aligned so that every instruction's slot is
+// known, and once the dataflow has fixed each block's entry and exit states, a
+// last pass replans each block in layout order with the slot parity in the
+// state: a write costs one in an even slot and more in an odd one, and a
+// switch may move to an earlier or later instruction where that puts the
+// writes into even slots.
+//
 //===----------------------------------------------------------------------===//
 
 #include "RISCV.h"
@@ -65,6 +74,14 @@ static cl::opt<bool> UsePrefix(
     "riscv-vortex-rwin-prefix", cl::Hidden, cl::init(true),
     cl::desc("Give an instruction its windows with a one-shot vx_rpfx where "
              "that is cheaper than switching the warp's windows"));
+static cl::opt<bool> FetchParity(
+    "riscv-vortex-rwin-parity", cl::Hidden, cl::init(true),
+    cl::desc("Align functions to 8 bytes and place window writes where they "
+             "fuse with the next instruction (the first word of a fetch pair)"));
+static cl::opt<unsigned> AloneCost(
+    "riscv-vortex-rwin-alone-cost", cl::Hidden, cl::init(4),
+    cl::desc("Cost of a window write that does not fuse with the next "
+             "instruction, against 1 for one that does"));
 static cl::opt<unsigned> ReorderReach(
     "riscv-vortex-rwin-reorder-reach", cl::Hidden, cl::init(8),
     cl::desc("How far ahead of the earliest unscheduled instruction the "
@@ -146,7 +163,9 @@ private:
   const SmallVector<int8_t, 8> &operandFields(const MachineInstr &MI);
   Req requirement(MachineInstr &MI);
   Plan planBlock(const SmallVectorImpl<std::pair<MachineInstr *, Req>> &Reqs,
-                 unsigned Entry, unsigned Target) const;
+                 unsigned Entry, unsigned Target, int Parity = -1,
+                 bool ForceExit = false) const;
+  bool fetchParityKnown(const MachineFunction &MF) const;
   bool isRegionBoundary(const MachineInstr &MI) const;
   void reorderBlock(MachineBasicBlock &MBB, WindowDAG &DAG);
   void checkPlacement(MachineFunction &MF);
@@ -342,84 +361,141 @@ Req RISCVVortexRegWindow::requirement(MachineInstr &MI) {
   return R;
 }
 
-// Exact per-block placement: Cost[s] is the fewest vx_rwin that reach the
-// current instruction in state s with every earlier requirement met.
+// Exact per-block placement: Cost[s] is the cheapest set of vx_rwin and
+// vx_rpfx that reaches the current instruction in state s with every earlier
+// requirement met. Without a Parity every write costs 1. With one (the parity
+// of the block's first 4-byte slot), the state also holds the parity of the
+// next slot, a write costs 1 in an even slot (it fuses) and AloneCost in an odd
+// one, and a switch may also go before an instruction that does not need it.
+// With ForceExit the block must end in state Target.
 RISCVVortexRegWindow::Plan RISCVVortexRegWindow::planBlock(
     const SmallVectorImpl<std::pair<MachineInstr *, Req>> &Reqs,
-    unsigned Entry, unsigned Target) const {
+    unsigned Entry, unsigned Target, int Parity, bool ForceExit) const {
   const unsigned N = Reqs.size();
-  std::vector<uint32_t> Cost(NS + 1, Inf), Next(NS + 1);
-  Cost[Entry] = 0;
-  // Switched[i][s]: state s at instruction i was set by a vx_rwin before it;
-  // Prefixed[i][s]: instruction i ran in state s under a one-shot vx_rpfx.
-  std::vector<std::vector<bool>> Switched(N, std::vector<bool>(NS + 1));
-  std::vector<std::vector<bool>> Prefixed(N, std::vector<bool>(NS + 1));
-  std::vector<unsigned> BestBefore(N);
+  const bool Par = Parity >= 0;
+  const unsigned NP = Par ? 2 : 1;  // slot parities tracked
+  const unsigned Flip = Par ? 1 : 0; // a write moves the next slot by one
+  const unsigned W = NS + 1;
+  auto At = [&](unsigned S, unsigned P) { return P * W + S; };
+  auto OpCost = [&](unsigned P) -> uint32_t {
+    return (Par && P) ? uint32_t(AloneCost) : 1u;
+  };
+  std::vector<uint32_t> Cost(NP * W, Inf), Next(NP * W);
+  Cost[At(Entry, Par ? unsigned(Parity) : 0)] = 0;
+  // How[i][p][s]: how instruction i was reached in state s with the slot after
+  // it at parity p: kept, after a vx_rwin into s, or under a one-shot vx_rpfx.
+  enum : uint8_t { Kept, Switched, Prefixed };
+  std::vector<uint8_t> How(size_t(N) * NP * W, Kept);
+  // BestBefore[i][p]: the cheapest state before instruction i, slot parity p
+  std::vector<unsigned> BestBefore(size_t(N) * NP);
+  // Sz[i]: parity of instruction i's size in 4-byte words
+  std::vector<uint8_t> Sz(N, 0);
 
   for (unsigned I = 0; I < N; ++I) {
+    const MachineInstr &MI = *Reqs[I].first;
     const Req &R = Reqs[I].second;
-    unsigned Best = 0;
-    for (unsigned S = 1; S <= NS; ++S)
-      if (Cost[S] < Cost[Best])
-        Best = S;
-    BestBefore[I] = Best;
+    if (Par)
+      Sz[I] = (TII->getInstSizeInBytes(MI) / 4) & 1;
+    unsigned Best[2] = {0, 0};
+    for (unsigned P = 0; P < NP; ++P) {
+      for (unsigned S = 1; S <= NS; ++S)
+        if (Cost[At(S, P)] < Cost[At(Best[P], P)])
+          Best[P] = S;
+      BestBefore[size_t(I) * NP + P] = Best[P];
+    }
     // a prefix gives the instruction its windows and leaves the warp's as
     // they are; it cannot sit between a block's terminators
-    bool CanPrefix = UsePrefix && !R.any() && !R.Fixed &&
-                     !Reqs[I].first->isTerminator();
-    for (unsigned S = 0; S <= NS; ++S) {
-      Next[S] = Inf;
-      if (!satisfies(S, R)) {
-        if (CanPrefix && Cost[S] < Inf) {
-          Next[S] = Cost[S] + 1;
-          Prefixed[I][S] = true;
+    bool CanPrefix = UsePrefix && !R.any() && !R.Fixed && !MI.isTerminator();
+    // a switch pays before an instruction that needs it, and with the slot
+    // parity also one or more instructions earlier; nothing goes between
+    // terminators or before a label or other meta instruction
+    bool CanSwitch =
+        !R.any() || (Par && !MI.isTerminator() && !MI.isMetaInstruction());
+    uint8_t *H = &How[size_t(I) * NP * W];
+    for (unsigned Q = 0; Q < NP; ++Q) {
+      // parity of the slot before the instruction, and before a write there
+      unsigned P = Q ^ Sz[I], P2 = P ^ Flip;
+      for (unsigned S = 0; S <= NS; ++S) {
+        uint32_t &C = Next[At(S, Q)];
+        C = Inf;
+        if (!satisfies(S, R)) {
+          if (CanPrefix && Cost[At(S, P2)] < Inf) {
+            C = Cost[At(S, P2)] + OpCost(P2);
+            H[At(S, Q)] = Prefixed;
+          }
+          continue;
         }
-        continue;
-      }
-      uint32_t Keep = Cost[S];
-      uint32_t Switch = (S == NS || R.any()) ? Inf : Cost[Best] + 1;
-      if (Keep <= Switch) {
-        Next[S] = Keep;
-      } else {
-        Next[S] = Switch;
-        Switched[I][S] = true;
+        uint32_t Keep = Cost[At(S, P)];
+        uint32_t Switch = (S == NS || !CanSwitch ||
+                           Cost[At(Best[P2], P2)] >= Inf)
+                              ? Inf
+                              : Cost[At(Best[P2], P2)] + OpCost(P2);
+        if (Keep <= Switch) {
+          C = Keep;
+          H[At(S, Q)] = Kept;
+        } else {
+          C = Switch;
+          H[At(S, Q)] = Switched;
+        }
       }
     }
     Cost.swap(Next);
   }
 
   Plan P;
-  unsigned Exit = 0;
+  unsigned Exit = 0, ExitPar = 0;
   uint32_t ExitCost = Inf;
-  for (unsigned S = 0; S <= NS; ++S) {
-    if (Cost[S] >= Inf)
-      continue;
-    uint32_t C = Cost[S] + ((Target != NS && S != Target) ? 1 : 0);
-    if (C < ExitCost || (C == ExitCost && S == Target)) {
-      ExitCost = C;
-      Exit = S;
+  for (unsigned Q = 0; Q < NP; ++Q) {
+    for (unsigned S = 0; S <= NS; ++S) {
+      if (Cost[At(S, Q)] >= Inf || (ForceExit && S != Target))
+        continue;
+      uint32_t C =
+          Cost[At(S, Q)] + ((Target != NS && S != Target) ? OpCost(Q) : 0);
+      if (C < ExitCost || (C == ExitCost && S == Target && Exit != Target)) {
+        ExitCost = C;
+        Exit = S;
+        ExitPar = Q;
+      }
     }
   }
   assert(ExitCost < Inf && "no feasible window placement");
   P.Exit = Exit;
-  P.Cost = Cost[Exit];
+  P.Cost = Cost[At(Exit, ExitPar)];
   P.Want = NS;
 
-  unsigned S = Exit;
+  unsigned S = Exit, Q = ExitPar;
   for (unsigned I = N; I-- > 0;) {
     if (!Reqs[I].second.any())
       P.Want = S;
-    if (Prefixed[I][S]) {
+    uint8_t H = How[(size_t(I) * NP) * W + At(S, Q)];
+    Q ^= Sz[I];
+    if (H == Prefixed) {
       P.Prefixes.push_back(Reqs[I]);
+      Q ^= Flip;
       continue;
     }
-    if (Switched[I][S]) {
+    if (H == Switched) {
       P.Inserts.push_back({Reqs[I].first, S});
-      S = BestBefore[I];
+      Q ^= Flip;
+      S = BestBefore[size_t(I) * NP + Q];
     }
   }
+  assert((!Par || Q == unsigned(Parity)) && "slot parity lost in the replay");
   std::reverse(P.Inserts.begin(), P.Inserts.end());
   return P;
+}
+
+// The slot of every instruction is known when all of them are 4-byte words.
+// With compressed instructions the emitter may shrink one that the size
+// estimate counts as 4 bytes (a return, a call), so the slots are unknown.
+bool RISCVVortexRegWindow::fetchParityKnown(const MachineFunction &MF) const {
+  if (MF.getSubtarget<RISCVSubtarget>().hasStdExtCOrZca())
+    return false;
+  for (const MachineBasicBlock &MBB : MF)
+    for (const MachineInstr &MI : MBB)
+      if (TII->getInstSizeInBytes(MI) % 4)
+        return false;
+  return true;
 }
 
 bool RISCVVortexRegWindow::isRegionBoundary(const MachineInstr &MI) const {
@@ -672,6 +748,27 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
       Exit[MBB] = P.Exit;
       Plans[MBB] = std::move(P);
       Changed = true;
+    }
+  }
+
+  // Fetch parity: with entries and exits fixed, replan every block in layout
+  // order from the parity of its first slot. A block keeps the exit state its
+  // successors were planned from; an unknown exit may become any state.
+  if (FetchParity && fetchParityKnown(MF)) {
+    MF.ensureAlignment(Align(8));
+    unsigned Slot = 0; // parity of the next 4-byte slot from the function start
+    for (MachineBasicBlock &MBB : MF) {
+      if (MBB.getAlignment() >= Align(8))
+        Slot = 0;
+      auto It = Plans.find(&MBB);
+      if (It != Plans.end()) {
+        unsigned X = Exit[&MBB];
+        It->second = planBlock(Reqs[&MBB], Entry[&MBB], X, Slot,
+                               /*ForceExit=*/X != NS);
+        Slot ^= (It->second.Inserts.size() + It->second.Prefixes.size()) & 1;
+      }
+      for (const MachineInstr &MI : MBB)
+        Slot ^= (TII->getInstSizeInBytes(MI) / 4) & 1;
     }
   }
 
