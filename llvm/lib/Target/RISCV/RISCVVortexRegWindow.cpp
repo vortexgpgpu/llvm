@@ -475,11 +475,11 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
 }
 
 bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
-  unsigned MaxRegs = RISCV::getVortexMaxRegs();
+  const auto &ST = MF.getSubtarget<RISCVSubtarget>();
+  unsigned MaxRegs = RISCV::getVortexMaxRegs(ST);
   if (MaxRegs <= 32 || skipFunction(MF.getFunction()))
     return false;
 
-  const auto &ST = MF.getSubtarget<RISCVSubtarget>();
   TII = ST.getInstrInfo();
   TRI = ST.getRegisterInfo();
   STI = &ST;

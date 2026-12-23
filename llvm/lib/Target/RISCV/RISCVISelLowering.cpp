@@ -24243,7 +24243,7 @@ static bool isWarpParkingPoint(const MachineInstr &MI) {
 void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
   // Register windows are zero at thread-mask and divergence instructions, so
   // their operands must come from x0..x31.
-  if (RISCV::getVortexMaxRegs() > 32) {
+  if (RISCV::getVortexMaxRegs(Subtarget) > 32) {
     MachineRegisterInfo &MRI = MF.getRegInfo();
     for (MachineBasicBlock &MBB : MF)
       for (MachineInstr &MI : MBB)

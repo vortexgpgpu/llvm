@@ -21,6 +21,7 @@ namespace llvm {
 class ModulePass;
 class FunctionPass;
 class InstructionSelector;
+class MCSubtargetInfo;
 class PassRegistry;
 class RISCVRegisterBankInfo;
 class RISCVSubtarget;
@@ -101,14 +102,18 @@ ScheduleDAGMILive *createVortexWindowSchedLive(MachineSchedContext *C);
 void initializeRISCVVortexRegWindowPass(PassRegistry &);
 
 namespace RISCV {
-// Registers per thread the Vortex register windows expose (32 = none).
+// The -riscv-vortex-max-regs option: registers per thread the Vortex register
+// windows expose (32 = none).
 unsigned getVortexMaxRegs();
+// Registers per thread code for STI may use: the option on an XVortex
+// subtarget, 32 on any other.
+unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
 // 0 = sticky windows; 1, 2 = per-instruction prefixes (64-bit models).
 unsigned getVortexRwinMode();
 // Allocation and scheduling heuristics that serve sticky windows.
-bool useVortexWindowHeuristics();
-bool useVortexWindowSched();
-bool useVortexWindowHints();
+bool useVortexWindowHeuristics(const MCSubtargetInfo &STI);
+bool useVortexWindowSched(const MCSubtargetInfo &STI);
+bool useVortexWindowHints(const MCSubtargetInfo &STI);
 } // namespace RISCV
 
 FunctionPass *createRISCVVortexWideLoadSplitPass();

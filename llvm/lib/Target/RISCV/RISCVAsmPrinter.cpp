@@ -598,6 +598,11 @@ void RISCVAsmPrinter::emitStartOfAsmFile(Module &M) {
 
   if (TM.getTargetTriple().isOSBinFormatELF())
     emitAttributes(SubtargetInfo);
+
+  // Window code must not be relaxed by the linker (the TargetMachine drops
+  // the relax feature); keep it off when this assembly is assembled again.
+  if (RISCV::getVortexMaxRegs(SubtargetInfo) > 32)
+    RTS.emitDirectiveOptionNoRelax();
 }
 
 void RISCVAsmPrinter::emitEndOfAsmFile(Module &M) {

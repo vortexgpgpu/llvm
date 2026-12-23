@@ -30,7 +30,24 @@ ArrayRef<const char *> RISCVTargetInfo::getGCCRegNames() const {
       "x8",  "x9",  "x10", "x11", "x12", "x13", "x14", "x15",
       "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23",
       "x24", "x25", "x26", "x27", "x28", "x29", "x30", "x31",
-      // Vortex register windows: x32 to x255
+
+      // Floating point registers
+      "f0",  "f1",  "f2",  "f3",  "f4",  "f5",  "f6",  "f7",
+      "f8",  "f9",  "f10", "f11", "f12", "f13", "f14", "f15",
+      "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23",
+      "f24", "f25", "f26", "f27", "f28", "f29", "f30", "f31",
+
+      // Vector registers
+      "v0",  "v1",  "v2",  "v3",  "v4",  "v5",  "v6",  "v7",
+      "v8",  "v9",  "v10", "v11", "v12", "v13", "v14", "v15",
+      "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+      "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+
+      // CSRs
+      "fflags", "frm", "vtype", "vl", "vxsat", "vxrm", "sf.vcix_state",
+
+      // Vortex register windows: x32 to x255, after the other names so that
+      // the numeric register names keep their meaning
       "x32", "x33", "x34", "x35", "x36", "x37", "x38", "x39",
       "x40", "x41", "x42", "x43", "x44", "x45", "x46", "x47",
       "x48", "x49", "x50", "x51", "x52", "x53", "x54", "x55",
@@ -58,25 +75,15 @@ ArrayRef<const char *> RISCVTargetInfo::getGCCRegNames() const {
       "x224", "x225", "x226", "x227", "x228", "x229", "x230", "x231",
       "x232", "x233", "x234", "x235", "x236", "x237", "x238", "x239",
       "x240", "x241", "x242", "x243", "x244", "x245", "x246", "x247",
-      "x248", "x249", "x250", "x251", "x252", "x253", "x254", "x255",
-
-      // Floating point registers
-      "f0",  "f1",  "f2",  "f3",  "f4",  "f5",  "f6",  "f7",
-      "f8",  "f9",  "f10", "f11", "f12", "f13", "f14", "f15",
-      "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23",
-      "f24", "f25", "f26", "f27", "f28", "f29", "f30", "f31",
-
-      // Vector registers
-      "v0",  "v1",  "v2",  "v3",  "v4",  "v5",  "v6",  "v7",
-      "v8",  "v9",  "v10", "v11", "v12", "v13", "v14", "v15",
-      "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
-      "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
-
-      // CSRs
-      "fflags", "frm", "vtype", "vl", "vxsat", "vxrm", "sf.vcix_state"
+      "x248", "x249", "x250", "x251", "x252", "x253", "x254", "x255"
     };
   // clang-format on
-  return llvm::ArrayRef(GCCRegNames);
+  // The window registers only exist on Vortex.
+  constexpr size_t NumWindowRegs = 256 - 32;
+  ArrayRef<const char *> Names(GCCRegNames);
+  if (!ISAInfo || !ISAInfo->hasExtension("xvortex"))
+    return Names.drop_back(NumWindowRegs);
+  return Names;
 }
 
 ArrayRef<TargetInfo::GCCRegAlias> RISCVTargetInfo::getGCCRegAliases() const {

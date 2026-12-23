@@ -179,16 +179,16 @@ static cl::opt<bool> VortexWindowHints(
     "riscv-vortex-window-hints", cl::Hidden, cl::init(false),
     cl::desc("Block-choosing allocation order and hints for register windows"));
 
-bool RISCV::useVortexWindowHeuristics() {
-  return getVortexMaxRegs() > 32 && getVortexRwinMode() == 0;
+bool RISCV::useVortexWindowHeuristics(const MCSubtargetInfo &STI) {
+  return getVortexMaxRegs(STI) > 32 && getVortexRwinMode() == 0;
 }
 // The level-order scheduler also cuts spills in register-rich code, so it
 // serves every encoding, not only sticky windows.
-bool RISCV::useVortexWindowSched() {
-  return getVortexMaxRegs() > 32 && VortexWindowSched;
+bool RISCV::useVortexWindowSched(const MCSubtargetInfo &STI) {
+  return getVortexMaxRegs(STI) > 32 && VortexWindowSched;
 }
-bool RISCV::useVortexWindowHints() {
-  return useVortexWindowHeuristics() && VortexWindowHints;
+bool RISCV::useVortexWindowHints(const MCSubtargetInfo &STI) {
+  return useVortexWindowHeuristics(STI) && VortexWindowHints;
 }
 
 unsigned RISCV::getVortexMaxRegs() {
@@ -196,6 +196,11 @@ unsigned RISCV::getVortexMaxRegs() {
   if (N != 32 && N != 64 && N != 128 && N != 256)
     report_fatal_error("-riscv-vortex-max-regs must be 32, 64, 128 or 256");
   return N;
+}
+
+// The windows are a Vortex extension: other RISC-V targets keep x0..x31.
+unsigned RISCV::getVortexMaxRegs(const MCSubtargetInfo &STI) {
+  return STI.hasFeature(RISCV::FeatureVendorXVortex) ? getVortexMaxRegs() : 32;
 }
 
 BitVector RISCVRegisterInfo::getReservedRegs(const MachineFunction &MF) const {
@@ -229,7 +234,7 @@ BitVector RISCVRegisterInfo::getReservedRegs(const MachineFunction &MF) const {
   markSuperRegs(Reserved, RISCV::DUMMY_REG_PAIR_WITH_X0);
 
   // x32 and up only exist with Vortex register windows.
-  unsigned MaxRegs = RISCV::getVortexMaxRegs();
+  unsigned MaxRegs = RISCV::getVortexMaxRegs(Subtarget);
   for (MCPhysReg Reg : RISCV::GPRF16RegClass)
     if (getEncodingValue(Reg) >= MaxRegs)
       markSuperRegs(Reserved, Reg);
@@ -1095,7 +1100,7 @@ bool RISCVRegisterInfo::getRegAllocationHints(
   // up as a group only when they need more than one block of their own; a
   // smaller overflow takes the next free registers in order. A value is judged by
   // the block where it is used most, single-block loops weighted 8x.
-  if (RISCV::useVortexWindowHints()) {
+  if (RISCV::useVortexWindowHints(MF.getSubtarget())) {
     const TargetRegisterClass *RC = MRI->getRegClass(VirtReg);
     bool IsFP = RISCV::GPRF32RegClass.hasSubClassEq(RC);
     if (IsFP || RISCV::GPRRegClass.hasSubClassEq(RC)) {
@@ -1128,7 +1133,7 @@ bool RISCVRegisterInfo::getRegAllocationHints(
   // Register windows: updating a value in place keeps an instruction's result
   // in its source's 32-register block, so a phase over an array stays in one
   // window per field. A hint whose register is still live is skipped.
-  if (RISCV::useVortexWindowHints()) {
+  if (RISCV::useVortexWindowHints(MF.getSubtarget())) {
     for (auto &MO : MRI->reg_nodbg_operands(VirtReg)) {
       const MachineInstr &MI = *MO.getParent();
       if (MI.isCopy())

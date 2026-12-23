@@ -1841,6 +1841,10 @@ MCRegister RISCVAsmParser::matchRegisterNameHelper(StringRef Name) const {
     Reg = MatchRegisterAltName(Name);
   if (isRVE() && Reg >= RISCV::X16 && Reg <= RISCV::X31)
     Reg = MCRegister();
+  // x32..x255 are Vortex window registers; elsewhere they do not exist.
+  if (Reg && RISCVRVC::isWindowedReg(Reg) &&
+      !getSTI().hasFeature(RISCV::FeatureVendorXVortex))
+    Reg = MCRegister();
   return Reg;
 }
 

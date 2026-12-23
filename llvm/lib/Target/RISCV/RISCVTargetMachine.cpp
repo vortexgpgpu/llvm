@@ -238,7 +238,13 @@ static Reloc::Model getEffectiveRelocModel(const Triple &TT,
 // window code: a relaxed sequence can move gp or ra into a field whose window is
 // nonzero, and deleted instructions break vx_rwin fusion pairs.
 static std::string vortexFeatures(StringRef FS) {
-  if (RISCV::getVortexMaxRegs() <= 32)
+  bool XVortex = false;
+  SmallVector<StringRef, 32> Features;
+  FS.split(Features, ',', -1, /*KeepEmpty=*/false);
+  for (StringRef F : Features)
+    if (F.drop_front() == "xvortex")
+      XVortex = F.front() == '+';
+  if (!XVortex || RISCV::getVortexMaxRegs() <= 32)
     return FS.str();
   return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
 }
@@ -451,7 +457,7 @@ public:
   ScheduleDAGInstrs *
   createMachineScheduler(MachineSchedContext *C) const override {
     ScheduleDAGMILive *DAG = nullptr;
-    if (RISCV::useVortexWindowSched())
+    if (RISCV::useVortexWindowSched(C->MF->getSubtarget()))
       DAG = createVortexWindowSchedLive(C);
     if (EnableMISchedLoadStoreClustering) {
       DAG = DAG ? DAG : createGenericSchedLive(C);
