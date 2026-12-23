@@ -766,6 +766,10 @@ Error RISCVISAInfo::checkDependency() {
   if (HasZvl && !HasVector)
     return getExtensionRequiresError("zvl*b", "v' or 'zve*");
 
+  // The TFU's operands are f registers with F and x registers with Zfinx.
+  if (Exts.count("xvortextfu") && !HasF && !HasZfinx)
+    return getExtensionRequiresError("xvortextfu", "f' or 'zfinx");
+
   if ((HasZcmt || Exts.count("zcmp")) && HasD && (HasC || Exts.count("zcd")))
     return getError(Twine("'") + (HasZcmt ? "zcmt" : "zcmp") +
                     "' extension is incompatible with '" +

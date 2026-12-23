@@ -1,6 +1,6 @@
 // RUN: %clang_cc1 -triple riscv32 -target-feature +f -target-feature +xvortex \
 // RUN:     -emit-llvm-only -verify=notfu %s
-// RUN: %clang_cc1 -triple riscv32 -target-feature +xvortextfu \
+// RUN: %clang_cc1 -triple riscv32 -target-feature +f -target-feature +xvortextfu \
 // RUN:     -emit-llvm-only -verify=tfu %s
 
 // The TFU builtins need xvortextfu. The calls share one function because code

@@ -1,14 +1,14 @@
-# RUN: llvm-mc %s -triple=riscv32 -mattr=+xvortextfu -show-encoding \
+# RUN: llvm-mc %s -triple=riscv32 -mattr=+f,+xvortextfu -show-encoding \
 # RUN:     | FileCheck -check-prefixes=CHECK-ASM,CHECK-ASM-AND-OBJ %s
 # RUN: llvm-mc %s -triple=riscv64 -mattr=+d,+xvortextfu -show-encoding \
 # RUN:     | FileCheck -check-prefixes=CHECK-ASM,CHECK-ASM-AND-OBJ %s
-# RUN: llvm-mc -filetype=obj -triple=riscv32 -mattr=+xvortextfu < %s \
-# RUN:     | llvm-objdump --mattr=+xvortextfu -d - \
+# RUN: llvm-mc -filetype=obj -triple=riscv32 -mattr=+f,+xvortextfu < %s \
+# RUN:     | llvm-objdump --mattr=+f,+xvortextfu -d - \
 # RUN:     | FileCheck --check-prefix=CHECK-ASM-AND-OBJ %s
 # RUN: llvm-mc -filetype=obj -triple=riscv64 -mattr=+d,+xvortextfu < %s \
 # RUN:     | llvm-objdump --mattr=+d,+xvortextfu -d - \
 # RUN:     | FileCheck --check-prefix=CHECK-ASM-AND-OBJ %s
-# RUN: llvm-mc -filetype=obj -triple=riscv32 -mattr=+xvortextfu < %s \
+# RUN: llvm-mc -filetype=obj -triple=riscv32 -mattr=+f,+xvortextfu < %s \
 # RUN:     | llvm-objdump --mattr=+f,+xvortex -d - \
 # RUN:     | FileCheck --check-prefix=CHECK-UNKNOWN %s
 

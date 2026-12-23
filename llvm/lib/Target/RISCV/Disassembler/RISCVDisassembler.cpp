@@ -765,6 +765,8 @@ DecodeStatus RISCVDisassembler::getInstruction32(MCInst &MI, uint64_t &Size,
                         "Qualcomm uC Conditional Move custom opcode table");
   TRY_TO_DECODE_FEATURE(RISCV::FeatureVendorXqciint, DecoderTableXqciint32,
                         "Qualcomm uC Interrupts custom opcode table");
+  TRY_TO_DECODE_FEATURE(RISCV::FeatureStdExtZfinx, DecoderTableXVortexZfinx32,
+                        "Vortex custom opcode table (Float in Integer)");
   TRY_TO_DECODE_FEATURE(RISCV::FeatureVendorXVortex, DecoderTableXVortex32,
                         "Vortex custom opcode table");
   TRY_TO_DECODE(true, DecoderTable32, "RISCV32 table");
