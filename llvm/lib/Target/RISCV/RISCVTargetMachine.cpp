@@ -135,6 +135,12 @@ static cl::opt<bool> EnableRISCVDeadRegisterElimination(
              " them with stores to x0"),
     cl::init(true));
 
+static cl::opt<bool> VortexDefaultTune(
+    "riscv-vortex-default-tune", cl::Hidden,
+    cl::desc("Tune for the Vortex core when the Vortex extensions are on and "
+             "no CPU or tuning is named"),
+    cl::init(true));
+
 static cl::opt<bool>
     EnableSinkFold("riscv-enable-sink-fold",
                    cl::desc("Enable sinking and folding of instruction copies"),
@@ -234,19 +240,36 @@ static Reloc::Model getEffectiveRelocModel(const Triple &TT,
   return RM.value_or(Reloc::Static);
 }
 
-// Register windows are placed by the compiler, so the linker must not rewrite
-// window code: a relaxed sequence can move gp or ra into a field whose window is
-// nonzero, and deleted instructions break vx_rwin fusion pairs.
-static std::string vortexFeatures(StringRef FS) {
+static bool hasVortex(StringRef FS) {
   bool XVortex = false;
   SmallVector<StringRef, 32> Features;
   FS.split(Features, ',', -1, /*KeepEmpty=*/false);
   for (StringRef F : Features)
     if (F.drop_front() == "xvortex")
       XVortex = F.front() == '+';
-  if (!XVortex || RISCV::getVortexMaxRegs() <= 32)
+  return XVortex;
+}
+
+// Register windows are placed by the compiler, so the linker must not rewrite
+// window code: a relaxed sequence can move gp or ra into a field whose window is
+// nonzero, and deleted instructions break vx_rwin fusion pairs.
+static std::string vortexFeatures(StringRef FS) {
+  if (!hasVortex(FS) || RISCV::getVortexMaxRegs() <= 32)
     return FS.str();
   return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
+}
+
+// A Vortex kernel built without a named CPU or tuning is tuned for the Vortex
+// core of its XLEN, so the scheduler sees its latencies; generic tuning has no
+// scheduling model.
+static std::string vortexTuneCPU(const Triple &TT, StringRef TuneCPU,
+                                 bool Named, StringRef FS) {
+  if (Named || !VortexDefaultTune || !hasVortex(FS))
+    return TuneCPU.str();
+  if (!TuneCPU.empty() && TuneCPU != "generic" && TuneCPU != "generic-rv32" &&
+      TuneCPU != "generic-rv64")
+    return TuneCPU.str();
+  return TT.isArch64Bit() ? "vortex-rv64" : "vortex-rv32";
 }
 
 RISCVTargetMachine::RISCVTargetMachine(const Target &T, const Triple &TT,
@@ -287,10 +310,11 @@ RISCVTargetMachine::getSubtargetImpl(const Function &F) const {
 
   std::string CPU =
       CPUAttr.isValid() ? CPUAttr.getValueAsString().str() : TargetCPU;
-  std::string TuneCPU =
-      TuneAttr.isValid() ? TuneAttr.getValueAsString().str() : CPU;
   std::string FS = vortexFeatures(
       FSAttr.isValid() ? FSAttr.getValueAsString() : StringRef(TargetFS));
+  std::string TuneCPU = vortexTuneCPU(
+      TargetTriple, TuneAttr.isValid() ? TuneAttr.getValueAsString() : CPU,
+      TuneAttr.isValid(), FS);
 
   unsigned RVVBitsMin = RVVVectorBitsMinOpt;
   unsigned RVVBitsMax = RVVVectorBitsMaxOpt;

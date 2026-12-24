@@ -18,8 +18,9 @@
 # fits: it is scheduled as without windows (the constant for the branch next
 # to its use, not first). @high keeps 36 loaded values live in its original
 # order, so level order takes one step of every chain at a time (a run of
-# multiplies after the loads). Without the gate every region is in level
-# order (the constant at the first level).
+# multiplies after the loads), where the generic scheduler only runs each add
+# far enough behind its multiply to cover the multiply's latency. Without the
+# gate every region is in level order (the constant at the first level).
 
 # LOW-LABEL: name: low
 # LOW:         LW %0, 0
@@ -31,9 +32,9 @@
 # LOW-NEXT:    BEQ
 
 # ALL-LABEL: name: low
-# ALL:         LW %0, 0
+# ALL:         ADDI $x0, 1
+# ALL-NEXT:    LW %0, 0
 # ALL-NEXT:    LW %0, 8
-# ALL-NEXT:    ADDI $x0, 1
 # ALL-NEXT:    ADD
 # ALL-NEXT:    MUL
 
@@ -41,8 +42,10 @@
 # LEVEL:         LW %0, 140
 # LEVEL-NEXT:    MUL
 # LEVEL-NEXT:    MUL
+# LEVEL-NEXT:    MUL
 # GENERIC-LABEL: name: high
 # GENERIC:       LW %0, 140
+# GENERIC-NEXT:  MUL
 # GENERIC-NEXT:  MUL
 # GENERIC-NEXT:  ADD
 

@@ -2,8 +2,8 @@
 # RUN: not llvm-mca -mtriple=riscv64 -mcpu=rocket-rv64 -mattr=+f,+xvortextfu < %s 2>&1 | FileCheck %s
 # RUN: not llvm-mca -mtriple=riscv64 -mcpu=sifive-p670 -mattr=+f,+xvortextfu < %s 2>&1 | FileCheck %s
 
-# No model describes the TFU. Its scheduling class says so, instead of being
-# unresolved.
+# Only the Vortex models describe the TFU. On other cores its scheduling class
+# says so, instead of being unresolved.
 
 vx_rcp.s fa0, fa1
 
