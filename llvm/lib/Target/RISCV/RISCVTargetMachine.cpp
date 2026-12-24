@@ -199,6 +199,7 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   initializeRISCVDeadRegisterDefinitionsPass(*PR);
   initializeRISCVMakeCompressibleOptPass(*PR);
   initializeRISCVVortexRegWindowPass(*PR);
+  initializeRISCVVortexBankReassignPass(*PR);
   initializeRISCVGatherScatterLoweringPass(*PR);
   initializeRISCVCodeGenPreparePass(*PR);
   initializeRISCVVortexKEntryPass(*PR);
@@ -538,6 +539,7 @@ public:
   bool addRegAssignAndRewriteOptimized() override;
   void addPreRegAlloc() override;
   void addPostRegAlloc() override;
+  bool addPreRewrite() override;
   void addFastRegAlloc() override;
 
   std::unique_ptr<CSEConfigBase> getCSEConfig() const override;
@@ -804,6 +806,12 @@ void RISCVPassConfig::addFastRegAlloc() {
   TargetPassConfig::addFastRegAlloc();
 }
 
+bool RISCVPassConfig::addPreRewrite() {
+  if (TM->getOptLevel() == CodeGenOptLevel::None)
+    return false;
+  addPass(createRISCVVortexBankReassignPass());
+  return true;
+}
 
 void RISCVPassConfig::addPostRegAlloc() {
   if (TM->getOptLevel() != CodeGenOptLevel::None &&

@@ -799,9 +799,9 @@ define <2 x float> @div_v2f32_estimate(<2 x float> %a, <2 x float> %b) #0 {
 ; TFU32-NEXT:    snez a5, a0
 ; TFU32-NEXT:    snez a6, a1
 ; TFU32-NEXT:    addi a5, a5, -1
-; TFU32-NEXT:    addi a6, a6, -1
+; TFU32-NEXT:    addi a7, a6, -1
 ; TFU32-NEXT:    and a5, a5, a2
-; TFU32-NEXT:    and a2, a6, a2
+; TFU32-NEXT:    and a2, a7, a2
 ; TFU32-NEXT:    xor a6, a5, a3
 ; TFU32-NEXT:    xor a5, a5, a4
 ; TFU32-NEXT:    xor a3, a2, a3
@@ -841,9 +841,9 @@ define <2 x float> @div_v2f32_estimate(<2 x float> %a, <2 x float> %b) #0 {
 ; TFU64-NEXT:    snez a5, a0
 ; TFU64-NEXT:    snez a6, a1
 ; TFU64-NEXT:    addi a5, a5, -1
-; TFU64-NEXT:    addi a6, a6, -1
+; TFU64-NEXT:    addi a7, a6, -1
 ; TFU64-NEXT:    and a5, a5, a2
-; TFU64-NEXT:    and a2, a6, a2
+; TFU64-NEXT:    and a2, a7, a2
 ; TFU64-NEXT:    xor a6, a5, a3
 ; TFU64-NEXT:    xor a5, a5, a4
 ; TFU64-NEXT:    xor a3, a2, a3

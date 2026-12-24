@@ -453,9 +453,9 @@ define void @copy_v2f32_align2(ptr %p, ptr %q) {
 ; VX-NEXT:    lhu a0, 0(a0)
 ; VX-NEXT:    slli a2, a2, 16
 ; VX-NEXT:    or a2, a2, a3
-; VX-NEXT:    slli a4, a4, 16
+; VX-NEXT:    slli a3, a4, 16
 ; VX-NEXT:    fmv.w.x fa1, a2
-; VX-NEXT:    or a0, a4, a0
+; VX-NEXT:    or a0, a3, a0
 ; VX-NEXT:    fmv.w.x fa0, a0
 ; VX-NEXT:    vx_fsw.d fa0, 0(a1)
 ; VX-NEXT:    ret

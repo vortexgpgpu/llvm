@@ -98,6 +98,9 @@ void initializeRISCVVortexKEntryPass(PassRegistry &);
 // CheckOnly: replay the placed windows and fail on a mismatch, inserting
 // nothing (run after the passes that may still add instructions).
 FunctionPass *createRISCVVortexRegWindowPass(bool CheckOnly = false);
+
+FunctionPass *createRISCVVortexBankReassignPass();
+void initializeRISCVVortexBankReassignPass(PassRegistry &);
 class MachineSchedContext;
 class ScheduleDAGMILive;
 ScheduleDAGMILive *createVortexWindowSchedLive(MachineSchedContext *C);

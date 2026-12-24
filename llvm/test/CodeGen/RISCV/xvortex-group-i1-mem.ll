@@ -84,11 +84,11 @@ define <4 x i32> @load_v4i1(ptr %p) {
 ; RV64-NEXT:    andi a1, a1, 1
 ; RV64-NEXT:    srli a2, a2, 63
 ; RV64-NEXT:    srli a3, a3, 63
-; RV64-NEXT:    srli a4, a4, 63
+; RV64-NEXT:    srli a5, a4, 63
 ; RV64-NEXT:    sw a1, 0(a0)
 ; RV64-NEXT:    sw a2, 4(a0)
 ; RV64-NEXT:    sw a3, 8(a0)
-; RV64-NEXT:    sw a4, 12(a0)
+; RV64-NEXT:    sw a5, 12(a0)
 ; RV64-NEXT:    ret
   %m = load <4 x i1>, ptr %p
   %z = zext <4 x i1> %m to <4 x i32>
@@ -123,9 +123,9 @@ define void @store_v8i1(ptr %p, <8 x i32> %a) {
 ; RV32-NEXT:    or a2, a2, a3
 ; RV32-NEXT:    or a1, a6, a1
 ; RV32-NEXT:    or a2, a2, a4
-; RV32-NEXT:    or a1, a1, a2
+; RV32-NEXT:    or a2, a1, a2
 ; RV32-NEXT:    slli a5, a5, 7
-; RV32-NEXT:    or a1, a1, a5
+; RV32-NEXT:    or a1, a2, a5
 ; RV32-NEXT:    sb a1, 0(a0)
 ; RV32-NEXT:    ret
 ;
@@ -157,9 +157,9 @@ define void @store_v8i1(ptr %p, <8 x i32> %a) {
 ; RV64-NEXT:    or a2, a2, a3
 ; RV64-NEXT:    or a1, a6, a1
 ; RV64-NEXT:    or a2, a2, a4
-; RV64-NEXT:    or a1, a1, a2
+; RV64-NEXT:    or a2, a1, a2
 ; RV64-NEXT:    slli a5, a5, 7
-; RV64-NEXT:    or a1, a1, a5
+; RV64-NEXT:    or a1, a2, a5
 ; RV64-NEXT:    sb a1, 0(a0)
 ; RV64-NEXT:    ret
   %c = trunc <8 x i32> %a to <8 x i1>
