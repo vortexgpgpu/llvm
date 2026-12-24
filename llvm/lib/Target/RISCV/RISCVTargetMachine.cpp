@@ -483,6 +483,9 @@ public:
     ScheduleDAGMILive *DAG = nullptr;
     if (RISCV::useVortexWindowSched(C->MF->getSubtarget()))
       DAG = createVortexWindowSchedLive(C);
+    else if (C->MF->getSubtarget<RISCVSubtarget>().hasVendorXVortex() &&
+             C->MF->getSubtarget().getSchedModel().hasInstrSchedModel())
+      DAG = createVortexSchedLive(C);
     if (EnableMISchedLoadStoreClustering) {
       DAG = DAG ? DAG : createGenericSchedLive(C);
       DAG->addMutation(createLoadClusterDAGMutation(

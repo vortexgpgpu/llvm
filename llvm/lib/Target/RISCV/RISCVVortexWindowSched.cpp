@@ -18,9 +18,13 @@
 // order fits in x0..x31 is scheduled as without windows: the generic
 // directions and heuristics, with the integer pressure held to what x0..x31
 // hold ahead of them. That removes the window writes level order brings into
-// such regions, but level order is also what hides the latency of loads and
-// long operations here (the generic heuristics see the default latencies), so
-// the gate is off by default.
+// such regions, but level order also interleaves independent chains more
+// evenly than the generic heuristics do, even with the Vortex latencies, and
+// the gate loses more than it gains, so it is off by default.
+//
+// Both schedulers, and the generic one for Vortex code tuned with a
+// scheduling model, keep a region's original order when their schedule
+// exceeds the allocatable registers by more than that order does.
 //
 //===----------------------------------------------------------------------===//
 
@@ -28,7 +32,10 @@
 #include "RISCVRegisterInfo.h"
 #include "MCTargetDesc/RISCVMCTargetDesc.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/CodeGen/LiveIntervals.h"
 #include "llvm/CodeGen/MachineScheduler.h"
+#include "llvm/CodeGen/MacroFusion.h"
+#include "llvm/CodeGen/RegisterPressure.h"
 #include "llvm/CodeGen/RegisterClassInfo.h"
 #include "llvm/Support/CommandLine.h"
 #include <climits>
@@ -40,6 +47,11 @@ static cl::opt<bool> PressureGate(
     cl::desc("Vortex: schedule in level order only the regions whose integer "
              "pressure in program order exceeds x0..x31; the others as "
              "without windows"));
+
+static cl::opt<bool> RevertOverPressure(
+    "riscv-vortex-sched-revert", cl::Hidden, cl::init(true),
+    cl::desc("Vortex: keep a region's original order when its schedule "
+             "exceeds the allocatable registers by more than the original"));
 
 namespace {
 
@@ -206,11 +218,115 @@ protected:
   }
 };
 
+// Vortex issues in order and its latencies are long (24 cycles for a load),
+// so the scheduler hides them by starting independent work early, which keeps
+// more values live. Where that overflows the registers the allocator has, the
+// spill code costs more than the latency saved. After scheduling a region,
+// if any pressure set exceeds its allocatable limit by more than in the
+// region's original order, the original order is restored.
+class VortexScheduleDAGMILive : public ScheduleDAGMILive {
+public:
+  using ScheduleDAGMILive::ScheduleDAGMILive;
+
+  void schedule() override {
+    if (!RevertOverPressure) {
+      ScheduleDAGMILive::schedule();
+      return;
+    }
+    SmallVector<MachineInstr *, 32> Orig;
+    for (MachineInstr &MI : make_range(RegionBegin, RegionEnd)) {
+      // Restoring debug instructions would need their own bookkeeping.
+      if (MI.isDebugInstr()) {
+        ScheduleDAGMILive::schedule();
+        return;
+      }
+      Orig.push_back(&MI);
+    }
+    std::vector<unsigned> Before = maxExcess();
+    ScheduleDAGMILive::schedule();
+    if (Orig.size() < 2 || !raisesExcess(Before, maxExcess()))
+      return;
+    restore(Orig);
+  }
+
+private:
+  // Maximum excess per pressure set over its allocatable limit, over the
+  // region as it stands: walk it bottom up from the live-outs, the region
+  // boundary included, as buildDAGWithRegPressure counts it.
+  std::vector<unsigned> maxExcess() {
+    IntervalPressure P;
+    RegPressureTracker T(P);
+    T.init(&MF, RegClassInfo, LIS, BB, LiveRegionEnd, ShouldTrackLaneMasks,
+           /*TrackUntiedDefs=*/false);
+    if (LiveRegionEnd != RegionEnd)
+      T.recede();
+    while (T.getPos() != RegionBegin)
+      T.recede();
+    T.closeRegion();
+    std::vector<unsigned> E(P.MaxSetPressure.size(), 0);
+    for (unsigned I = 0, N = E.size(); I != N; ++I) {
+      unsigned Limit = RegClassInfo->getRegPressureSetLimit(I);
+      if (P.MaxSetPressure[I] > Limit)
+        E[I] = P.MaxSetPressure[I] - Limit;
+    }
+    return E;
+  }
+
+  static bool raisesExcess(ArrayRef<unsigned> Before,
+                           ArrayRef<unsigned> After) {
+    for (unsigned I = 0, N = std::min(Before.size(), After.size()); I != N;
+         ++I)
+      if (After[I] > Before[I])
+        return true;
+    return false;
+  }
+
+  // Move the instructions back into their original order and fix up the
+  // liveness flags, as AMDGPU's schedule reverting does.
+  void restore(ArrayRef<MachineInstr *> Orig) {
+    // Rebuild the region from its top: each instruction goes right after the
+    // one placed before it.
+    RegionEnd = RegionBegin;
+    for (MachineInstr *MI : Orig) {
+      if (MI->getIterator() != RegionEnd) {
+        BB->remove(MI);
+        BB->insert(RegionEnd, MI);
+        LIS->handleMove(*MI, true);
+      }
+      RegisterOperands RegOpers;
+      RegOpers.collect(*MI, *TRI, MRI, ShouldTrackLaneMasks, false);
+      if (ShouldTrackLaneMasks) {
+        // Scheduling with lane masks rewrote the read-undef flags of
+        // subregister defs: recompute them for the original order. Without
+        // lane masks they were left alone.
+        for (MachineOperand &Op : MI->all_defs())
+          Op.setIsUndef(false);
+        SlotIndex Idx = LIS->getInstructionIndex(*MI).getRegSlot();
+        RegOpers.adjustLaneLiveness(*LIS, MRI, Idx, MI);
+      } else {
+        RegOpers.detectDeadDefs(*MI, *LIS);
+      }
+      RegionEnd = std::next(MI->getIterator());
+    }
+    RegionBegin = Orig.front()->getIterator();
+  }
+};
+
 } // end anonymous namespace
 
 ScheduleDAGMILive *llvm::createVortexWindowSchedLive(MachineSchedContext *C) {
-  ScheduleDAGMILive *DAG =
-      new ScheduleDAGMILive(C, std::make_unique<VortexWindowSchedStrategy>(C));
+  ScheduleDAGMILive *DAG = new VortexScheduleDAGMILive(
+      C, std::make_unique<VortexWindowSchedStrategy>(C));
   DAG->addMutation(createCopyConstrainDAGMutation(DAG->TII, DAG->TRI));
+  return DAG;
+}
+
+ScheduleDAGMILive *llvm::createVortexSchedLive(MachineSchedContext *C) {
+  ScheduleDAGMILive *DAG =
+      new VortexScheduleDAGMILive(C, std::make_unique<GenericScheduler>(C));
+  DAG->addMutation(createCopyConstrainDAGMutation(DAG->TII, DAG->TRI));
+  const auto &MacroFusions = C->MF->getSubtarget().getMacroFusions();
+  if (!MacroFusions.empty())
+    DAG->addMutation(createMacroFusionDAGMutation(MacroFusions));
   return DAG;
 }

@@ -101,6 +101,10 @@ FunctionPass *createRISCVVortexRegWindowPass(bool CheckOnly = false);
 class MachineSchedContext;
 class ScheduleDAGMILive;
 ScheduleDAGMILive *createVortexWindowSchedLive(MachineSchedContext *C);
+// The generic scheduler, keeping a region's original order where its schedule
+// would overflow the registers more than that order (Vortex code tuned with a
+// scheduling model).
+ScheduleDAGMILive *createVortexSchedLive(MachineSchedContext *C);
 void initializeRISCVVortexRegWindowPass(PassRegistry &);
 
 namespace RISCV {
