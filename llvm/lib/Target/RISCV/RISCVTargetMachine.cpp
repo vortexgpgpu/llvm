@@ -137,8 +137,8 @@ static cl::opt<bool> EnableRISCVDeadRegisterElimination(
 
 static cl::opt<bool> VortexDefaultTune(
     "riscv-vortex-default-tune", cl::Hidden,
-    cl::desc("Tune for the Vortex core when the Vortex extensions are on and "
-             "no CPU or tuning is named"),
+    cl::desc("Tune for the Vortex core when the Vortex extensions and "
+             "register windows are on and no CPU or tuning is named"),
     cl::init(true));
 
 static cl::opt<bool>
@@ -259,12 +259,15 @@ static std::string vortexFeatures(StringRef FS) {
   return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
 }
 
-// A Vortex kernel built without a named CPU or tuning is tuned for the Vortex
-// core of its XLEN, so the scheduler sees its latencies; generic tuning has no
-// scheduling model.
+// A Vortex kernel with register windows, built without a named CPU or tuning,
+// is tuned for the Vortex core of its XLEN, so the scheduler sees its
+// latencies; generic tuning has no scheduling model. Without windows the
+// in-order model still costs spills on some kernels (sgemmx +31% on SimX),
+// so 32-register code keeps generic tuning unless it names the Vortex core.
 static std::string vortexTuneCPU(const Triple &TT, StringRef TuneCPU,
                                  bool Named, StringRef FS) {
-  if (Named || !VortexDefaultTune || !hasVortex(FS))
+  if (Named || !VortexDefaultTune || !hasVortex(FS) ||
+      RISCV::getVortexMaxRegs() <= 32)
     return TuneCPU.str();
   if (!TuneCPU.empty() && TuneCPU != "generic" && TuneCPU != "generic-rv32" &&
       TuneCPU != "generic-rv64")

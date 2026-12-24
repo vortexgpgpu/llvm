@@ -1,7 +1,8 @@
-; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -verify-machineinstrs < %s \
-; RUN:   | FileCheck %s --check-prefix=REVERT
-; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -verify-machineinstrs \
-; RUN:   -riscv-vortex-sched-revert=false < %s | FileCheck %s --check-prefix=KEEP
+; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -mcpu=vortex-rv32 \
+; RUN:   -verify-machineinstrs < %s | FileCheck %s --check-prefix=REVERT
+; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -mcpu=vortex-rv32 \
+; RUN:   -verify-machineinstrs -riscv-vortex-sched-revert=false < %s \
+; RUN:   | FileCheck %s --check-prefix=KEEP
 
 ; With the Vortex model the scheduler starts the loads of this unrolled dot
 ; product far ahead of their 24-cycle use, which needs more registers than

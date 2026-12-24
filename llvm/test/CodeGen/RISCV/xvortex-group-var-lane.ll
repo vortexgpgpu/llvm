@@ -15,12 +15,12 @@ define i32 @ext_v4i32(ptr %p, i32 %i) {
 ; RV32:       # %bb.0:
 ; RV32-NEXT:    addi sp, sp, -16
 ; RV32-NEXT:    .cfi_def_cfa_offset 16
-; RV32-NEXT:    lw a5, 12(a0)
-; RV32-NEXT:    lw a4, 8(a0)
-; RV32-NEXT:    lw a3, 4(a0)
-; RV32-NEXT:    lw a2, 0(a0)
-; RV32-NEXT:    mv a0, sp
 ; RV32-NEXT:    andi a1, a1, 3
+; RV32-NEXT:    lw a2, 0(a0)
+; RV32-NEXT:    lw a3, 4(a0)
+; RV32-NEXT:    lw a4, 8(a0)
+; RV32-NEXT:    lw a5, 12(a0)
+; RV32-NEXT:    mv a0, sp
 ; RV32-NEXT:    slli a1, a1, 2
 ; RV32-NEXT:    or a0, a0, a1
 ; RV32-NEXT:    add a5, a5, a5
@@ -40,20 +40,20 @@ define i32 @ext_v4i32(ptr %p, i32 %i) {
 ; RV64:       # %bb.0:
 ; RV64-NEXT:    addi sp, sp, -32
 ; RV64-NEXT:    .cfi_def_cfa_offset 32
-; RV64-NEXT:    lw a2, 12(a0)
-; RV64-NEXT:    lw a3, 8(a0)
-; RV64-NEXT:    lw a4, 4(a0)
-; RV64-NEXT:    lw a0, 0(a0)
-; RV64-NEXT:    mv a5, sp
+; RV64-NEXT:    lw a2, 0(a0)
+; RV64-NEXT:    lw a3, 4(a0)
+; RV64-NEXT:    lw a4, 8(a0)
+; RV64-NEXT:    lw a0, 12(a0)
 ; RV64-NEXT:    andi a1, a1, 3
+; RV64-NEXT:    mv a5, sp
 ; RV64-NEXT:    slli a1, a1, 3
-; RV64-NEXT:    add t6, a2, a2
-; RV64-NEXT:    add t5, a3, a3
-; RV64-NEXT:    add a3, a4, a4
-; RV64-NEXT:    add a2, a0, a0
+; RV64-NEXT:    add t6, a0, a0
+; RV64-NEXT:    add a4, a4, a4
+; RV64-NEXT:    add a3, a3, a3
+; RV64-NEXT:    add a2, a2, a2
 ; RV64-NEXT:    sd a2, 0(sp)
 ; RV64-NEXT:    sd a3, 8(sp)
-; RV64-NEXT:    sd t5, 16(sp)
+; RV64-NEXT:    sd a4, 16(sp)
 ; RV64-NEXT:    sd t6, 24(sp)
 ; RV64-NEXT:    add a1, a5, a1
 ; RV64-NEXT:    ld a0, 0(a1)
@@ -83,12 +83,12 @@ define i32 @ext_v8i32(ptr %p, i32 %i) {
 ; RV32-NEXT:    lw a2, 16(a0)
 ; RV32-NEXT:    lw a4, 24(a0)
 ; RV32-NEXT:    lw a5, 28(a0)
-; RV32-NEXT:    lw s1, 4(a0)
-; RV32-NEXT:    lw s0, 0(a0)
-; RV32-NEXT:    lw s2, 8(a0)
-; RV32-NEXT:    lw s3, 12(a0)
 ; RV32-NEXT:    add a3, a3, a3
 ; RV32-NEXT:    add a2, a2, a2
+; RV32-NEXT:    lw s0, 0(a0)
+; RV32-NEXT:    lw s1, 4(a0)
+; RV32-NEXT:    lw s2, 8(a0)
+; RV32-NEXT:    lw s3, 12(a0)
 ; RV32-NEXT:    sw a2, 16(sp)
 ; RV32-NEXT:    add a4, a4, a4
 ; RV32-NEXT:    sw a3, 20(sp)
@@ -104,8 +104,8 @@ define i32 @ext_v8i32(ptr %p, i32 %i) {
 ; RV32-NEXT:    sw a0, 8(sp)
 ; RV32-NEXT:    sw s3, 12(sp)
 ; RV32-NEXT:    andi a1, a1, 7
-; RV32-NEXT:    slli a1, a1, 2
 ; RV32-NEXT:    mv a0, sp
+; RV32-NEXT:    slli a1, a1, 2
 ; RV32-NEXT:    add a0, a0, a1
 ; RV32-NEXT:    lw a0, 0(a0)
 ; RV32-NEXT:    lw s0, 44(sp) # 4-byte Folded Reload
@@ -122,54 +122,58 @@ define i32 @ext_v8i32(ptr %p, i32 %i) {
 ;
 ; RV64-LABEL: ext_v8i32:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    addi sp, sp, -96
-; RV64-NEXT:    .cfi_def_cfa_offset 96
-; RV64-NEXT:    sd s0, 88(sp) # 8-byte Folded Spill
-; RV64-NEXT:    sd s1, 80(sp) # 8-byte Folded Spill
-; RV64-NEXT:    sd s2, 72(sp) # 8-byte Folded Spill
-; RV64-NEXT:    sd s3, 64(sp) # 8-byte Folded Spill
+; RV64-NEXT:    addi sp, sp, -112
+; RV64-NEXT:    .cfi_def_cfa_offset 112
+; RV64-NEXT:    sd s0, 104(sp) # 8-byte Folded Spill
+; RV64-NEXT:    sd s1, 96(sp) # 8-byte Folded Spill
+; RV64-NEXT:    sd s3, 88(sp) # 8-byte Folded Spill
+; RV64-NEXT:    sd s6, 80(sp) # 8-byte Folded Spill
+; RV64-NEXT:    sd s7, 72(sp) # 8-byte Folded Spill
 ; RV64-NEXT:    .cfi_offset s0, -8
 ; RV64-NEXT:    .cfi_offset s1, -16
-; RV64-NEXT:    .cfi_offset s2, -24
-; RV64-NEXT:    .cfi_offset s3, -32
-; RV64-NEXT:    lw a2, 20(a0)
-; RV64-NEXT:    lw a4, 16(a0)
-; RV64-NEXT:    lw a5, 24(a0)
-; RV64-NEXT:    lw a6, 28(a0)
-; RV64-NEXT:    lw a7, 4(a0)
-; RV64-NEXT:    lw t0, 0(a0)
-; RV64-NEXT:    lw t1, 8(a0)
-; RV64-NEXT:    lw a0, 12(a0)
-; RV64-NEXT:    add a3, a2, a2
-; RV64-NEXT:    add a2, a4, a4
+; RV64-NEXT:    .cfi_offset s3, -24
+; RV64-NEXT:    .cfi_offset s6, -32
+; RV64-NEXT:    .cfi_offset s7, -40
+; RV64-NEXT:    lw a2, 16(a0)
+; RV64-NEXT:    lw a3, 20(a0)
+; RV64-NEXT:    lw a4, 0(a0)
+; RV64-NEXT:    lw a5, 4(a0)
+; RV64-NEXT:    lw a6, 8(a0)
+; RV64-NEXT:    lw a7, 12(a0)
+; RV64-NEXT:    lw t0, 24(a0)
+; RV64-NEXT:    lw a0, 28(a0)
+; RV64-NEXT:    add a3, a3, a3
+; RV64-NEXT:    add a2, a2, a2
 ; RV64-NEXT:    sd a2, 32(sp)
-; RV64-NEXT:    add a4, a5, a5
+; RV64-NEXT:    add s6, t0, t0
 ; RV64-NEXT:    sd a3, 40(sp)
-; RV64-NEXT:    add a5, a6, a6
-; RV64-NEXT:    sd a4, 48(sp)
-; RV64-NEXT:    sd a5, 56(sp)
-; RV64-NEXT:    add s1, a7, a7
-; RV64-NEXT:    add s0, t0, t0
+; RV64-NEXT:    add s7, a0, a0
+; RV64-NEXT:    sd s6, 48(sp)
+; RV64-NEXT:    sd s7, 56(sp)
+; RV64-NEXT:    add s1, a5, a5
+; RV64-NEXT:    add s0, a4, a4
 ; RV64-NEXT:    sd s0, 0(sp)
-; RV64-NEXT:    add s2, t1, t1
+; RV64-NEXT:    add a0, a6, a6
 ; RV64-NEXT:    sd s1, 8(sp)
-; RV64-NEXT:    add s3, a0, a0
-; RV64-NEXT:    sd s2, 16(sp)
+; RV64-NEXT:    add s3, a7, a7
+; RV64-NEXT:    sd a0, 16(sp)
 ; RV64-NEXT:    sd s3, 24(sp)
 ; RV64-NEXT:    andi a1, a1, 7
-; RV64-NEXT:    slli a1, a1, 3
 ; RV64-NEXT:    mv a0, sp
+; RV64-NEXT:    slli a1, a1, 3
 ; RV64-NEXT:    add a0, a0, a1
 ; RV64-NEXT:    ld a0, 0(a0)
-; RV64-NEXT:    ld s0, 88(sp) # 8-byte Folded Reload
-; RV64-NEXT:    ld s1, 80(sp) # 8-byte Folded Reload
-; RV64-NEXT:    ld s2, 72(sp) # 8-byte Folded Reload
-; RV64-NEXT:    ld s3, 64(sp) # 8-byte Folded Reload
+; RV64-NEXT:    ld s0, 104(sp) # 8-byte Folded Reload
+; RV64-NEXT:    ld s1, 96(sp) # 8-byte Folded Reload
+; RV64-NEXT:    ld s3, 88(sp) # 8-byte Folded Reload
+; RV64-NEXT:    ld s6, 80(sp) # 8-byte Folded Reload
+; RV64-NEXT:    ld s7, 72(sp) # 8-byte Folded Reload
 ; RV64-NEXT:    .cfi_restore s0
 ; RV64-NEXT:    .cfi_restore s1
-; RV64-NEXT:    .cfi_restore s2
 ; RV64-NEXT:    .cfi_restore s3
-; RV64-NEXT:    addi sp, sp, 96
+; RV64-NEXT:    .cfi_restore s6
+; RV64-NEXT:    .cfi_restore s7
+; RV64-NEXT:    addi sp, sp, 112
 ; RV64-NEXT:    .cfi_def_cfa_offset 0
 ; RV64-NEXT:    ret
   %v = load <8 x i32>, ptr %p
@@ -183,32 +187,32 @@ define float @ext_v8f32(ptr %p, i32 %i) {
 ; RV32:       # %bb.0:
 ; RV32-NEXT:    addi sp, sp, -32
 ; RV32-NEXT:    .cfi_def_cfa_offset 32
-; RV32-NEXT:    flw ft4, 16(a0)
 ; RV32-NEXT:    flw ft5, 20(a0)
+; RV32-NEXT:    flw ft4, 16(a0)
 ; RV32-NEXT:    flw ft6, 24(a0)
 ; RV32-NEXT:    flw ft7, 28(a0)
+; RV32-NEXT:    fadd.s ft5, ft5, ft5
+; RV32-NEXT:    fadd.s ft4, ft4, ft4
 ; RV32-NEXT:    flw ft0, 0(a0)
 ; RV32-NEXT:    flw ft1, 4(a0)
 ; RV32-NEXT:    flw ft2, 8(a0)
 ; RV32-NEXT:    flw ft3, 12(a0)
-; RV32-NEXT:    fadd.s ft4, ft4, ft4
-; RV32-NEXT:    fadd.s ft5, ft5, ft5
-; RV32-NEXT:    fadd.s ft6, ft6, ft6
-; RV32-NEXT:    fadd.s ft7, ft7, ft7
-; RV32-NEXT:    fadd.s ft0, ft0, ft0
-; RV32-NEXT:    fadd.s ft1, ft1, ft1
-; RV32-NEXT:    fadd.s ft2, ft2, ft2
-; RV32-NEXT:    fadd.s ft3, ft3, ft3
 ; RV32-NEXT:    fsw ft4, 16(sp)
+; RV32-NEXT:    fadd.s ft6, ft6, ft6
 ; RV32-NEXT:    fsw ft5, 20(sp)
+; RV32-NEXT:    fadd.s ft7, ft7, ft7
 ; RV32-NEXT:    fsw ft6, 24(sp)
 ; RV32-NEXT:    fsw ft7, 28(sp)
+; RV32-NEXT:    fadd.s ft1, ft1, ft1
+; RV32-NEXT:    fadd.s ft0, ft0, ft0
 ; RV32-NEXT:    fsw ft0, 0(sp)
+; RV32-NEXT:    fadd.s ft2, ft2, ft2
 ; RV32-NEXT:    fsw ft1, 4(sp)
+; RV32-NEXT:    fadd.s ft3, ft3, ft3
 ; RV32-NEXT:    fsw ft2, 8(sp)
 ; RV32-NEXT:    fsw ft3, 12(sp)
-; RV32-NEXT:    mv a0, sp
 ; RV32-NEXT:    andi a1, a1, 7
+; RV32-NEXT:    mv a0, sp
 ; RV32-NEXT:    slli a1, a1, 2
 ; RV32-NEXT:    add a0, a0, a1
 ; RV32-NEXT:    flw fa0, 0(a0)
@@ -220,32 +224,32 @@ define float @ext_v8f32(ptr %p, i32 %i) {
 ; RV64:       # %bb.0:
 ; RV64-NEXT:    addi sp, sp, -32
 ; RV64-NEXT:    .cfi_def_cfa_offset 32
-; RV64-NEXT:    flw ft4, 16(a0)
 ; RV64-NEXT:    flw ft5, 20(a0)
+; RV64-NEXT:    flw ft4, 16(a0)
 ; RV64-NEXT:    flw ft6, 24(a0)
 ; RV64-NEXT:    flw ft7, 28(a0)
+; RV64-NEXT:    fadd.s ft5, ft5, ft5
+; RV64-NEXT:    fadd.s ft4, ft4, ft4
 ; RV64-NEXT:    flw ft0, 0(a0)
 ; RV64-NEXT:    flw ft1, 4(a0)
 ; RV64-NEXT:    flw ft2, 8(a0)
 ; RV64-NEXT:    flw ft3, 12(a0)
-; RV64-NEXT:    fadd.s ft4, ft4, ft4
-; RV64-NEXT:    fadd.s ft5, ft5, ft5
-; RV64-NEXT:    fadd.s ft6, ft6, ft6
-; RV64-NEXT:    fadd.s ft7, ft7, ft7
-; RV64-NEXT:    fadd.s ft0, ft0, ft0
-; RV64-NEXT:    fadd.s ft1, ft1, ft1
-; RV64-NEXT:    fadd.s ft2, ft2, ft2
-; RV64-NEXT:    fadd.s ft3, ft3, ft3
 ; RV64-NEXT:    fsw ft4, 16(sp)
+; RV64-NEXT:    fadd.s ft6, ft6, ft6
 ; RV64-NEXT:    fsw ft5, 20(sp)
+; RV64-NEXT:    fadd.s ft7, ft7, ft7
 ; RV64-NEXT:    fsw ft6, 24(sp)
 ; RV64-NEXT:    fsw ft7, 28(sp)
+; RV64-NEXT:    fadd.s ft1, ft1, ft1
+; RV64-NEXT:    fadd.s ft0, ft0, ft0
 ; RV64-NEXT:    fsw ft0, 0(sp)
+; RV64-NEXT:    fadd.s ft2, ft2, ft2
 ; RV64-NEXT:    fsw ft1, 4(sp)
+; RV64-NEXT:    fadd.s ft3, ft3, ft3
 ; RV64-NEXT:    fsw ft2, 8(sp)
 ; RV64-NEXT:    fsw ft3, 12(sp)
-; RV64-NEXT:    mv a0, sp
 ; RV64-NEXT:    andi a1, a1, 7
+; RV64-NEXT:    mv a0, sp
 ; RV64-NEXT:    slli a1, a1, 2
 ; RV64-NEXT:    add a0, a0, a1
 ; RV64-NEXT:    flw fa0, 0(a0)
@@ -263,19 +267,19 @@ define void @ins_v4i32(ptr %p, ptr %q, i32 %i, i32 %s) {
 ; RV32:       # %bb.0:
 ; RV32-NEXT:    addi sp, sp, -16
 ; RV32-NEXT:    .cfi_def_cfa_offset 16
-; RV32-NEXT:    lw t3, 0(a0)
+; RV32-NEXT:    andi a2, a2, 3
+; RV32-NEXT:    mv a4, sp
+; RV32-NEXT:    slli a2, a2, 2
+; RV32-NEXT:    or a6, a4, a2
+; RV32-NEXT:    lw a2, 0(a0)
 ; RV32-NEXT:    lw t4, 4(a0)
 ; RV32-NEXT:    lw a4, 8(a0)
 ; RV32-NEXT:    lw a5, 12(a0)
-; RV32-NEXT:    mv a0, sp
-; RV32-NEXT:    andi a2, a2, 3
-; RV32-NEXT:    slli a2, a2, 2
-; RV32-NEXT:    or a0, a0, a2
-; RV32-NEXT:    sw t3, 0(sp)
+; RV32-NEXT:    sw a2, 0(sp)
 ; RV32-NEXT:    sw t4, 4(sp)
 ; RV32-NEXT:    sw a4, 8(sp)
 ; RV32-NEXT:    sw a5, 12(sp)
-; RV32-NEXT:    sw a3, 0(a0)
+; RV32-NEXT:    sw a3, 0(a6)
 ; RV32-NEXT:    lw a2, 0(sp)
 ; RV32-NEXT:    lw a3, 4(sp)
 ; RV32-NEXT:    lw a4, 8(sp)
@@ -292,19 +296,19 @@ define void @ins_v4i32(ptr %p, ptr %q, i32 %i, i32 %s) {
 ; RV64:       # %bb.0:
 ; RV64-NEXT:    addi sp, sp, -32
 ; RV64-NEXT:    .cfi_def_cfa_offset 32
+; RV64-NEXT:    andi a2, a2, 3
+; RV64-NEXT:    mv a4, sp
+; RV64-NEXT:    slli a2, a2, 3
+; RV64-NEXT:    add a2, a4, a2
 ; RV64-NEXT:    lw t3, 0(a0)
 ; RV64-NEXT:    lw t4, 4(a0)
 ; RV64-NEXT:    lw a4, 8(a0)
 ; RV64-NEXT:    lw a5, 12(a0)
-; RV64-NEXT:    mv a0, sp
-; RV64-NEXT:    andi a2, a2, 3
-; RV64-NEXT:    slli a2, a2, 3
-; RV64-NEXT:    add a0, a0, a2
 ; RV64-NEXT:    sd t3, 0(sp)
 ; RV64-NEXT:    sd t4, 8(sp)
 ; RV64-NEXT:    sd a4, 16(sp)
 ; RV64-NEXT:    sd a5, 24(sp)
-; RV64-NEXT:    sd a3, 0(a0)
+; RV64-NEXT:    sd a3, 0(a2)
 ; RV64-NEXT:    ld a2, 0(sp)
 ; RV64-NEXT:    ld a3, 8(sp)
 ; RV64-NEXT:    ld a4, 16(sp)
@@ -340,22 +344,22 @@ define void @ins_v8f32(ptr %p, ptr %q, i32 %i, float %s) {
 ; RV32-NEXT:    fsw ft6, 24(sp)
 ; RV32-NEXT:    fsw ft7, 28(sp)
 ; RV32-NEXT:    fsw ft0, 0(sp)
-; RV32-NEXT:    mv a0, sp
 ; RV32-NEXT:    andi a2, a2, 7
+; RV32-NEXT:    mv a0, sp
 ; RV32-NEXT:    slli a2, a2, 2
 ; RV32-NEXT:    add a0, a0, a2
 ; RV32-NEXT:    fsw ft1, 4(sp)
 ; RV32-NEXT:    fsw ft2, 8(sp)
 ; RV32-NEXT:    fsw ft3, 12(sp)
 ; RV32-NEXT:    fsw fa0, 0(a0)
-; RV32-NEXT:    flw ft0, 0(sp)
-; RV32-NEXT:    flw ft1, 4(sp)
-; RV32-NEXT:    flw ft2, 8(sp)
-; RV32-NEXT:    flw ft3, 12(sp)
 ; RV32-NEXT:    flw ft4, 16(sp)
 ; RV32-NEXT:    flw ft5, 20(sp)
 ; RV32-NEXT:    flw ft6, 24(sp)
 ; RV32-NEXT:    flw ft7, 28(sp)
+; RV32-NEXT:    flw ft0, 0(sp)
+; RV32-NEXT:    flw ft1, 4(sp)
+; RV32-NEXT:    flw ft2, 8(sp)
+; RV32-NEXT:    flw ft3, 12(sp)
 ; RV32-NEXT:    fsw ft0, 0(a1)
 ; RV32-NEXT:    fsw ft1, 4(a1)
 ; RV32-NEXT:    fsw ft2, 8(a1)
@@ -385,22 +389,22 @@ define void @ins_v8f32(ptr %p, ptr %q, i32 %i, float %s) {
 ; RV64-NEXT:    fsw ft6, 24(sp)
 ; RV64-NEXT:    fsw ft7, 28(sp)
 ; RV64-NEXT:    fsw ft0, 0(sp)
-; RV64-NEXT:    mv a0, sp
 ; RV64-NEXT:    andi a2, a2, 7
+; RV64-NEXT:    mv a0, sp
 ; RV64-NEXT:    slli a2, a2, 2
 ; RV64-NEXT:    add a0, a0, a2
 ; RV64-NEXT:    fsw ft1, 4(sp)
 ; RV64-NEXT:    fsw ft2, 8(sp)
 ; RV64-NEXT:    fsw ft3, 12(sp)
 ; RV64-NEXT:    fsw fa0, 0(a0)
-; RV64-NEXT:    flw ft0, 0(sp)
-; RV64-NEXT:    flw ft1, 4(sp)
-; RV64-NEXT:    flw ft2, 8(sp)
-; RV64-NEXT:    flw ft3, 12(sp)
 ; RV64-NEXT:    flw ft4, 16(sp)
 ; RV64-NEXT:    flw ft5, 20(sp)
 ; RV64-NEXT:    flw ft6, 24(sp)
 ; RV64-NEXT:    flw ft7, 28(sp)
+; RV64-NEXT:    flw ft0, 0(sp)
+; RV64-NEXT:    flw ft1, 4(sp)
+; RV64-NEXT:    flw ft2, 8(sp)
+; RV64-NEXT:    flw ft3, 12(sp)
 ; RV64-NEXT:    fsw ft0, 0(a1)
 ; RV64-NEXT:    fsw ft1, 4(a1)
 ; RV64-NEXT:    fsw ft2, 8(a1)
@@ -472,12 +476,12 @@ define i32 @ld_volatile_v4i32(ptr %p, i32 %i) {
 ; RV32:       # %bb.0:
 ; RV32-NEXT:    addi sp, sp, -16
 ; RV32-NEXT:    .cfi_def_cfa_offset 16
+; RV32-NEXT:    andi a1, a1, 3
 ; RV32-NEXT:    lw a5, 12(a0)
 ; RV32-NEXT:    lw a4, 8(a0)
 ; RV32-NEXT:    lw a3, 4(a0)
 ; RV32-NEXT:    lw a2, 0(a0)
 ; RV32-NEXT:    mv a0, sp
-; RV32-NEXT:    andi a1, a1, 3
 ; RV32-NEXT:    slli a1, a1, 2
 ; RV32-NEXT:    or a0, a0, a1
 ; RV32-NEXT:    sw a2, 0(sp)
@@ -497,8 +501,8 @@ define i32 @ld_volatile_v4i32(ptr %p, i32 %i) {
 ; RV64-NEXT:    lw a4, 8(a0)
 ; RV64-NEXT:    lw a3, 4(a0)
 ; RV64-NEXT:    lw a2, 0(a0)
-; RV64-NEXT:    mv a0, sp
 ; RV64-NEXT:    andi a1, a1, 3
+; RV64-NEXT:    mv a0, sp
 ; RV64-NEXT:    slli a1, a1, 3
 ; RV64-NEXT:    sd a2, 0(sp)
 ; RV64-NEXT:    sd a3, 8(sp)

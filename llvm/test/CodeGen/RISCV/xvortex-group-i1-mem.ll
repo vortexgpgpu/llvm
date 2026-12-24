@@ -97,69 +97,69 @@ define <4 x i32> @load_v4i1(ptr %p) {
 define void @store_v8i1(ptr %p, <8 x i32> %a) {
 ; RV32-LABEL: store_v8i1:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    lw a2, 0(a1)
-; RV32-NEXT:    lw a3, 4(a1)
-; RV32-NEXT:    lw a4, 8(a1)
-; RV32-NEXT:    lw a5, 12(a1)
-; RV32-NEXT:    lw a6, 16(a1)
-; RV32-NEXT:    lw a7, 20(a1)
-; RV32-NEXT:    lw t0, 24(a1)
-; RV32-NEXT:    lw a1, 28(a1)
-; RV32-NEXT:    andi a2, a2, 1
-; RV32-NEXT:    andi a3, a3, 1
-; RV32-NEXT:    andi a4, a4, 1
-; RV32-NEXT:    andi a5, a5, 1
+; RV32-NEXT:    lw a2, 16(a1)
+; RV32-NEXT:    lw a3, 20(a1)
+; RV32-NEXT:    lw a4, 24(a1)
+; RV32-NEXT:    lw a5, 28(a1)
+; RV32-NEXT:    lw a6, 0(a1)
+; RV32-NEXT:    lw a7, 4(a1)
+; RV32-NEXT:    lw t0, 8(a1)
+; RV32-NEXT:    lw a1, 12(a1)
 ; RV32-NEXT:    andi a6, a6, 1
 ; RV32-NEXT:    andi a7, a7, 1
 ; RV32-NEXT:    andi t0, t0, 1
-; RV32-NEXT:    slli a3, a3, 1
-; RV32-NEXT:    slli a4, a4, 2
-; RV32-NEXT:    slli a5, a5, 3
-; RV32-NEXT:    slli a6, a6, 4
-; RV32-NEXT:    slli a7, a7, 5
-; RV32-NEXT:    slli t0, t0, 6
+; RV32-NEXT:    andi a1, a1, 1
+; RV32-NEXT:    andi a2, a2, 1
+; RV32-NEXT:    andi a3, a3, 1
+; RV32-NEXT:    andi a4, a4, 1
+; RV32-NEXT:    slli a7, a7, 1
+; RV32-NEXT:    slli t0, t0, 2
+; RV32-NEXT:    slli a1, a1, 3
+; RV32-NEXT:    slli a2, a2, 4
+; RV32-NEXT:    slli a3, a3, 5
+; RV32-NEXT:    slli a4, a4, 6
+; RV32-NEXT:    or a6, a6, a7
+; RV32-NEXT:    or a1, t0, a1
 ; RV32-NEXT:    or a2, a2, a3
-; RV32-NEXT:    or a4, a4, a5
-; RV32-NEXT:    or a3, a6, a7
+; RV32-NEXT:    or a1, a6, a1
 ; RV32-NEXT:    or a2, a2, a4
-; RV32-NEXT:    or a3, a3, t0
-; RV32-NEXT:    or a2, a2, a3
-; RV32-NEXT:    slli a1, a1, 7
-; RV32-NEXT:    or a1, a2, a1
+; RV32-NEXT:    or a1, a1, a2
+; RV32-NEXT:    slli a5, a5, 7
+; RV32-NEXT:    or a1, a1, a5
 ; RV32-NEXT:    sb a1, 0(a0)
 ; RV32-NEXT:    ret
 ;
 ; RV64-LABEL: store_v8i1:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    lwu a2, 0(a1)
-; RV64-NEXT:    lwu a3, 8(a1)
-; RV64-NEXT:    lwu a4, 16(a1)
-; RV64-NEXT:    lwu a5, 24(a1)
-; RV64-NEXT:    lwu a6, 32(a1)
-; RV64-NEXT:    lwu a7, 40(a1)
-; RV64-NEXT:    lwu t0, 48(a1)
-; RV64-NEXT:    lw a1, 56(a1)
-; RV64-NEXT:    andi a2, a2, 1
-; RV64-NEXT:    andi a3, a3, 1
-; RV64-NEXT:    andi a4, a4, 1
-; RV64-NEXT:    andi a5, a5, 1
+; RV64-NEXT:    lwu a2, 32(a1)
+; RV64-NEXT:    lwu a3, 40(a1)
+; RV64-NEXT:    lwu a4, 48(a1)
+; RV64-NEXT:    lw a5, 56(a1)
+; RV64-NEXT:    lwu a6, 0(a1)
+; RV64-NEXT:    lwu a7, 8(a1)
+; RV64-NEXT:    lwu t0, 16(a1)
+; RV64-NEXT:    lwu a1, 24(a1)
 ; RV64-NEXT:    andi a6, a6, 1
 ; RV64-NEXT:    andi a7, a7, 1
 ; RV64-NEXT:    andi t0, t0, 1
-; RV64-NEXT:    slli a3, a3, 1
-; RV64-NEXT:    slli a4, a4, 2
-; RV64-NEXT:    slli a5, a5, 3
-; RV64-NEXT:    slli a6, a6, 4
-; RV64-NEXT:    slli a7, a7, 5
-; RV64-NEXT:    slli t0, t0, 6
+; RV64-NEXT:    andi a1, a1, 1
+; RV64-NEXT:    andi a2, a2, 1
+; RV64-NEXT:    andi a3, a3, 1
+; RV64-NEXT:    andi a4, a4, 1
+; RV64-NEXT:    slli a7, a7, 1
+; RV64-NEXT:    slli t0, t0, 2
+; RV64-NEXT:    slli a1, a1, 3
+; RV64-NEXT:    slli a2, a2, 4
+; RV64-NEXT:    slli a3, a3, 5
+; RV64-NEXT:    slli a4, a4, 6
+; RV64-NEXT:    or a6, a6, a7
+; RV64-NEXT:    or a1, t0, a1
 ; RV64-NEXT:    or a2, a2, a3
-; RV64-NEXT:    or a4, a4, a5
-; RV64-NEXT:    or a3, a6, a7
+; RV64-NEXT:    or a1, a6, a1
 ; RV64-NEXT:    or a2, a2, a4
-; RV64-NEXT:    or a3, a3, t0
-; RV64-NEXT:    or a2, a2, a3
-; RV64-NEXT:    slli a1, a1, 7
-; RV64-NEXT:    or a1, a2, a1
+; RV64-NEXT:    or a1, a1, a2
+; RV64-NEXT:    slli a5, a5, 7
+; RV64-NEXT:    or a1, a1, a5
 ; RV64-NEXT:    sb a1, 0(a0)
 ; RV64-NEXT:    ret
   %c = trunc <8 x i32> %a to <8 x i1>

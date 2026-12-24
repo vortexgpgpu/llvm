@@ -872,14 +872,14 @@ define <2 x float> @div_v2f32_estimate(<2 x float> %a, <2 x float> %b) #0 {
 ;
 ; NOTFU32-LABEL: div_v2f32_estimate:
 ; NOTFU32:       # %bb.0:
-; NOTFU32-NEXT:    fdiv.s fa0, fa0, fa2
 ; NOTFU32-NEXT:    fdiv.s fa1, fa1, fa3
+; NOTFU32-NEXT:    fdiv.s fa0, fa0, fa2
 ; NOTFU32-NEXT:    ret
 ;
 ; NOTFU64-LABEL: div_v2f32_estimate:
 ; NOTFU64:       # %bb.0:
-; NOTFU64-NEXT:    fdiv.s fa0, fa0, fa2
 ; NOTFU64-NEXT:    fdiv.s fa1, fa1, fa3
+; NOTFU64-NEXT:    fdiv.s fa0, fa0, fa2
 ; NOTFU64-NEXT:    ret
   %r = fdiv fast <2 x float> %a, %b
   ret <2 x float> %r
@@ -961,8 +961,8 @@ define <2 x float> @rsqrt_v2f32_estimate(<2 x float> %x) #0 {
 ; NOTFU32-NEXT:    fsqrt.s fa4, fa1
 ; NOTFU32-NEXT:    lui a0, 260096
 ; NOTFU32-NEXT:    fmv.w.x fa3, a0
-; NOTFU32-NEXT:    fdiv.s fa0, fa3, fa5
 ; NOTFU32-NEXT:    fdiv.s fa1, fa3, fa4
+; NOTFU32-NEXT:    fdiv.s fa0, fa3, fa5
 ; NOTFU32-NEXT:    ret
 ;
 ; NOTFU64-LABEL: rsqrt_v2f32_estimate:
@@ -971,8 +971,8 @@ define <2 x float> @rsqrt_v2f32_estimate(<2 x float> %x) #0 {
 ; NOTFU64-NEXT:    fsqrt.s fa4, fa1
 ; NOTFU64-NEXT:    lui a0, 260096
 ; NOTFU64-NEXT:    fmv.w.x fa3, a0
-; NOTFU64-NEXT:    fdiv.s fa0, fa3, fa5
 ; NOTFU64-NEXT:    fdiv.s fa1, fa3, fa4
+; NOTFU64-NEXT:    fdiv.s fa0, fa3, fa5
 ; NOTFU64-NEXT:    ret
   %s = call fast <2 x float> @llvm.sqrt.v2f32(<2 x float> %x)
   %r = fdiv fast <2 x float> <float 1.0, float 1.0>, %s

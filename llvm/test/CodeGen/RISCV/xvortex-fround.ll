@@ -15,16 +15,16 @@
 define float @floor_f32(float %x) {
 ; RV32-LABEL: floor_f32:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    fcvt.w.s a0, fa0, rdn
-; RV32-NEXT:    fcvt.s.w fa5, a0
 ; RV32-NEXT:    fmv.x.w a0, fa0
-; RV32-NEXT:    fabs.s fa4, fa0
+; RV32-NEXT:    fabs.s fa5, fa0
 ; RV32-NEXT:    lui a1, 307200
-; RV32-NEXT:    fmv.w.x fa3, a1
+; RV32-NEXT:    fcvt.w.s a2, fa0, rdn
+; RV32-NEXT:    fmv.w.x fa4, a1
+; RV32-NEXT:    flt.s a1, fa5, fa4
+; RV32-NEXT:    fcvt.s.w fa5, a2
 ; RV32-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-NEXT:    flt.s a1, fa4, fa3
-; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    neg a1, a1
+; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    xor a2, a2, a0
 ; RV32-NEXT:    and a1, a2, a1
 ; RV32-NEXT:    xor a0, a0, a1
@@ -33,33 +33,33 @@ define float @floor_f32(float %x) {
 ;
 ; RV32-ZICOND-LABEL: floor_f32:
 ; RV32-ZICOND:       # %bb.0:
-; RV32-ZICOND-NEXT:    fcvt.w.s a0, fa0, rdn
-; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a0
-; RV32-ZICOND-NEXT:    lui a0, 307200
-; RV32-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV32-ZICOND-NEXT:    fmv.w.x fa3, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a0, fa0
+; RV32-ZICOND-NEXT:    fabs.s fa5, fa0
+; RV32-ZICOND-NEXT:    lui a1, 307200
+; RV32-ZICOND-NEXT:    fcvt.w.s a2, fa0, rdn
+; RV32-ZICOND-NEXT:    fmv.w.x fa4, a1
+; RV32-ZICOND-NEXT:    flt.s a1, fa5, fa4
+; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a2
 ; RV32-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV32-ZICOND-NEXT:    fmv.x.w a1, fa5
-; RV32-ZICOND-NEXT:    fmv.x.w a2, fa0
-; RV32-ZICOND-NEXT:    czero.eqz a1, a1, a0
-; RV32-ZICOND-NEXT:    czero.nez a0, a2, a0
-; RV32-ZICOND-NEXT:    or a0, a1, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a2, fa5
+; RV32-ZICOND-NEXT:    czero.eqz a2, a2, a1
+; RV32-ZICOND-NEXT:    czero.nez a0, a0, a1
+; RV32-ZICOND-NEXT:    or a0, a2, a0
 ; RV32-ZICOND-NEXT:    fmv.w.x fa0, a0
 ; RV32-ZICOND-NEXT:    ret
 ;
 ; RV64-LABEL: floor_f32:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    fcvt.w.s a0, fa0, rdn
-; RV64-NEXT:    fcvt.s.w fa5, a0
+; RV64-NEXT:    fabs.s fa5, fa0
 ; RV64-NEXT:    lui a0, 307200
-; RV64-NEXT:    fabs.s fa4, fa0
-; RV64-NEXT:    fmv.w.x fa3, a0
+; RV64-NEXT:    fcvt.w.s a1, fa0, rdn
+; RV64-NEXT:    fmv.w.x fa4, a0
+; RV64-NEXT:    flt.s a0, fa5, fa4
+; RV64-NEXT:    fcvt.s.w fa5, a1
 ; RV64-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-NEXT:    flt.s a0, fa4, fa3
+; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    fmv.x.w a1, fa5
 ; RV64-NEXT:    fmv.x.w a2, fa0
-; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    xor a1, a1, a2
 ; RV64-NEXT:    and a0, a1, a0
 ; RV64-NEXT:    xor a0, a2, a0
@@ -68,15 +68,15 @@ define float @floor_f32(float %x) {
 ;
 ; RV64-ZICOND-LABEL: floor_f32:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    fcvt.w.s a0, fa0, rdn
-; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a0
+; RV64-ZICOND-NEXT:    fabs.s fa5, fa0
 ; RV64-ZICOND-NEXT:    lui a0, 307200
-; RV64-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV64-ZICOND-NEXT:    fmv.w.x fa3, a0
-; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
+; RV64-ZICOND-NEXT:    fcvt.w.s a1, fa0, rdn
 ; RV64-ZICOND-NEXT:    fmv.x.w a2, fa0
+; RV64-ZICOND-NEXT:    fmv.w.x fa4, a0
+; RV64-ZICOND-NEXT:    flt.s a0, fa5, fa4
+; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a1
+; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
+; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
 ; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a0
 ; RV64-ZICOND-NEXT:    czero.nez a0, a2, a0
 ; RV64-ZICOND-NEXT:    or a0, a1, a0
@@ -89,16 +89,16 @@ define float @floor_f32(float %x) {
 define float @ceil_f32(float %x) {
 ; RV32-LABEL: ceil_f32:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    fcvt.w.s a0, fa0, rup
-; RV32-NEXT:    fcvt.s.w fa5, a0
 ; RV32-NEXT:    fmv.x.w a0, fa0
-; RV32-NEXT:    fabs.s fa4, fa0
+; RV32-NEXT:    fabs.s fa5, fa0
 ; RV32-NEXT:    lui a1, 307200
-; RV32-NEXT:    fmv.w.x fa3, a1
+; RV32-NEXT:    fcvt.w.s a2, fa0, rup
+; RV32-NEXT:    fmv.w.x fa4, a1
+; RV32-NEXT:    flt.s a1, fa5, fa4
+; RV32-NEXT:    fcvt.s.w fa5, a2
 ; RV32-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-NEXT:    flt.s a1, fa4, fa3
-; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    neg a1, a1
+; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    xor a2, a2, a0
 ; RV32-NEXT:    and a1, a2, a1
 ; RV32-NEXT:    xor a0, a0, a1
@@ -107,33 +107,33 @@ define float @ceil_f32(float %x) {
 ;
 ; RV32-ZICOND-LABEL: ceil_f32:
 ; RV32-ZICOND:       # %bb.0:
-; RV32-ZICOND-NEXT:    fcvt.w.s a0, fa0, rup
-; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a0
-; RV32-ZICOND-NEXT:    lui a0, 307200
-; RV32-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV32-ZICOND-NEXT:    fmv.w.x fa3, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a0, fa0
+; RV32-ZICOND-NEXT:    fabs.s fa5, fa0
+; RV32-ZICOND-NEXT:    lui a1, 307200
+; RV32-ZICOND-NEXT:    fcvt.w.s a2, fa0, rup
+; RV32-ZICOND-NEXT:    fmv.w.x fa4, a1
+; RV32-ZICOND-NEXT:    flt.s a1, fa5, fa4
+; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a2
 ; RV32-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV32-ZICOND-NEXT:    fmv.x.w a1, fa5
-; RV32-ZICOND-NEXT:    fmv.x.w a2, fa0
-; RV32-ZICOND-NEXT:    czero.eqz a1, a1, a0
-; RV32-ZICOND-NEXT:    czero.nez a0, a2, a0
-; RV32-ZICOND-NEXT:    or a0, a1, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a2, fa5
+; RV32-ZICOND-NEXT:    czero.eqz a2, a2, a1
+; RV32-ZICOND-NEXT:    czero.nez a0, a0, a1
+; RV32-ZICOND-NEXT:    or a0, a2, a0
 ; RV32-ZICOND-NEXT:    fmv.w.x fa0, a0
 ; RV32-ZICOND-NEXT:    ret
 ;
 ; RV64-LABEL: ceil_f32:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    fcvt.w.s a0, fa0, rup
-; RV64-NEXT:    fcvt.s.w fa5, a0
+; RV64-NEXT:    fabs.s fa5, fa0
 ; RV64-NEXT:    lui a0, 307200
-; RV64-NEXT:    fabs.s fa4, fa0
-; RV64-NEXT:    fmv.w.x fa3, a0
+; RV64-NEXT:    fcvt.w.s a1, fa0, rup
+; RV64-NEXT:    fmv.w.x fa4, a0
+; RV64-NEXT:    flt.s a0, fa5, fa4
+; RV64-NEXT:    fcvt.s.w fa5, a1
 ; RV64-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-NEXT:    flt.s a0, fa4, fa3
+; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    fmv.x.w a1, fa5
 ; RV64-NEXT:    fmv.x.w a2, fa0
-; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    xor a1, a1, a2
 ; RV64-NEXT:    and a0, a1, a0
 ; RV64-NEXT:    xor a0, a2, a0
@@ -142,15 +142,15 @@ define float @ceil_f32(float %x) {
 ;
 ; RV64-ZICOND-LABEL: ceil_f32:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    fcvt.w.s a0, fa0, rup
-; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a0
+; RV64-ZICOND-NEXT:    fabs.s fa5, fa0
 ; RV64-ZICOND-NEXT:    lui a0, 307200
-; RV64-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV64-ZICOND-NEXT:    fmv.w.x fa3, a0
-; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
+; RV64-ZICOND-NEXT:    fcvt.w.s a1, fa0, rup
 ; RV64-ZICOND-NEXT:    fmv.x.w a2, fa0
+; RV64-ZICOND-NEXT:    fmv.w.x fa4, a0
+; RV64-ZICOND-NEXT:    flt.s a0, fa5, fa4
+; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a1
+; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
+; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
 ; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a0
 ; RV64-ZICOND-NEXT:    czero.nez a0, a2, a0
 ; RV64-ZICOND-NEXT:    or a0, a1, a0
@@ -163,16 +163,16 @@ define float @ceil_f32(float %x) {
 define float @trunc_f32(float %x) {
 ; RV32-LABEL: trunc_f32:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    fcvt.w.s a0, fa0, rtz
-; RV32-NEXT:    fcvt.s.w fa5, a0
 ; RV32-NEXT:    fmv.x.w a0, fa0
-; RV32-NEXT:    fabs.s fa4, fa0
+; RV32-NEXT:    fabs.s fa5, fa0
 ; RV32-NEXT:    lui a1, 307200
-; RV32-NEXT:    fmv.w.x fa3, a1
+; RV32-NEXT:    fcvt.w.s a2, fa0, rtz
+; RV32-NEXT:    fmv.w.x fa4, a1
+; RV32-NEXT:    flt.s a1, fa5, fa4
+; RV32-NEXT:    fcvt.s.w fa5, a2
 ; RV32-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-NEXT:    flt.s a1, fa4, fa3
-; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    neg a1, a1
+; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    xor a2, a2, a0
 ; RV32-NEXT:    and a1, a2, a1
 ; RV32-NEXT:    xor a0, a0, a1
@@ -181,33 +181,33 @@ define float @trunc_f32(float %x) {
 ;
 ; RV32-ZICOND-LABEL: trunc_f32:
 ; RV32-ZICOND:       # %bb.0:
-; RV32-ZICOND-NEXT:    fcvt.w.s a0, fa0, rtz
-; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a0
-; RV32-ZICOND-NEXT:    lui a0, 307200
-; RV32-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV32-ZICOND-NEXT:    fmv.w.x fa3, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a0, fa0
+; RV32-ZICOND-NEXT:    fabs.s fa5, fa0
+; RV32-ZICOND-NEXT:    lui a1, 307200
+; RV32-ZICOND-NEXT:    fcvt.w.s a2, fa0, rtz
+; RV32-ZICOND-NEXT:    fmv.w.x fa4, a1
+; RV32-ZICOND-NEXT:    flt.s a1, fa5, fa4
+; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a2
 ; RV32-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV32-ZICOND-NEXT:    fmv.x.w a1, fa5
-; RV32-ZICOND-NEXT:    fmv.x.w a2, fa0
-; RV32-ZICOND-NEXT:    czero.eqz a1, a1, a0
-; RV32-ZICOND-NEXT:    czero.nez a0, a2, a0
-; RV32-ZICOND-NEXT:    or a0, a1, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a2, fa5
+; RV32-ZICOND-NEXT:    czero.eqz a2, a2, a1
+; RV32-ZICOND-NEXT:    czero.nez a0, a0, a1
+; RV32-ZICOND-NEXT:    or a0, a2, a0
 ; RV32-ZICOND-NEXT:    fmv.w.x fa0, a0
 ; RV32-ZICOND-NEXT:    ret
 ;
 ; RV64-LABEL: trunc_f32:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    fcvt.w.s a0, fa0, rtz
-; RV64-NEXT:    fcvt.s.w fa5, a0
+; RV64-NEXT:    fabs.s fa5, fa0
 ; RV64-NEXT:    lui a0, 307200
-; RV64-NEXT:    fabs.s fa4, fa0
-; RV64-NEXT:    fmv.w.x fa3, a0
+; RV64-NEXT:    fcvt.w.s a1, fa0, rtz
+; RV64-NEXT:    fmv.w.x fa4, a0
+; RV64-NEXT:    flt.s a0, fa5, fa4
+; RV64-NEXT:    fcvt.s.w fa5, a1
 ; RV64-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-NEXT:    flt.s a0, fa4, fa3
+; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    fmv.x.w a1, fa5
 ; RV64-NEXT:    fmv.x.w a2, fa0
-; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    xor a1, a1, a2
 ; RV64-NEXT:    and a0, a1, a0
 ; RV64-NEXT:    xor a0, a2, a0
@@ -216,15 +216,15 @@ define float @trunc_f32(float %x) {
 ;
 ; RV64-ZICOND-LABEL: trunc_f32:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    fcvt.w.s a0, fa0, rtz
-; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a0
+; RV64-ZICOND-NEXT:    fabs.s fa5, fa0
 ; RV64-ZICOND-NEXT:    lui a0, 307200
-; RV64-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV64-ZICOND-NEXT:    fmv.w.x fa3, a0
-; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
+; RV64-ZICOND-NEXT:    fcvt.w.s a1, fa0, rtz
 ; RV64-ZICOND-NEXT:    fmv.x.w a2, fa0
+; RV64-ZICOND-NEXT:    fmv.w.x fa4, a0
+; RV64-ZICOND-NEXT:    flt.s a0, fa5, fa4
+; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a1
+; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
+; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
 ; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a0
 ; RV64-ZICOND-NEXT:    czero.nez a0, a2, a0
 ; RV64-ZICOND-NEXT:    or a0, a1, a0
@@ -237,16 +237,16 @@ define float @trunc_f32(float %x) {
 define float @rint_f32(float %x) {
 ; RV32-LABEL: rint_f32:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    fcvt.w.s a0, fa0
-; RV32-NEXT:    fcvt.s.w fa5, a0
 ; RV32-NEXT:    fmv.x.w a0, fa0
-; RV32-NEXT:    fabs.s fa4, fa0
+; RV32-NEXT:    fabs.s fa5, fa0
 ; RV32-NEXT:    lui a1, 307200
-; RV32-NEXT:    fmv.w.x fa3, a1
+; RV32-NEXT:    fcvt.w.s a2, fa0
+; RV32-NEXT:    fmv.w.x fa4, a1
+; RV32-NEXT:    flt.s a1, fa5, fa4
+; RV32-NEXT:    fcvt.s.w fa5, a2
 ; RV32-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-NEXT:    flt.s a1, fa4, fa3
-; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    neg a1, a1
+; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    xor a2, a2, a0
 ; RV32-NEXT:    and a1, a2, a1
 ; RV32-NEXT:    xor a0, a0, a1
@@ -255,33 +255,33 @@ define float @rint_f32(float %x) {
 ;
 ; RV32-ZICOND-LABEL: rint_f32:
 ; RV32-ZICOND:       # %bb.0:
-; RV32-ZICOND-NEXT:    fcvt.w.s a0, fa0
-; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a0
-; RV32-ZICOND-NEXT:    lui a0, 307200
-; RV32-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV32-ZICOND-NEXT:    fmv.w.x fa3, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a0, fa0
+; RV32-ZICOND-NEXT:    fabs.s fa5, fa0
+; RV32-ZICOND-NEXT:    lui a1, 307200
+; RV32-ZICOND-NEXT:    fcvt.w.s a2, fa0
+; RV32-ZICOND-NEXT:    fmv.w.x fa4, a1
+; RV32-ZICOND-NEXT:    flt.s a1, fa5, fa4
+; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a2
 ; RV32-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV32-ZICOND-NEXT:    fmv.x.w a1, fa5
-; RV32-ZICOND-NEXT:    fmv.x.w a2, fa0
-; RV32-ZICOND-NEXT:    czero.eqz a1, a1, a0
-; RV32-ZICOND-NEXT:    czero.nez a0, a2, a0
-; RV32-ZICOND-NEXT:    or a0, a1, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a2, fa5
+; RV32-ZICOND-NEXT:    czero.eqz a2, a2, a1
+; RV32-ZICOND-NEXT:    czero.nez a0, a0, a1
+; RV32-ZICOND-NEXT:    or a0, a2, a0
 ; RV32-ZICOND-NEXT:    fmv.w.x fa0, a0
 ; RV32-ZICOND-NEXT:    ret
 ;
 ; RV64-LABEL: rint_f32:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    fcvt.w.s a0, fa0
-; RV64-NEXT:    fcvt.s.w fa5, a0
+; RV64-NEXT:    fabs.s fa5, fa0
 ; RV64-NEXT:    lui a0, 307200
-; RV64-NEXT:    fabs.s fa4, fa0
-; RV64-NEXT:    fmv.w.x fa3, a0
+; RV64-NEXT:    fcvt.w.s a1, fa0
+; RV64-NEXT:    fmv.w.x fa4, a0
+; RV64-NEXT:    flt.s a0, fa5, fa4
+; RV64-NEXT:    fcvt.s.w fa5, a1
 ; RV64-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-NEXT:    flt.s a0, fa4, fa3
+; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    fmv.x.w a1, fa5
 ; RV64-NEXT:    fmv.x.w a2, fa0
-; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    xor a1, a1, a2
 ; RV64-NEXT:    and a0, a1, a0
 ; RV64-NEXT:    xor a0, a2, a0
@@ -290,15 +290,15 @@ define float @rint_f32(float %x) {
 ;
 ; RV64-ZICOND-LABEL: rint_f32:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    fcvt.w.s a0, fa0
-; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a0
+; RV64-ZICOND-NEXT:    fabs.s fa5, fa0
 ; RV64-ZICOND-NEXT:    lui a0, 307200
-; RV64-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV64-ZICOND-NEXT:    fmv.w.x fa3, a0
-; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
+; RV64-ZICOND-NEXT:    fcvt.w.s a1, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.w a2, fa0
+; RV64-ZICOND-NEXT:    fmv.w.x fa4, a0
+; RV64-ZICOND-NEXT:    flt.s a0, fa5, fa4
+; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a1
+; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
+; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
 ; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a0
 ; RV64-ZICOND-NEXT:    czero.nez a0, a2, a0
 ; RV64-ZICOND-NEXT:    or a0, a1, a0
@@ -311,16 +311,16 @@ define float @rint_f32(float %x) {
 define float @round_f32(float %x) {
 ; RV32-LABEL: round_f32:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    fcvt.w.s a0, fa0, rmm
-; RV32-NEXT:    fcvt.s.w fa5, a0
 ; RV32-NEXT:    fmv.x.w a0, fa0
-; RV32-NEXT:    fabs.s fa4, fa0
+; RV32-NEXT:    fabs.s fa5, fa0
 ; RV32-NEXT:    lui a1, 307200
-; RV32-NEXT:    fmv.w.x fa3, a1
+; RV32-NEXT:    fcvt.w.s a2, fa0, rmm
+; RV32-NEXT:    fmv.w.x fa4, a1
+; RV32-NEXT:    flt.s a1, fa5, fa4
+; RV32-NEXT:    fcvt.s.w fa5, a2
 ; RV32-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-NEXT:    flt.s a1, fa4, fa3
-; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    neg a1, a1
+; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    xor a2, a2, a0
 ; RV32-NEXT:    and a1, a2, a1
 ; RV32-NEXT:    xor a0, a0, a1
@@ -329,33 +329,33 @@ define float @round_f32(float %x) {
 ;
 ; RV32-ZICOND-LABEL: round_f32:
 ; RV32-ZICOND:       # %bb.0:
-; RV32-ZICOND-NEXT:    fcvt.w.s a0, fa0, rmm
-; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a0
-; RV32-ZICOND-NEXT:    lui a0, 307200
-; RV32-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV32-ZICOND-NEXT:    fmv.w.x fa3, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a0, fa0
+; RV32-ZICOND-NEXT:    fabs.s fa5, fa0
+; RV32-ZICOND-NEXT:    lui a1, 307200
+; RV32-ZICOND-NEXT:    fcvt.w.s a2, fa0, rmm
+; RV32-ZICOND-NEXT:    fmv.w.x fa4, a1
+; RV32-ZICOND-NEXT:    flt.s a1, fa5, fa4
+; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a2
 ; RV32-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV32-ZICOND-NEXT:    fmv.x.w a1, fa5
-; RV32-ZICOND-NEXT:    fmv.x.w a2, fa0
-; RV32-ZICOND-NEXT:    czero.eqz a1, a1, a0
-; RV32-ZICOND-NEXT:    czero.nez a0, a2, a0
-; RV32-ZICOND-NEXT:    or a0, a1, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a2, fa5
+; RV32-ZICOND-NEXT:    czero.eqz a2, a2, a1
+; RV32-ZICOND-NEXT:    czero.nez a0, a0, a1
+; RV32-ZICOND-NEXT:    or a0, a2, a0
 ; RV32-ZICOND-NEXT:    fmv.w.x fa0, a0
 ; RV32-ZICOND-NEXT:    ret
 ;
 ; RV64-LABEL: round_f32:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    fcvt.w.s a0, fa0, rmm
-; RV64-NEXT:    fcvt.s.w fa5, a0
+; RV64-NEXT:    fabs.s fa5, fa0
 ; RV64-NEXT:    lui a0, 307200
-; RV64-NEXT:    fabs.s fa4, fa0
-; RV64-NEXT:    fmv.w.x fa3, a0
+; RV64-NEXT:    fcvt.w.s a1, fa0, rmm
+; RV64-NEXT:    fmv.w.x fa4, a0
+; RV64-NEXT:    flt.s a0, fa5, fa4
+; RV64-NEXT:    fcvt.s.w fa5, a1
 ; RV64-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-NEXT:    flt.s a0, fa4, fa3
+; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    fmv.x.w a1, fa5
 ; RV64-NEXT:    fmv.x.w a2, fa0
-; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    xor a1, a1, a2
 ; RV64-NEXT:    and a0, a1, a0
 ; RV64-NEXT:    xor a0, a2, a0
@@ -364,15 +364,15 @@ define float @round_f32(float %x) {
 ;
 ; RV64-ZICOND-LABEL: round_f32:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    fcvt.w.s a0, fa0, rmm
-; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a0
+; RV64-ZICOND-NEXT:    fabs.s fa5, fa0
 ; RV64-ZICOND-NEXT:    lui a0, 307200
-; RV64-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV64-ZICOND-NEXT:    fmv.w.x fa3, a0
-; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
+; RV64-ZICOND-NEXT:    fcvt.w.s a1, fa0, rmm
 ; RV64-ZICOND-NEXT:    fmv.x.w a2, fa0
+; RV64-ZICOND-NEXT:    fmv.w.x fa4, a0
+; RV64-ZICOND-NEXT:    flt.s a0, fa5, fa4
+; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a1
+; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
+; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
 ; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a0
 ; RV64-ZICOND-NEXT:    czero.nez a0, a2, a0
 ; RV64-ZICOND-NEXT:    or a0, a1, a0
@@ -385,16 +385,16 @@ define float @round_f32(float %x) {
 define float @roundeven_f32(float %x) {
 ; RV32-LABEL: roundeven_f32:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    fcvt.w.s a0, fa0, rne
-; RV32-NEXT:    fcvt.s.w fa5, a0
 ; RV32-NEXT:    fmv.x.w a0, fa0
-; RV32-NEXT:    fabs.s fa4, fa0
+; RV32-NEXT:    fabs.s fa5, fa0
 ; RV32-NEXT:    lui a1, 307200
-; RV32-NEXT:    fmv.w.x fa3, a1
+; RV32-NEXT:    fcvt.w.s a2, fa0, rne
+; RV32-NEXT:    fmv.w.x fa4, a1
+; RV32-NEXT:    flt.s a1, fa5, fa4
+; RV32-NEXT:    fcvt.s.w fa5, a2
 ; RV32-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-NEXT:    flt.s a1, fa4, fa3
-; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    neg a1, a1
+; RV32-NEXT:    fmv.x.w a2, fa5
 ; RV32-NEXT:    xor a2, a2, a0
 ; RV32-NEXT:    and a1, a2, a1
 ; RV32-NEXT:    xor a0, a0, a1
@@ -403,33 +403,33 @@ define float @roundeven_f32(float %x) {
 ;
 ; RV32-ZICOND-LABEL: roundeven_f32:
 ; RV32-ZICOND:       # %bb.0:
-; RV32-ZICOND-NEXT:    fcvt.w.s a0, fa0, rne
-; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a0
-; RV32-ZICOND-NEXT:    lui a0, 307200
-; RV32-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV32-ZICOND-NEXT:    fmv.w.x fa3, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a0, fa0
+; RV32-ZICOND-NEXT:    fabs.s fa5, fa0
+; RV32-ZICOND-NEXT:    lui a1, 307200
+; RV32-ZICOND-NEXT:    fcvt.w.s a2, fa0, rne
+; RV32-ZICOND-NEXT:    fmv.w.x fa4, a1
+; RV32-ZICOND-NEXT:    flt.s a1, fa5, fa4
+; RV32-ZICOND-NEXT:    fcvt.s.w fa5, a2
 ; RV32-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV32-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV32-ZICOND-NEXT:    fmv.x.w a1, fa5
-; RV32-ZICOND-NEXT:    fmv.x.w a2, fa0
-; RV32-ZICOND-NEXT:    czero.eqz a1, a1, a0
-; RV32-ZICOND-NEXT:    czero.nez a0, a2, a0
-; RV32-ZICOND-NEXT:    or a0, a1, a0
+; RV32-ZICOND-NEXT:    fmv.x.w a2, fa5
+; RV32-ZICOND-NEXT:    czero.eqz a2, a2, a1
+; RV32-ZICOND-NEXT:    czero.nez a0, a0, a1
+; RV32-ZICOND-NEXT:    or a0, a2, a0
 ; RV32-ZICOND-NEXT:    fmv.w.x fa0, a0
 ; RV32-ZICOND-NEXT:    ret
 ;
 ; RV64-LABEL: roundeven_f32:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    fcvt.w.s a0, fa0, rne
-; RV64-NEXT:    fcvt.s.w fa5, a0
+; RV64-NEXT:    fabs.s fa5, fa0
 ; RV64-NEXT:    lui a0, 307200
-; RV64-NEXT:    fabs.s fa4, fa0
-; RV64-NEXT:    fmv.w.x fa3, a0
+; RV64-NEXT:    fcvt.w.s a1, fa0, rne
+; RV64-NEXT:    fmv.w.x fa4, a0
+; RV64-NEXT:    flt.s a0, fa5, fa4
+; RV64-NEXT:    fcvt.s.w fa5, a1
 ; RV64-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-NEXT:    flt.s a0, fa4, fa3
+; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    fmv.x.w a1, fa5
 ; RV64-NEXT:    fmv.x.w a2, fa0
-; RV64-NEXT:    negw a0, a0
 ; RV64-NEXT:    xor a1, a1, a2
 ; RV64-NEXT:    and a0, a1, a0
 ; RV64-NEXT:    xor a0, a2, a0
@@ -438,15 +438,15 @@ define float @roundeven_f32(float %x) {
 ;
 ; RV64-ZICOND-LABEL: roundeven_f32:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    fcvt.w.s a0, fa0, rne
-; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a0
+; RV64-ZICOND-NEXT:    fabs.s fa5, fa0
 ; RV64-ZICOND-NEXT:    lui a0, 307200
-; RV64-ZICOND-NEXT:    fabs.s fa4, fa0
-; RV64-ZICOND-NEXT:    fmv.w.x fa3, a0
-; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
-; RV64-ZICOND-NEXT:    flt.s a0, fa4, fa3
-; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
+; RV64-ZICOND-NEXT:    fcvt.w.s a1, fa0, rne
 ; RV64-ZICOND-NEXT:    fmv.x.w a2, fa0
+; RV64-ZICOND-NEXT:    fmv.w.x fa4, a0
+; RV64-ZICOND-NEXT:    flt.s a0, fa5, fa4
+; RV64-ZICOND-NEXT:    fcvt.s.w fa5, a1
+; RV64-ZICOND-NEXT:    fsgnj.s fa5, fa5, fa0
+; RV64-ZICOND-NEXT:    fmv.x.w a1, fa5
 ; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a0
 ; RV64-ZICOND-NEXT:    czero.nez a0, a2, a0
 ; RV64-ZICOND-NEXT:    or a0, a1, a0
@@ -485,36 +485,36 @@ define double @floor_f64(double %x) {
 ;
 ; RV64-LABEL: floor_f64:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    lui a0, %hi(.LCPI6_0)
-; RV64-NEXT:    fld fa5, %lo(.LCPI6_0)(a0)
-; RV64-NEXT:    fcvt.l.d a0, fa0, rdn
-; RV64-NEXT:    fcvt.d.l fa4, a0
 ; RV64-NEXT:    fmv.x.d a0, fa0
-; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    lui a1, %hi(.LCPI6_0)
+; RV64-NEXT:    fcvt.l.d a2, fa0, rdn
+; RV64-NEXT:    fld fa5, %lo(.LCPI6_0)(a1)
+; RV64-NEXT:    fcvt.d.l fa4, a2
 ; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
-; RV64-NEXT:    flt.d a1, fa3, fa5
-; RV64-NEXT:    fmv.x.d a2, fa4
-; RV64-NEXT:    neg a1, a1
-; RV64-NEXT:    xor a2, a2, a0
-; RV64-NEXT:    and a1, a2, a1
+; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    fmv.x.d a1, fa4
+; RV64-NEXT:    flt.d a2, fa3, fa5
+; RV64-NEXT:    neg a2, a2
+; RV64-NEXT:    xor a1, a1, a0
+; RV64-NEXT:    and a1, a1, a2
 ; RV64-NEXT:    xor a0, a0, a1
 ; RV64-NEXT:    fmv.d.x fa0, a0
 ; RV64-NEXT:    ret
 ;
 ; RV64-ZICOND-LABEL: floor_f64:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    lui a0, %hi(.LCPI6_0)
-; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI6_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.l.d a0, fa0, rdn
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a0
+; RV64-ZICOND-NEXT:    fmv.x.d a0, fa0
+; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI6_0)
+; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rdn
+; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI6_0)(a1)
+; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
 ; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
-; RV64-ZICOND-NEXT:    fmv.x.d a0, fa4
-; RV64-ZICOND-NEXT:    flt.d a1, fa3, fa5
-; RV64-ZICOND-NEXT:    fmv.x.d a2, fa0
-; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a1
-; RV64-ZICOND-NEXT:    czero.nez a1, a2, a1
-; RV64-ZICOND-NEXT:    or a0, a0, a1
+; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
+; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
+; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a2
+; RV64-ZICOND-NEXT:    czero.nez a0, a0, a2
+; RV64-ZICOND-NEXT:    or a0, a1, a0
 ; RV64-ZICOND-NEXT:    fmv.d.x fa0, a0
 ; RV64-ZICOND-NEXT:    ret
   %r = call double @llvm.floor.f64(double %x)
@@ -550,36 +550,36 @@ define double @ceil_f64(double %x) {
 ;
 ; RV64-LABEL: ceil_f64:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    lui a0, %hi(.LCPI7_0)
-; RV64-NEXT:    fld fa5, %lo(.LCPI7_0)(a0)
-; RV64-NEXT:    fcvt.l.d a0, fa0, rup
-; RV64-NEXT:    fcvt.d.l fa4, a0
 ; RV64-NEXT:    fmv.x.d a0, fa0
-; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    lui a1, %hi(.LCPI7_0)
+; RV64-NEXT:    fcvt.l.d a2, fa0, rup
+; RV64-NEXT:    fld fa5, %lo(.LCPI7_0)(a1)
+; RV64-NEXT:    fcvt.d.l fa4, a2
 ; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
-; RV64-NEXT:    flt.d a1, fa3, fa5
-; RV64-NEXT:    fmv.x.d a2, fa4
-; RV64-NEXT:    neg a1, a1
-; RV64-NEXT:    xor a2, a2, a0
-; RV64-NEXT:    and a1, a2, a1
+; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    fmv.x.d a1, fa4
+; RV64-NEXT:    flt.d a2, fa3, fa5
+; RV64-NEXT:    neg a2, a2
+; RV64-NEXT:    xor a1, a1, a0
+; RV64-NEXT:    and a1, a1, a2
 ; RV64-NEXT:    xor a0, a0, a1
 ; RV64-NEXT:    fmv.d.x fa0, a0
 ; RV64-NEXT:    ret
 ;
 ; RV64-ZICOND-LABEL: ceil_f64:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    lui a0, %hi(.LCPI7_0)
-; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI7_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.l.d a0, fa0, rup
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a0
+; RV64-ZICOND-NEXT:    fmv.x.d a0, fa0
+; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI7_0)
+; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rup
+; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI7_0)(a1)
+; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
 ; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
-; RV64-ZICOND-NEXT:    fmv.x.d a0, fa4
-; RV64-ZICOND-NEXT:    flt.d a1, fa3, fa5
-; RV64-ZICOND-NEXT:    fmv.x.d a2, fa0
-; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a1
-; RV64-ZICOND-NEXT:    czero.nez a1, a2, a1
-; RV64-ZICOND-NEXT:    or a0, a0, a1
+; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
+; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
+; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a2
+; RV64-ZICOND-NEXT:    czero.nez a0, a0, a2
+; RV64-ZICOND-NEXT:    or a0, a1, a0
 ; RV64-ZICOND-NEXT:    fmv.d.x fa0, a0
 ; RV64-ZICOND-NEXT:    ret
   %r = call double @llvm.ceil.f64(double %x)
@@ -615,36 +615,36 @@ define double @trunc_f64(double %x) {
 ;
 ; RV64-LABEL: trunc_f64:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    lui a0, %hi(.LCPI8_0)
-; RV64-NEXT:    fld fa5, %lo(.LCPI8_0)(a0)
-; RV64-NEXT:    fcvt.l.d a0, fa0, rtz
-; RV64-NEXT:    fcvt.d.l fa4, a0
 ; RV64-NEXT:    fmv.x.d a0, fa0
-; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    lui a1, %hi(.LCPI8_0)
+; RV64-NEXT:    fcvt.l.d a2, fa0, rtz
+; RV64-NEXT:    fld fa5, %lo(.LCPI8_0)(a1)
+; RV64-NEXT:    fcvt.d.l fa4, a2
 ; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
-; RV64-NEXT:    flt.d a1, fa3, fa5
-; RV64-NEXT:    fmv.x.d a2, fa4
-; RV64-NEXT:    neg a1, a1
-; RV64-NEXT:    xor a2, a2, a0
-; RV64-NEXT:    and a1, a2, a1
+; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    fmv.x.d a1, fa4
+; RV64-NEXT:    flt.d a2, fa3, fa5
+; RV64-NEXT:    neg a2, a2
+; RV64-NEXT:    xor a1, a1, a0
+; RV64-NEXT:    and a1, a1, a2
 ; RV64-NEXT:    xor a0, a0, a1
 ; RV64-NEXT:    fmv.d.x fa0, a0
 ; RV64-NEXT:    ret
 ;
 ; RV64-ZICOND-LABEL: trunc_f64:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    lui a0, %hi(.LCPI8_0)
-; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI8_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.l.d a0, fa0, rtz
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a0
+; RV64-ZICOND-NEXT:    fmv.x.d a0, fa0
+; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI8_0)
+; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rtz
+; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI8_0)(a1)
+; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
 ; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
-; RV64-ZICOND-NEXT:    fmv.x.d a0, fa4
-; RV64-ZICOND-NEXT:    flt.d a1, fa3, fa5
-; RV64-ZICOND-NEXT:    fmv.x.d a2, fa0
-; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a1
-; RV64-ZICOND-NEXT:    czero.nez a1, a2, a1
-; RV64-ZICOND-NEXT:    or a0, a0, a1
+; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
+; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
+; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a2
+; RV64-ZICOND-NEXT:    czero.nez a0, a0, a2
+; RV64-ZICOND-NEXT:    or a0, a1, a0
 ; RV64-ZICOND-NEXT:    fmv.d.x fa0, a0
 ; RV64-ZICOND-NEXT:    ret
   %r = call double @llvm.trunc.f64(double %x)
@@ -680,36 +680,36 @@ define double @rint_f64(double %x) {
 ;
 ; RV64-LABEL: rint_f64:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    lui a0, %hi(.LCPI9_0)
-; RV64-NEXT:    fld fa5, %lo(.LCPI9_0)(a0)
-; RV64-NEXT:    fcvt.l.d a0, fa0
-; RV64-NEXT:    fcvt.d.l fa4, a0
 ; RV64-NEXT:    fmv.x.d a0, fa0
-; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    lui a1, %hi(.LCPI9_0)
+; RV64-NEXT:    fcvt.l.d a2, fa0
+; RV64-NEXT:    fld fa5, %lo(.LCPI9_0)(a1)
+; RV64-NEXT:    fcvt.d.l fa4, a2
 ; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
-; RV64-NEXT:    flt.d a1, fa3, fa5
-; RV64-NEXT:    fmv.x.d a2, fa4
-; RV64-NEXT:    neg a1, a1
-; RV64-NEXT:    xor a2, a2, a0
-; RV64-NEXT:    and a1, a2, a1
+; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    fmv.x.d a1, fa4
+; RV64-NEXT:    flt.d a2, fa3, fa5
+; RV64-NEXT:    neg a2, a2
+; RV64-NEXT:    xor a1, a1, a0
+; RV64-NEXT:    and a1, a1, a2
 ; RV64-NEXT:    xor a0, a0, a1
 ; RV64-NEXT:    fmv.d.x fa0, a0
 ; RV64-NEXT:    ret
 ;
 ; RV64-ZICOND-LABEL: rint_f64:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    lui a0, %hi(.LCPI9_0)
-; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI9_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.l.d a0, fa0
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a0
+; RV64-ZICOND-NEXT:    fmv.x.d a0, fa0
+; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI9_0)
+; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0
+; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI9_0)(a1)
+; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
 ; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
-; RV64-ZICOND-NEXT:    fmv.x.d a0, fa4
-; RV64-ZICOND-NEXT:    flt.d a1, fa3, fa5
-; RV64-ZICOND-NEXT:    fmv.x.d a2, fa0
-; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a1
-; RV64-ZICOND-NEXT:    czero.nez a1, a2, a1
-; RV64-ZICOND-NEXT:    or a0, a0, a1
+; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
+; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
+; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a2
+; RV64-ZICOND-NEXT:    czero.nez a0, a0, a2
+; RV64-ZICOND-NEXT:    or a0, a1, a0
 ; RV64-ZICOND-NEXT:    fmv.d.x fa0, a0
 ; RV64-ZICOND-NEXT:    ret
   %r = call double @llvm.rint.f64(double %x)
@@ -745,36 +745,36 @@ define double @round_f64(double %x) {
 ;
 ; RV64-LABEL: round_f64:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    lui a0, %hi(.LCPI10_0)
-; RV64-NEXT:    fld fa5, %lo(.LCPI10_0)(a0)
-; RV64-NEXT:    fcvt.l.d a0, fa0, rmm
-; RV64-NEXT:    fcvt.d.l fa4, a0
 ; RV64-NEXT:    fmv.x.d a0, fa0
-; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    lui a1, %hi(.LCPI10_0)
+; RV64-NEXT:    fcvt.l.d a2, fa0, rmm
+; RV64-NEXT:    fld fa5, %lo(.LCPI10_0)(a1)
+; RV64-NEXT:    fcvt.d.l fa4, a2
 ; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
-; RV64-NEXT:    flt.d a1, fa3, fa5
-; RV64-NEXT:    fmv.x.d a2, fa4
-; RV64-NEXT:    neg a1, a1
-; RV64-NEXT:    xor a2, a2, a0
-; RV64-NEXT:    and a1, a2, a1
+; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    fmv.x.d a1, fa4
+; RV64-NEXT:    flt.d a2, fa3, fa5
+; RV64-NEXT:    neg a2, a2
+; RV64-NEXT:    xor a1, a1, a0
+; RV64-NEXT:    and a1, a1, a2
 ; RV64-NEXT:    xor a0, a0, a1
 ; RV64-NEXT:    fmv.d.x fa0, a0
 ; RV64-NEXT:    ret
 ;
 ; RV64-ZICOND-LABEL: round_f64:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    lui a0, %hi(.LCPI10_0)
-; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI10_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.l.d a0, fa0, rmm
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a0
+; RV64-ZICOND-NEXT:    fmv.x.d a0, fa0
+; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI10_0)
+; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rmm
+; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI10_0)(a1)
+; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
 ; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
-; RV64-ZICOND-NEXT:    fmv.x.d a0, fa4
-; RV64-ZICOND-NEXT:    flt.d a1, fa3, fa5
-; RV64-ZICOND-NEXT:    fmv.x.d a2, fa0
-; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a1
-; RV64-ZICOND-NEXT:    czero.nez a1, a2, a1
-; RV64-ZICOND-NEXT:    or a0, a0, a1
+; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
+; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
+; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a2
+; RV64-ZICOND-NEXT:    czero.nez a0, a0, a2
+; RV64-ZICOND-NEXT:    or a0, a1, a0
 ; RV64-ZICOND-NEXT:    fmv.d.x fa0, a0
 ; RV64-ZICOND-NEXT:    ret
   %r = call double @llvm.round.f64(double %x)
@@ -810,36 +810,36 @@ define double @roundeven_f64(double %x) {
 ;
 ; RV64-LABEL: roundeven_f64:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    lui a0, %hi(.LCPI11_0)
-; RV64-NEXT:    fld fa5, %lo(.LCPI11_0)(a0)
-; RV64-NEXT:    fcvt.l.d a0, fa0, rne
-; RV64-NEXT:    fcvt.d.l fa4, a0
 ; RV64-NEXT:    fmv.x.d a0, fa0
-; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    lui a1, %hi(.LCPI11_0)
+; RV64-NEXT:    fcvt.l.d a2, fa0, rne
+; RV64-NEXT:    fld fa5, %lo(.LCPI11_0)(a1)
+; RV64-NEXT:    fcvt.d.l fa4, a2
 ; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
-; RV64-NEXT:    flt.d a1, fa3, fa5
-; RV64-NEXT:    fmv.x.d a2, fa4
-; RV64-NEXT:    neg a1, a1
-; RV64-NEXT:    xor a2, a2, a0
-; RV64-NEXT:    and a1, a2, a1
+; RV64-NEXT:    fabs.d fa3, fa0
+; RV64-NEXT:    fmv.x.d a1, fa4
+; RV64-NEXT:    flt.d a2, fa3, fa5
+; RV64-NEXT:    neg a2, a2
+; RV64-NEXT:    xor a1, a1, a0
+; RV64-NEXT:    and a1, a1, a2
 ; RV64-NEXT:    xor a0, a0, a1
 ; RV64-NEXT:    fmv.d.x fa0, a0
 ; RV64-NEXT:    ret
 ;
 ; RV64-ZICOND-LABEL: roundeven_f64:
 ; RV64-ZICOND:       # %bb.0:
-; RV64-ZICOND-NEXT:    lui a0, %hi(.LCPI11_0)
-; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI11_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.l.d a0, fa0, rne
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a0
+; RV64-ZICOND-NEXT:    fmv.x.d a0, fa0
+; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI11_0)
+; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rne
+; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI11_0)(a1)
+; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
 ; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
-; RV64-ZICOND-NEXT:    fmv.x.d a0, fa4
-; RV64-ZICOND-NEXT:    flt.d a1, fa3, fa5
-; RV64-ZICOND-NEXT:    fmv.x.d a2, fa0
-; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a1
-; RV64-ZICOND-NEXT:    czero.nez a1, a2, a1
-; RV64-ZICOND-NEXT:    or a0, a0, a1
+; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
+; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
+; RV64-ZICOND-NEXT:    czero.eqz a1, a1, a2
+; RV64-ZICOND-NEXT:    czero.nez a0, a0, a2
+; RV64-ZICOND-NEXT:    or a0, a1, a0
 ; RV64-ZICOND-NEXT:    fmv.d.x fa0, a0
 ; RV64-ZICOND-NEXT:    ret
   %r = call double @llvm.roundeven.f64(double %x)
@@ -850,34 +850,34 @@ define half @floor_f16(half %x) {
 ; RV32-LABEL: floor_f16:
 ; RV32:       # %bb.0:
 ; RV32-NEXT:    lui a0, %hi(.LCPI12_0)
+; RV32-NEXT:    fcvt.w.h a1, fa0, rdn
+; RV32-NEXT:    fmv.x.h a2, fa0
 ; RV32-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV32-NEXT:    fcvt.w.h a0, fa0, rdn
-; RV32-NEXT:    fmv.x.h a1, fa0
-; RV32-NEXT:    fcvt.h.w fa4, a0
+; RV32-NEXT:    fcvt.h.w fa4, a1
 ; RV32-NEXT:    fsgnj.h fa4, fa4, fa0
 ; RV32-NEXT:    fabs.h fa3, fa0
 ; RV32-NEXT:    fmv.x.h a0, fa4
-; RV32-NEXT:    flt.h a2, fa3, fa5
-; RV32-NEXT:    neg a2, a2
-; RV32-NEXT:    xor a0, a0, a1
-; RV32-NEXT:    and a0, a0, a2
-; RV32-NEXT:    xor a0, a1, a0
+; RV32-NEXT:    flt.h a1, fa3, fa5
+; RV32-NEXT:    neg a1, a1
+; RV32-NEXT:    xor a0, a0, a2
+; RV32-NEXT:    and a0, a0, a1
+; RV32-NEXT:    xor a0, a2, a0
 ; RV32-NEXT:    fmv.h.x fa0, a0
 ; RV32-NEXT:    ret
 ;
 ; RV32-ZICOND-LABEL: floor_f16:
 ; RV32-ZICOND:       # %bb.0:
 ; RV32-ZICOND-NEXT:    lui a0, %hi(.LCPI12_0)
+; RV32-ZICOND-NEXT:    fcvt.w.h a1, fa0, rdn
+; RV32-ZICOND-NEXT:    fmv.x.h a2, fa0
 ; RV32-ZICOND-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV32-ZICOND-NEXT:    fcvt.w.h a0, fa0, rdn
-; RV32-ZICOND-NEXT:    fmv.x.h a1, fa0
-; RV32-ZICOND-NEXT:    fcvt.h.w fa4, a0
+; RV32-ZICOND-NEXT:    fcvt.h.w fa4, a1
 ; RV32-ZICOND-NEXT:    fsgnj.h fa4, fa4, fa0
 ; RV32-ZICOND-NEXT:    fabs.h fa3, fa0
 ; RV32-ZICOND-NEXT:    fmv.x.h a0, fa4
-; RV32-ZICOND-NEXT:    flt.h a2, fa3, fa5
-; RV32-ZICOND-NEXT:    czero.eqz a0, a0, a2
-; RV32-ZICOND-NEXT:    czero.nez a1, a1, a2
+; RV32-ZICOND-NEXT:    flt.h a1, fa3, fa5
+; RV32-ZICOND-NEXT:    czero.eqz a0, a0, a1
+; RV32-ZICOND-NEXT:    czero.nez a1, a2, a1
 ; RV32-ZICOND-NEXT:    or a0, a0, a1
 ; RV32-ZICOND-NEXT:    fmv.h.x fa0, a0
 ; RV32-ZICOND-NEXT:    ret
@@ -885,34 +885,34 @@ define half @floor_f16(half %x) {
 ; RV64-LABEL: floor_f16:
 ; RV64:       # %bb.0:
 ; RV64-NEXT:    lui a0, %hi(.LCPI12_0)
+; RV64-NEXT:    fcvt.w.h a1, fa0, rdn
+; RV64-NEXT:    fmv.x.h a2, fa0
 ; RV64-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV64-NEXT:    fcvt.w.h a0, fa0, rdn
-; RV64-NEXT:    fmv.x.h a1, fa0
-; RV64-NEXT:    fcvt.h.w fa4, a0
+; RV64-NEXT:    fcvt.h.w fa4, a1
 ; RV64-NEXT:    fsgnj.h fa4, fa4, fa0
 ; RV64-NEXT:    fabs.h fa3, fa0
 ; RV64-NEXT:    fmv.x.h a0, fa4
-; RV64-NEXT:    flt.h a2, fa3, fa5
-; RV64-NEXT:    negw a2, a2
-; RV64-NEXT:    xor a0, a0, a1
-; RV64-NEXT:    and a0, a0, a2
-; RV64-NEXT:    xor a0, a1, a0
+; RV64-NEXT:    flt.h a1, fa3, fa5
+; RV64-NEXT:    negw a1, a1
+; RV64-NEXT:    xor a0, a0, a2
+; RV64-NEXT:    and a0, a0, a1
+; RV64-NEXT:    xor a0, a2, a0
 ; RV64-NEXT:    fmv.h.x fa0, a0
 ; RV64-NEXT:    ret
 ;
 ; RV64-ZICOND-LABEL: floor_f16:
 ; RV64-ZICOND:       # %bb.0:
 ; RV64-ZICOND-NEXT:    lui a0, %hi(.LCPI12_0)
+; RV64-ZICOND-NEXT:    fcvt.w.h a1, fa0, rdn
+; RV64-ZICOND-NEXT:    fmv.x.h a2, fa0
 ; RV64-ZICOND-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.w.h a0, fa0, rdn
-; RV64-ZICOND-NEXT:    fmv.x.h a1, fa0
-; RV64-ZICOND-NEXT:    fcvt.h.w fa4, a0
+; RV64-ZICOND-NEXT:    fcvt.h.w fa4, a1
 ; RV64-ZICOND-NEXT:    fsgnj.h fa4, fa4, fa0
 ; RV64-ZICOND-NEXT:    fabs.h fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.h a0, fa4
-; RV64-ZICOND-NEXT:    flt.h a2, fa3, fa5
-; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a2
-; RV64-ZICOND-NEXT:    czero.nez a1, a1, a2
+; RV64-ZICOND-NEXT:    flt.h a1, fa3, fa5
+; RV64-ZICOND-NEXT:    czero.eqz a0, a0, a1
+; RV64-ZICOND-NEXT:    czero.nez a1, a2, a1
 ; RV64-ZICOND-NEXT:    or a0, a0, a1
 ; RV64-ZICOND-NEXT:    fmv.h.x fa0, a0
 ; RV64-ZICOND-NEXT:    ret

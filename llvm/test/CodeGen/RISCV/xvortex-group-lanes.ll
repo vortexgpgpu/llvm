@@ -274,9 +274,9 @@ define i64 @extract_v2i64(ptr %p, i64 %s) {
 ; RV32-NEXT:    lw a4, 8(a0)
 ; RV32-NEXT:    lw a5, 12(a0)
 ; RV32-NEXT:    add a0, a4, a1
-; RV32-NEXT:    add a1, a5, a2
-; RV32-NEXT:    sltu a2, a0, a4
-; RV32-NEXT:    add a1, a1, a2
+; RV32-NEXT:    sltu a1, a0, a4
+; RV32-NEXT:    add a2, a5, a2
+; RV32-NEXT:    add a1, a2, a1
 ; RV32-NEXT:    ret
 ;
 ; RV64-LABEL: extract_v2i64:
