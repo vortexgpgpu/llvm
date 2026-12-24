@@ -110,6 +110,11 @@ ScheduleDAGMILive *createVortexWindowSchedLive(MachineSchedContext *C);
 ScheduleDAGMILive *createVortexSchedLive(MachineSchedContext *C);
 void initializeRISCVVortexRegWindowPass(PassRegistry &);
 
+// Chooses the compressible instructions that keep their 32-bit encoding, to
+// keep the other 32-bit instructions 4-byte aligned in compressed code.
+FunctionPass *createRISCVVortexRVCAlignPass();
+void initializeRISCVVortexRVCAlignPass(PassRegistry &);
+
 namespace RISCV {
 // The -riscv-vortex-max-regs option: registers per thread the Vortex register
 // windows expose (32 = none).
@@ -123,6 +128,11 @@ unsigned getVortexRwinMode();
 bool useVortexWindowHeuristics(const MCSubtargetInfo &STI);
 bool useVortexWindowSched(const MCSubtargetInfo &STI);
 bool useVortexWindowHints(const MCSubtargetInfo &STI);
+// The -riscv-vortex-align-insts option: the pipeline may need the alignment
+// pass; and whether it applies to code for ST (compressed Vortex code, by
+// default with register windows).
+bool mayAlignVortexRVC();
+bool useVortexRVCAlign(const RISCVSubtarget &ST);
 } // namespace RISCV
 
 FunctionPass *createRISCVVortexWideLoadSplitPass();

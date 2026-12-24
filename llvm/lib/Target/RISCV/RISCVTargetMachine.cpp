@@ -200,6 +200,7 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   initializeRISCVMakeCompressibleOptPass(*PR);
   initializeRISCVVortexRegWindowPass(*PR);
   initializeRISCVVortexBankReassignPass(*PR);
+  initializeRISCVVortexRVCAlignPass(*PR);
   initializeRISCVGatherScatterLoweringPass(*PR);
   initializeRISCVCodeGenPreparePass(*PR);
   initializeRISCVVortexKEntryPass(*PR);
@@ -761,11 +762,17 @@ void RISCVPassConfig::addPreEmitPass2() {
   // The check replays the windows after that last relaxation, so an
   // instruction inserted without its windows fails the build instead of
   // running with the wrong registers.
-  if (RISCV::getVortexMaxRegs() > 32) {
+  // In compressed code, the alignment pass then chooses which instructions
+  // keep 32 bits, before that relaxation so that it sees the final sizes.
+  bool Windows = RISCV::getVortexMaxRegs() > 32;
+  if (Windows)
     addPass(createRISCVVortexRegWindowPass());
+  if (RISCV::mayAlignVortexRVC())
+    addPass(createRISCVVortexRVCAlignPass());
+  if (Windows || RISCV::mayAlignVortexRVC())
     addPass(&BranchRelaxationPassID);
+  if (Windows)
     addPass(createRISCVVortexRegWindowPass(/*CheckOnly=*/true));
-  }
 }
 
 void RISCVPassConfig::addMachineSSAOptimization() {

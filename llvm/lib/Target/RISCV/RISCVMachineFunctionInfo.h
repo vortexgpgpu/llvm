@@ -14,6 +14,7 @@
 #define LLVM_LIB_TARGET_RISCV_RISCVMACHINEFUNCTIONINFO_H
 
 #include "RISCVSubtarget.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/CodeGen/MIRYamlMapping.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
@@ -84,6 +85,11 @@ private:
   /// XVortex warp-gather destinations a gather can write while lanes of this
   /// function are parked (see RISCVTargetLowering::finalizeLowering).
   SmallVector<MCPhysReg, 2> WarpGatherRegs;
+
+  /// Compressible instructions that keep their 32-bit encoding, so that the
+  /// 32-bit instructions after them stay 4-byte aligned (see
+  /// RISCVVortexRVCAlign.cpp).
+  SmallPtrSet<const MachineInstr *, 8> KeptUncompressed;
 
 public:
   RISCVMachineFunctionInfo(const Function &F, const RISCVSubtarget *STI);
@@ -163,6 +169,13 @@ public:
 
   void addSExt32Register(Register Reg);
   bool isSExt32Register(Register Reg) const;
+
+  void keepUncompressed(const MachineInstr &MI) {
+    KeptUncompressed.insert(&MI);
+  }
+  bool isKeptUncompressed(const MachineInstr &MI) const {
+    return KeptUncompressed.contains(&MI);
+  }
 
   bool isVectorCall() const { return IsVectorCall; }
   void setIsVectorCall() { IsVectorCall = true; }

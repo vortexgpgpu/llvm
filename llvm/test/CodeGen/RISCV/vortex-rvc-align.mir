@@ -1,0 +1,107 @@
+# RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -verify-machineinstrs -start-before=riscv-expand-pseudo \
+# RUN:   -filetype=obj -function-sections %s -o - \
+# RUN:   | llvm-objdump -d -M no-aliases --no-show-raw-insn --no-print-imm-hex - \
+# RUN:   | FileCheck %s --check-prefix=ALIGN
+# RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -verify-machineinstrs -start-before=riscv-expand-pseudo %s -o - \
+# RUN:   | FileCheck %s --check-prefix=TEXT
+# RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-align-insts=0 \
+# RUN:   -verify-machineinstrs -start-before=riscv-expand-pseudo \
+# RUN:   -filetype=obj -function-sections %s -o - \
+# RUN:   | llvm-objdump -d -M no-aliases --no-show-raw-insn --no-print-imm-hex - \
+# RUN:   | FileCheck %s --check-prefix=PLAIN
+# RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex \
+# RUN:   -verify-machineinstrs -start-before=riscv-expand-pseudo \
+# RUN:   -filetype=obj -function-sections %s -o - \
+# RUN:   | llvm-objdump -d -M no-aliases --no-show-raw-insn --no-print-imm-hex - \
+# RUN:   | FileCheck %s --check-prefix=PLAIN
+
+# With compressed instructions the Vortex core fetches 4-byte words, and a
+# 32-bit instruction at 2 mod 4 spans two of them. With register windows (or
+# -riscv-vortex-align-insts), a compressible instruction keeps its 32-bit
+# encoding where compressing it would leave the 32-bit instructions after it
+# misaligned; compressible instructions in pairs are compressed.
+
+# A lone c.add would misalign the addi and the xor after it.
+# ALIGN-LABEL: <single>:
+# ALIGN-NEXT:    0: add a0, a0, a1
+# ALIGN-NEXT:    4: addi a2, a1, 1000
+# ALIGN-NEXT:    8: xor a3, a0, a2
+# ALIGN-NEXT:    c: c.jr ra
+# TEXT-LABEL:  single:
+# TEXT:          .option push
+# TEXT-NEXT:     .option norvc
+# TEXT-NEXT:     add a0, a0, a1
+# TEXT-NEXT:     .option pop
+# TEXT-NEXT:     addi a2, a1, 1000
+# PLAIN-LABEL: <single>:
+# PLAIN-NEXT:    0: c.add a0, a1
+# PLAIN-NEXT:    2: addi a2, a1, 1000
+
+# Two compressible instructions in a row stay compressed.
+# ALIGN-LABEL: <pair>:
+# ALIGN-NEXT:    0: c.add a0, a1
+# ALIGN-NEXT:    2: c.add a0, a1
+# ALIGN-NEXT:    4: addi a2, a1, 1000
+# ALIGN-NEXT:    8: xor a3, a0, a2
+# ALIGN-NEXT:    c: c.jr ra
+
+# The loop's c.addi would misalign its xor; its c.bnez is compressed, and the
+# return after it pairs with it, so the block after the loop needs no fix.
+# ALIGN-LABEL: <loop>:
+# ALIGN-NEXT:    0: addi a2, a1, 1000
+# ALIGN-NEXT:    4: addi a0, a0, -1
+# ALIGN-NEXT:    8: xor a3, a0, a2
+# ALIGN-NEXT:    c: c.bnez a0, 0x4
+# ALIGN-NEXT:    e: c.jr ra
+
+--- |
+  define void @single() { ret void }
+  define void @pair() { ret void }
+  define void @loop() { ret void }
+...
+---
+name: single
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11, $x1
+    $x10 = ADD $x10, $x11
+    $x12 = ADDI $x11, 1000
+    $x13 = XOR $x10, $x12
+    PseudoRET
+...
+---
+name: pair
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11, $x1
+    $x10 = ADD $x10, $x11
+    $x10 = ADD $x10, $x11
+    $x12 = ADDI $x11, 1000
+    $x13 = XOR $x10, $x12
+    PseudoRET
+...
+---
+name: loop
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $x10, $x11, $x1
+    $x12 = ADDI $x11, 1000
+
+  bb.1:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x12, $x1
+    $x10 = ADDI $x10, -1
+    $x13 = XOR $x10, $x12
+    BNE $x10, $x0, %bb.1
+
+  bb.2:
+    liveins: $x1
+    PseudoRET
+...

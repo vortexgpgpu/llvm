@@ -1,5 +1,6 @@
 # RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
-# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window \
+# RUN:   -riscv-vortex-align-insts=0 -verify-machineinstrs \
+# RUN:   -start-before=riscv-vortex-reg-window \
 # RUN:   -show-mc-encoding %s -o - | FileCheck %s
 
 # A compressed register field holds 5 bits, and a zero there selects another
@@ -9,6 +10,8 @@
 # (`addi rd, rs, 0`, which c.mv expands to `add rd, x0, rs`), nor an `add`
 # that compression would commute (`add a2, x53, a2` as `c.add a2, x53`, which
 # expands to `add a2, a2, x53` with a2 in the rs1 field).
+# (The alignment pass, which keeps some compressible instructions at 32 bits,
+# is off here.)
 
 # CHECK-LABEL: comp:
 # CHECK:      mv a0, x32  # encoding: [0x13,0x05,0x00,0x00]

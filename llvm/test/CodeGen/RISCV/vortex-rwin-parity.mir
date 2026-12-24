@@ -17,8 +17,9 @@
 # write goes where it lands in an even slot: the switch into windows 1 moves
 # one instruction earlier, before the fence (which needs no window), so that
 # it and the switch back to 0 both fuse. Without the parity, both writes are
-# prefixes in odd slots. With compressed instructions the slots are not known
-# and the placement is the old one.
+# prefixes in odd slots. With compressed instructions no write fuses, the
+# placement is the old one, and functions are 4-byte aligned (see
+# vortex-rvc-align.mir).
 
 # CHECK:         .p2align 3
 # CHECK-NEXT:    .type par,@function
@@ -44,8 +45,8 @@
 # NOPAR-NEXT:    add x43, x40, x41
 # NOPAR-NEXT:    add a0, a2, a3
 
-# RVC-NOT:     .p2align
-# RVC:         .type par,@function
+# RVC:         .p2align 2
+# RVC-NEXT:    .type par,@function
 # RVC-NEXT:  par:
 # RVC:         fence rw, rw
 # RVC-NEXT:    vx_rpfx 1, 1, 1, 0

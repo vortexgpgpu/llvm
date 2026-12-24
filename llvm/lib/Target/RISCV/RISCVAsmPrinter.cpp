@@ -39,6 +39,7 @@
 #include "llvm/MC/MCStreamer.h"
 #include "llvm/MC/MCSymbol.h"
 #include "llvm/MC/TargetRegistry.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/RISCVISAInfo.h"
 #include "llvm/Transforms/Instrumentation/HWAddressSanitizer.h"
@@ -60,6 +61,9 @@ class RISCVAsmPrinter : public AsmPrinter {
   // Vortex register windows: the highest window the module's XVortex code
   // names, -1 without XVortex code (see emitVortexRegsNote).
   int VortexMaxWindow = -1;
+  // The instruction being emitted keeps its 32-bit encoding (see
+  // RISCVMachineFunctionInfo::isKeptUncompressed).
+  bool KeepUncompressed = false;
 
   void noteVortexWindows(const MachineFunction &MF);
   void emitVortexRegsNote();
@@ -260,6 +264,19 @@ void RISCVAsmPrinter::LowerSTATEPOINT(MCStreamer &OutStreamer, StackMaps &SM,
 
 bool RISCVAsmPrinter::EmitToStreamer(MCStreamer &S, const MCInst &Inst,
                                      const MCSubtargetInfo &SubtargetInfo) {
+  if (KeepUncompressed) {
+    // An assembler reading the text output would compress it again.
+    auto &RTS = static_cast<RISCVTargetStreamer &>(*S.getTargetStreamer());
+    bool Text = S.hasRawTextSupport();
+    if (Text) {
+      RTS.emitDirectiveOptionPush();
+      RTS.emitDirectiveOptionNoRVC();
+    }
+    S.emitInstruction(Inst, SubtargetInfo);
+    if (Text)
+      RTS.emitDirectiveOptionPop();
+    return false;
+  }
   MCInst CInst;
   bool Res = RISCVRVC::compress(CInst, Inst, SubtargetInfo);
   if (Res)
@@ -317,6 +334,11 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
                        Twine(OffsetAlign));
 
   emitNTLHint(MI);
+
+  SaveAndRestore KeepScope(
+      KeepUncompressed,
+      MI->getMF()->getInfo<RISCVMachineFunctionInfo>()->isKeptUncompressed(
+          *MI));
 
   // Do any auto-generated pseudo lowerings.
   if (MCInst OutInst; lowerPseudoInstExpansion(MI, OutInst)) {

@@ -100,7 +100,10 @@ MachineFunctionInfo *RISCVMachineFunctionInfo::clone(
     BumpPtrAllocator &Allocator, MachineFunction &DestMF,
     const DenseMap<MachineBasicBlock *, MachineBasicBlock *> &Src2DstMBB)
     const {
-  return DestMF.cloneInfo<RISCVMachineFunctionInfo>(*this);
+  auto *Info = DestMF.cloneInfo<RISCVMachineFunctionInfo>(*this);
+  // the instructions are this function's, not the clone's
+  Info->KeptUncompressed.clear();
+  return Info;
 }
 
 RISCVMachineFunctionInfo::RISCVMachineFunctionInfo(const Function &F,

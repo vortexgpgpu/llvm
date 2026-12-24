@@ -1770,6 +1770,10 @@ unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     return getInstBundleLength(MI);
 
   if (MI.getParent() && MI.getParent()->getParent()) {
+    // a single instruction that keeps its 32-bit encoding
+    if (MI.getMF()->getInfo<RISCVMachineFunctionInfo>()->isKeptUncompressed(
+            MI))
+      return 4;
     if (isEmittedCompressed(MI, STI))
       return 2;
   }
