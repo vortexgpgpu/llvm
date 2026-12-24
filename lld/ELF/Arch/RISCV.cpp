@@ -185,13 +185,14 @@ int64_t RISCV::getImplicitAddend(const uint8_t *buf, RelType type) const {
     return read64le(buf);
   case R_RISCV_RELATIVE:
   case R_RISCV_IRELATIVE:
-    return ctx.arg.is64 ? read64le(buf) : read32le(buf);
+    return ctx.arg.is64 ? read64le(buf) : SignExtend64<32>(read32le(buf));
   case R_RISCV_NONE:
   case R_RISCV_JUMP_SLOT:
     // These relocations are defined as not having an implicit addend.
     return 0;
   case R_RISCV_TLSDESC:
-    return ctx.arg.is64 ? read64le(buf + 8) : read32le(buf + 4);
+    return ctx.arg.is64 ? read64le(buf + 8)
+                        : SignExtend64<32>(read32le(buf + 4));
   }
 }
 
