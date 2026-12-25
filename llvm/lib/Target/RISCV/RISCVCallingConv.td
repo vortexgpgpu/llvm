@@ -18,6 +18,11 @@ def CSR_ILP32E_LP64E : CalleeSavedRegs<(add X1, X8, X9)>;
 def CSR_ILP32_LP64
     : CalleeSavedRegs<(add CSR_ILP32E_LP64E, (sequence "X%u", 18, 27))>;
 
+// Callee-saved registers when interprocedural register allocation drops the
+// callee-saved registers of a local function: the return address stays,
+// because the function's own return needs it after any call it makes.
+def CSR_IPRA : CalleeSavedRegs<(add X1)>;
+
 def CSR_ILP32F_LP64F
     : CalleeSavedRegs<(add CSR_ILP32_LP64,
                        F8_F, F9_F, (sequence "F%u_F", 18, 27))>;
