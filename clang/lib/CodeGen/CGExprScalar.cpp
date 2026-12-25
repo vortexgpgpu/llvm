@@ -2301,7 +2301,8 @@ Value *ScalarExprEmitter::VisitCastExpr(CastExpr *CE) {
   case CK_LValueToRValueBitCast: {
     LValue SourceLVal = CGF.EmitLValue(E);
     Address Addr =
-        SourceLVal.getAddress().withElementType(CGF.ConvertTypeForMem(DestTy));
+        CGF.EmitBitCastSourceAddress(SourceLVal, E->getType(), CE->getExprLoc())
+            .withElementType(CGF.ConvertTypeForMem(DestTy));
     LValue DestLV = CGF.MakeAddrLValue(Addr, DestTy);
     DestLV.setTBAAInfo(TBAAAccessInfo::getMayAliasInfo());
     return EmitLoadOfLValue(DestLV, CE->getExprLoc());
