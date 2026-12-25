@@ -160,6 +160,9 @@ MCRegister namedReg(const MachineOperand &MO);
 /// The size in bytes an instruction will have in the code being priced.
 using SizeOfFn = function_ref<unsigned(const MachineInstr &)>;
 
+/// What a window write that does not fuse costs in a block, in OpUnits.
+using AloneCostFn = function_ref<uint32_t(const MachineBasicBlock &)>;
+
 class WindowModel {
 public:
   /// Windows of NumWindows per field (each field reaches 32 * NumWindows
@@ -266,11 +269,13 @@ public:
   /// at an 8-byte boundary, PrologueWords 4-byte words before its first
   /// block's first instruction (a prologue not inserted yet); a block aligned
   /// to 8 bytes starts an even slot. A branch the planned writes put out of
-  /// reach grows by the jump the branch relaxation adds.
+  /// reach grows by the jump the branch relaxation adds. AloneOf gives what
+  /// an unfused write costs in each block (default: aloneCost()).
   void planParity(const MachineFunction &MF,
                   const DenseMap<const MachineBasicBlock *, BlockReqs> &Reqs,
                   FunctionPlan &FP, SizeOfFn SizeOf = nullptr,
-                  unsigned PrologueWords = 0) const;
+                  unsigned PrologueWords = 0,
+                  AloneCostFn AloneOf = nullptr) const;
 
 private:
   /// Size of MI in bytes: SizeOf's if given, else the instruction info's.

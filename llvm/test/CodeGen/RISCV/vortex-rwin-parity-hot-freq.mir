@@ -1,0 +1,151 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak -verify-machineinstrs \
+# RUN:   -start-before=riscv-vortex-reg-window -filetype=obj %s -o %t.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.o \
+# RUN:   | FileCheck %s --check-prefix=TIEBREAK
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak -riscv-vortex-rwin-parity-hot-freq=2 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window \
+# RUN:   -filetype=obj %s -o %t.hot.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.hot.o \
+# RUN:   | FileCheck %s --check-prefix=HOT
+
+# Each block needs windows 1 for its second instruction, whose prefix lands in
+# an odd fetch slot. With the parity only as a tie-breaker, no block pads and
+# every prefix goes alone. With -riscv-vortex-rwin-parity-hot-freq=2, the loop
+# of @hot (back edge taken 31 times in 32, about 32 runs per call) still pays a
+# write of the current windows so that its prefix fuses; so does the kernel
+# entry @kern, which every warp of a launch runs; the entry block of @hot,
+# run once per call, keeps the single prefix. An entry count replaces the
+# runs per call: @callee, with the synthetic count of 32 runs of
+# -riscv-vortex-launch-calls (32768, in 1/1024 runs; a callback or a kernel's
+# callee), pads like the kernel entry; @rarecallee, with 1 run (1024), does
+# not; nor does the kernel entry @coldkern, whose profile says it ran once. (The disassembler prints the fields in window 0: s0, s1 and a0 are
+# x40, x41 and x42 under the prefix.)
+
+# TIEBREAK-LABEL: <hot>:
+# TIEBREAK-NEXT:  0: addi a2, a0, 0x1
+# TIEBREAK-NEXT:  4: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# TIEBREAK-NEXT:  8: add s0, s1, a0
+# TIEBREAK-NEXT:  c: j
+# TIEBREAK-NEXT:  10: addi a2, a2, 0x1
+# TIEBREAK-NEXT:  14: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# TIEBREAK-NEXT:  18: add s0, s1, a0
+# TIEBREAK-NEXT:  1c: bne a0, a2
+# TIEBREAK-NEXT:  20: ret
+# TIEBREAK-LABEL: <kern>:
+# TIEBREAK-NEXT:  28: addi a2, a0, 0x1
+# TIEBREAK-NEXT:  2c: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# TIEBREAK-NEXT:  30: add s0, s1, a0
+# TIEBREAK-NEXT:  34: ret
+# TIEBREAK-LABEL: <callee>:
+# TIEBREAK-NEXT:  38: addi a2, a0, 0x1
+# TIEBREAK-NEXT:  3c: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# TIEBREAK-LABEL: <rarecallee>:
+# TIEBREAK-NEXT:  48: addi a2, a0, 0x1
+# TIEBREAK-NEXT:  4c: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# TIEBREAK-LABEL: <coldkern>:
+# TIEBREAK-NEXT:  58: addi a2, a0, 0x1
+# TIEBREAK-NEXT:  5c: vx_rpfx 0x1, 0x1, 0x1, 0x0
+
+# HOT-LABEL: <hot>:
+# HOT-NEXT:  0: addi a2, a0, 0x1
+# HOT-NEXT:  4: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# HOT-NEXT:  8: add s0, s1, a0
+# HOT-NEXT:  c: j
+# HOT-NEXT:  10: vx_rwin 0x0, 0x0, 0x0, 0x0
+# HOT-NEXT:  14: addi a2, a2, 0x1
+# HOT-NEXT:  18: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# HOT-NEXT:  1c: add s0, s1, a0
+# HOT-NEXT:  20: bne a0, a2
+# HOT-NEXT:  24: ret
+# HOT-LABEL: <kern>:
+# HOT-NEXT:  28: vx_rwin 0x0, 0x0, 0x0, 0x0
+# HOT-NEXT:  2c: addi a2, a0, 0x1
+# HOT-NEXT:  30: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# HOT-NEXT:  34: add s0, s1, a0
+# HOT-NEXT:  38: ret
+# HOT-LABEL: <callee>:
+# HOT-NEXT:  40: vx_rwin 0x0, 0x0, 0x0, 0x0
+# HOT-NEXT:  44: addi a2, a0, 0x1
+# HOT-NEXT:  48: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# HOT-NEXT:  4c: add s0, s1, a0
+# HOT-LABEL: <rarecallee>:
+# HOT-NEXT:  58: addi a2, a0, 0x1
+# HOT-NEXT:  5c: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# HOT-NEXT:  60: add s0, s1, a0
+# HOT-LABEL: <coldkern>:
+# HOT-NEXT:  68: addi a2, a0, 0x1
+# HOT-NEXT:  6c: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# HOT-NEXT:  70: add s0, s1, a0
+
+--- |
+  define void @hot() { ret void }
+  define void @kern() "vortex-kernel" { ret void }
+  define void @callee() !prof !0 { ret void }
+  define void @rarecallee() !prof !2 { ret void }
+  define void @coldkern() "vortex-kernel" !prof !1 { ret void }
+
+  !0 = !{!"synthetic_function_entry_count", i64 32768}
+  !1 = !{!"function_entry_count", i64 1}
+  !2 = !{!"synthetic_function_entry_count", i64 1024}
+...
+---
+name: hot
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $x10, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x40 = ADD $x41, $x42
+    PseudoBR %bb.1
+  bb.1:
+    successors: %bb.1(0x7c000000), %bb.2(0x04000000)
+    liveins: $x10, $x12, $x41, $x42
+    $x12 = ADDI $x12, 1
+    $x40 = ADD $x41, $x42
+    BNE $x10, $x12, %bb.1
+  bb.2:
+    PseudoRET
+...
+---
+name: kern
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x40 = ADD $x41, $x42
+    PseudoRET
+...
+---
+name: callee
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x40 = ADD $x41, $x42
+    PseudoRET
+...
+---
+name: rarecallee
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x40 = ADD $x41, $x42
+    PseudoRET
+...
+---
+name: coldkern
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x40 = ADD $x41, $x42
+    PseudoRET
+...

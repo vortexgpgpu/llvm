@@ -51,12 +51,17 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/CodeGen/MachineBlockFrequencyInfo.h"
+#include "llvm/CodeGen/MachineBranchProbabilityInfo.h"
+#include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
+#include "llvm/CodeGen/MachineLoopInfo.h"
 #include "llvm/CodeGen/ScheduleDAGInstrs.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <limits>
+#include <optional>
 #include <tuple>
 
 using namespace llvm;
@@ -88,8 +93,37 @@ static cl::opt<unsigned> ReorderReach(
     "riscv-vortex-rwin-reorder-reach", cl::Hidden, cl::init(8),
     cl::desc("How far ahead of the earliest unscheduled instruction the "
              "reorder may pick one (0 = anywhere in the region)"));
+static cl::opt<bool> ParityTieBreak(
+    "riscv-vortex-rwin-parity-tiebreak", cl::Hidden, cl::init(false),
+    cl::desc("With -riscv-vortex-rwin-parity, count a window write that does "
+             "not fuse as one write plus a tie-breaking fraction instead of "
+             "-riscv-vortex-rwin-alone-cost writes, so that the placement "
+             "does not add writes to make others fuse"));
+static cl::opt<unsigned> ParityHotFreq(
+    "riscv-vortex-rwin-parity-hot-freq", cl::Hidden, cl::init(0),
+    cl::desc("With -riscv-vortex-rwin-parity-tiebreak, keep the full "
+             "-riscv-vortex-rwin-alone-cost in blocks expected to run at least "
+             "this many times: their frequency relative to the function entry "
+             "times the function's entry count (a profile's, or the runs per "
+             "launch of -riscv-vortex-launch-calls), else times 32 in a "
+             "kernel entry and 1 elsewhere (0: in none)"));
 
 namespace {
+
+// With -riscv-vortex-rwin-parity-tiebreak, what a window write that does not
+// fuse costs on top of OpUnit: more than a commutation, so that fusing wins a
+// tie, and small enough that an extra write pays only if it lets more than
+// OpUnit / AloneTieBreak writes of a block fuse.
+constexpr uint32_t AloneTieBreak = 2;
+// For -riscv-vortex-rwin-parity-hot-freq, the block frequencies of a kernel
+// entry count this many times. Relative to its function's entry, a block's
+// frequency cannot tell hot code from cold, but a kernel entry is the root
+// of every launch: each warp runs it, so its straight-line code is hot. With
+// this factor (the threads of one warp, a tuning choice measured on the
+// hot set, not a count of fetches, which happen once per warp) only the
+// blocks of a kernel entry that run less than once per
+// KernelEntryCalls / -riscv-vortex-rwin-parity-hot-freq entries are cold.
+constexpr double KernelEntryCalls = 32;
 
 // Dependence graph of a region, built post-RA; the pass orders it itself.
 class WindowDAG : public ScheduleDAGInstrs {
@@ -123,6 +157,11 @@ private:
   bool isRegionBoundary(const MachineInstr &MI) const;
   void reorderBlock(MachineBasicBlock &MBB, WindowDAG &DAG);
   void checkPlacement(MachineFunction &MF);
+  uint32_t aloneCost(double Freq) const;
+  void
+  planFetchParity(MachineFunction &MF,
+                  const DenseMap<const MachineBasicBlock *, BlockReqs> &Reqs,
+                  FunctionPlan &FP);
 };
 
 } // end anonymous namespace
@@ -327,10 +366,8 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
 
   // Fetch parity: with entries and exits fixed, replan every block in layout
   // order from the parity of its first slot (WindowModel::planParity).
-  if (FetchParity && Model->parityKnown(MF)) {
-    MF.ensureAlignment(Align(8));
-    Model->planParity(MF, Reqs, FP);
-  }
+  if (FetchParity && Model->parityKnown(MF))
+    planFetchParity(MF, Reqs, FP);
 
   bool Modified = false;
   ReversePostOrderTraversal<MachineFunction *> RPOT(&MF);
@@ -367,6 +404,68 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
 
   Model.reset();
   return Modified;
+}
+
+// Each block's static frequency relative to the function entry (MBFI, from the
+// branch probabilities and the loop structure); the pass keeps the CFG.
+static DenseMap<const MachineBasicBlock *, double>
+blockFrequencies(MachineFunction &MF) {
+  MachineDominatorTree MDT(MF);
+  MachineLoopInfo MLI(MDT);
+  MachineBranchProbabilityInfo MBPI;
+  MachineBlockFrequencyInfo MBFI(MF, MBPI, MLI);
+  const double EntryFreq = double(MBFI.getEntryFreq().getFrequency());
+  DenseMap<const MachineBasicBlock *, double> Freq;
+  for (const MachineBasicBlock &MBB : MF)
+    Freq[&MBB] = double(MBFI.getBlockFreq(&MBB).getFrequency()) / EntryFreq;
+  return Freq;
+}
+
+// How many times MF's function runs, the unit of a block's runs for
+// -riscv-vortex-rwin-parity-hot-freq: a profile's entry count, or the runs per
+// launch of -riscv-vortex-launch-calls (RISCV::getVortexFunctionRuns), which
+// also covers callbacks and callees; without either, KernelEntryCalls for a
+// kernel entry and 1 for any other.
+static double functionRuns(const MachineFunction &MF) {
+  const Function &F = MF.getFunction();
+  if (std::optional<double> Runs = RISCV::getVortexFunctionRuns(F))
+    return *Runs;
+  return RISCV::isVortexKernelEntry(F) ? KernelEntryCalls : 1;
+}
+
+// What a window write in an odd slot costs in a block that runs Freq times
+// (functionRuns times its frequency relative to the function entry):
+// -riscv-vortex-rwin-alone-cost writes, or with
+// -riscv-vortex-rwin-parity-tiebreak one write and a tie-break, except where
+// Freq is at least -riscv-vortex-rwin-parity-hot-freq: there the cycles the
+// write costs matter more than its size.
+uint32_t RISCVVortexRegWindow::aloneCost(double Freq) const {
+  if (!ParityTieBreak || (ParityHotFreq && Freq >= ParityHotFreq))
+    return Model->aloneCost();
+  return OpUnit + AloneTieBreak;
+}
+
+// The fetch-parity replan of WindowModel::planParity over the blocks' Reqs and
+// the plan FP, with each block's cost of an unfused write from aloneCost():
+// with -riscv-vortex-rwin-parity-hot-freq the block's runs are functionRuns
+// times its frequency relative to the entry.
+void RISCVVortexRegWindow::planFetchParity(
+    MachineFunction &MF,
+    const DenseMap<const MachineBasicBlock *, BlockReqs> &Reqs,
+    FunctionPlan &FP) {
+  MF.ensureAlignment(Align(8));
+  const bool ByFreq = ParityTieBreak && ParityHotFreq;
+  DenseMap<const MachineBasicBlock *, double> Freq;
+  double Calls = 0;
+  if (ByFreq) {
+    Freq = blockFrequencies(MF);
+    Calls = functionRuns(MF);
+  }
+  auto AloneOf = [&](const MachineBasicBlock &MBB) {
+    return aloneCost(ByFreq ? Calls * Freq.lookup(&MBB) : 0);
+  };
+  Model->planParity(MF, Reqs, FP, /*SizeOf=*/nullptr, /*PrologueWords=*/0,
+                    AloneOf);
 }
 
 // Replays the windows of every reachable block from the state its predecessors

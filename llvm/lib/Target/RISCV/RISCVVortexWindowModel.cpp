@@ -697,7 +697,8 @@ unsigned WindowModel::relaxGrowth(
 void WindowModel::planParity(
     const MachineFunction &MF,
     const DenseMap<const MachineBasicBlock *, BlockReqs> &Reqs,
-    FunctionPlan &FP, SizeOfFn SizeOf, unsigned PrologueWords) const {
+    FunctionPlan &FP, SizeOfFn SizeOf, unsigned PrologueWords,
+    AloneCostFn AloneOf) const {
   auto &Plans = FP.Plans;
   // Bytes of each block: its instructions, the prologue in the entry block.
   DenseMap<const MachineBasicBlock *, unsigned> Size, Grow;
@@ -750,7 +751,7 @@ void WindowModel::planParity(
       if (It != Plans.end()) {
         unsigned X = FP.Exit[&MBB];
         const BlockReqs &R = Reqs.find(&MBB)->second;
-        SlotParity SP{Slot, aloneCost()};
+        SlotParity SP{Slot, AloneOf ? AloneOf(MBB) : aloneCost()};
         It->second = planBlock(R, FP.Entry[&MBB], X, SP,
                                /*ForceExit=*/X != NS, SizeOf);
         FP.Steps += planSteps(R.size(), /*Parity=*/true);
