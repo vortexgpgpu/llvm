@@ -1,0 +1,784 @@
+//===-- RISCVVortexWindowRecolor.cpp - Window-aware register recoloring ---===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// The register allocator gives x32..x255 the same cost as x5..x31, so with
+// Vortex register windows it leaves loop invariants in window zero and hot
+// temporaries above it, splits arrays across a window boundary and lets a
+// value's successive versions wander from window to window. Each of those
+// costs window writes (vx_rwin, vx_rpfx) where the placement pass has to
+// switch the fields' windows.
+//
+// After allocation and before the rewrite, this pass changes the assignment
+// to lower the placement's own cost: the window writes the placement pass's
+// per-block dynamic program inserts (RISCVVortexWindowModel), plus the copies
+// that stop or start being identities. It tries three kinds of moves:
+//
+//  - exchanging two registers whole: every value on one takes the other, so
+//    interference between values is unchanged and only register masks, fixed
+//    registers and allocation orders have to be checked;
+//  - moving one value to another window, into a register that is free over
+//    its live range or held by a single value that can take its place;
+//  - moving together the values one field names outside the window most of a
+//    stretch uses, which no single move improves when each value alone only
+//    shifts the switch to its neighbour.
+//
+// A move keeps a value's register-file bank (its register number modulo the
+// banks), so the bank conflicts the allocation hints and the bank
+// reassignment see do not change; the bank reassignment runs after this pass
+// and moves values only within their window.
+//
+// Candidates are ranked by how many times the fields' windows change from one
+// instruction to the next, which is cheap, and the best are priced with the
+// dynamic program on the stretches of code they touch, in each block from the
+// entry state the cross-block placement gives it. A long block is priced in
+// stretches of bounded length. Rounds repeat until no move lowers the cost or
+// the work budget is spent; a round that does not lower the cost of the whole
+// function's placement is undone. The budget counts every dynamic program
+// run: the pricing of moves and the whole-function replanning that judges
+// each round (which still runs once the budget is spent, to keep or undo the
+// round). Ranking the candidates is cheaper and bounded by the rounds.
+//
+//===----------------------------------------------------------------------===//
+
+#include "RISCV.h"
+#include "RISCVRegisterInfo.h"
+#include "RISCVSubtarget.h"
+#include "RISCVVortexAssignment.h"
+#include "RISCVVortexWindowModel.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/Statistic.h"
+#include "llvm/CodeGen/LiveIntervals.h"
+#include "llvm/CodeGen/LiveRegMatrix.h"
+#include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/CodeGen/RegisterClassInfo.h"
+#include "llvm/CodeGen/VirtRegMap.h"
+#include "llvm/InitializePasses.h"
+#include "llvm/Support/Debug.h"
+#include <limits>
+
+using namespace llvm;
+using namespace llvm::RISCVVortexWindows;
+
+#define DEBUG_TYPE "riscv-vortex-window-recolor"
+#define PASS_NAME "RISC-V Vortex window-aware register recoloring"
+
+STATISTIC(NumMoved, "Number of virtual registers moved to another window");
+
+static cl::opt<bool> EnableRecolor(
+    "riscv-vortex-rwin-recolor", cl::Hidden, cl::init(false),
+    cl::desc("Change the register assignment before the rewrite to need "
+             "fewer Vortex register-window writes"));
+static cl::opt<unsigned> RecolorBudget(
+    "riscv-vortex-rwin-recolor-budget", cl::Hidden, cl::init(100),
+    cl::desc("Work the recoloring may spend per function, in millions of "
+             "dynamic-programming steps (instructions times window states)"));
+static cl::opt<unsigned> RecolorStretch(
+    "riscv-vortex-rwin-recolor-stretch", cl::Hidden, cl::init(256),
+    cl::desc("Most instructions of a block the recoloring prices as one "
+             "stretch"));
+static cl::opt<unsigned> RecolorCandidates(
+    "riscv-vortex-rwin-recolor-candidates", cl::Hidden, cl::init(64),
+    cl::desc("Moves the recoloring prices exactly in each round, the most "
+             "promising first"));
+static cl::opt<unsigned> RecolorGroup(
+    "riscv-vortex-rwin-recolor-group", cl::Hidden, cl::init(8),
+    cl::desc("Most values the recoloring moves together into the window "
+             "that a stretch's instructions mostly use in one field (0 = "
+             "no group moves)"));
+static cl::opt<unsigned> RecolorRounds(
+    "riscv-vortex-rwin-recolor-rounds", cl::Hidden, cl::init(8),
+    cl::desc("Most rounds of moves the recoloring makes per function"));
+
+namespace {
+
+/// Least change in cost the recoloring counts as a gain.
+constexpr double MinGain = 1e-6;
+
+/// A change of the assignment: values with their new registers.
+using MoveList = SmallVector<std::pair<Register, MCRegister>, 8>;
+
+/// A candidate move, before it is checked against the current assignment.
+struct Candidate {
+  enum KindTy {
+    Exchange, // every value on register A takes B and every value on B, A
+    Value,    // Values[0] moves to window A
+    Group,    // the values of Values move to window A
+  } Kind = Exchange;
+  SmallVector<Register, 8> Values;
+  unsigned A = 0, B = 0; // registers (Exchange) or window (A)
+  double Rank = 0;       // change in window transitions and copies
+};
+
+class RISCVVortexWindowRecolor : public MachineFunctionPass {
+public:
+  static char ID;
+  RISCVVortexWindowRecolor() : MachineFunctionPass(ID) {}
+
+  bool runOnMachineFunction(MachineFunction &MF) override;
+  StringRef getPassName() const override { return PASS_NAME; }
+  void getAnalysisUsage(AnalysisUsage &AU) const override {
+    AU.addRequired<LiveIntervalsWrapperPass>();
+    AU.addRequired<VirtRegMapWrapperLegacy>();
+    AU.addRequired<LiveRegMatrixWrapperLegacy>();
+    AU.setPreservesAll();
+    MachineFunctionPass::getAnalysisUsage(AU);
+  }
+
+private:
+  /// A stretch of a block, priced as one unit.
+  struct Stretch {
+    MachineBasicBlock *MBB = nullptr;
+    unsigned Begin = 0, End = 0; // indices into Insts
+    unsigned Entry = 0, Target = 0; // unknown (NS) inside a block
+    double Cost = 0;                // window writes and copies
+  };
+
+  MachineFunction *MF = nullptr;
+  const RISCVRegisterInfo *TRI = nullptr;
+  MachineRegisterInfo *MRI = nullptr;
+  LiveIntervals *LIS = nullptr;
+  VirtRegMap *VRM = nullptr;
+  RegisterClassInfo RCI;
+  VortexAssignment Asg;
+  std::unique_ptr<WindowModel> Model;
+  unsigned NumBanks = 1;
+  uint64_t Work = 0, Budget = 0;
+
+  // The instructions that need windows, in block order (meta instructions
+  // and a block's later terminators left out), their requirements under the
+  // current assignment, and the stretch of each.
+  std::vector<MachineInstr *> Insts;
+  std::vector<Req> Reqs;
+  std::vector<unsigned> StretchOf;
+  std::vector<Stretch> Stretches;
+  // The instructions (indices into Insts) that name each virtual register.
+  DenseMap<Register, SmallVector<unsigned, 8>> RegInsts;
+  // The register of each class with a given encoding, in allocation order.
+  DenseMap<const TargetRegisterClass *, SmallVector<MCPhysReg, 0>> ClassRegs;
+  // The GPR with each encoding.
+  SmallVector<MCPhysReg, 0> EncReg;
+  // The original register of every value moved so far.
+  DenseMap<Register, MCRegister> Original;
+
+  bool overBudget() const { return Work > Budget; }
+  MCRegister regOf(const MachineOperand &MO, VortexAssignment::Moves M) const;
+  unsigned encodingOf(MCRegister Reg) const {
+    return TRI->getEncodingValue(Reg);
+  }
+  Req requirementOf(unsigned I, VortexAssignment::Moves M);
+  unsigned copyCost(unsigned I, VortexAssignment::Moves M) const;
+  unsigned usedWindows() const;
+  void collect();
+  MCRegister regFor(Register VirtReg, unsigned Enc);
+  bool isMovable(Register VirtReg) const;
+  bool canMoveTo(Register VirtReg, MCRegister PhysReg) const;
+
+  unsigned mismatches(unsigned I, unsigned J,
+                      const DenseMap<unsigned, Req> &New) const;
+  double cost(const Stretch &S, const DenseMap<unsigned, Req> &New,
+              VortexAssignment::Moves M);
+  double refresh();
+
+  bool exchange(unsigned A, unsigned B, MoveList &Out);
+  bool moveToWindow(Register VirtReg, unsigned Win, MoveList &Out);
+  bool moveGroup(ArrayRef<Register> Group, unsigned Win, MoveList &Out);
+  void addGroupCandidates(std::vector<Candidate> &Out);
+  bool materialize(const Candidate &C, MoveList &Out);
+  bool touched(const MoveList &M, DenseMap<unsigned, Req> &New,
+               SmallVectorImpl<unsigned> &Touched);
+  bool rank(Candidate &C);
+  /// A move with the new requirements of the instructions it touches, the
+  /// dynamic program's new cost of their stretches, and the change in the
+  /// function's cost.
+  struct PricedMove {
+    MoveList M;
+    DenseMap<unsigned, Req> New;
+    SmallVector<std::pair<double, unsigned>, 8> NewCost; // cost, stretch
+    double Delta = 0;
+  };
+  void apply(const MoveList &M, const DenseMap<unsigned, Req> &New,
+             MoveList &Undo);
+  bool price(PricedMove &P);
+  void commit(const PricedMove &P, MoveList &Undo);
+  bool tryMove(const Candidate &C, MoveList &Undo);
+  double runRounds(double Best);
+  void addCandidates(std::vector<Candidate> &Out);
+  void undo(const MoveList &Undo);
+};
+
+} // end anonymous namespace
+
+char RISCVVortexWindowRecolor::ID = 0;
+
+INITIALIZE_PASS_BEGIN(RISCVVortexWindowRecolor, DEBUG_TYPE, PASS_NAME, false,
+                      false)
+INITIALIZE_PASS_DEPENDENCY(LiveIntervalsWrapperPass)
+INITIALIZE_PASS_DEPENDENCY(VirtRegMapWrapperLegacy)
+INITIALIZE_PASS_DEPENDENCY(LiveRegMatrixWrapperLegacy)
+INITIALIZE_PASS_END(RISCVVortexWindowRecolor, DEBUG_TYPE, PASS_NAME, false,
+                    false)
+
+FunctionPass *llvm::createRISCVVortexWindowRecolorPass() {
+  return new RISCVVortexWindowRecolor();
+}
+
+// A virtual register takes the register of the move that names it, else its
+// assignment; a subregister index then selects the part.
+MCRegister RISCVVortexWindowRecolor::regOf(const MachineOperand &MO,
+                                           VortexAssignment::Moves M) const {
+  Register Reg = MO.getReg();
+  MCRegister Phys = Reg.isVirtual() ? Asg.physOf(Reg, M) : Reg.asMCReg();
+  if (Phys && MO.getSubReg())
+    Phys = TRI->getSubReg(Phys, MO.getSubReg());
+  return Phys;
+}
+
+// A block's first terminator also carries the requirements of the later
+// ones, as in the placement.
+Req RISCVVortexWindowRecolor::requirementOf(unsigned I,
+                                            VortexAssignment::Moves M) {
+  const MachineInstr &MI = *Insts[I];
+  auto RegOf = [&](const MachineOperand &MO) { return regOf(MO, M); };
+  Req R = Model->requirement(MI, RegOf, ReqMode::Estimate);
+  if (MI.isTerminator())
+    for (const MachineInstr &Later :
+         make_range(std::next(MachineBasicBlock::const_iterator(MI)),
+                    MI.getParent()->end()))
+      Model->foldTerminator(R,
+                            Model->requirement(Later, RegOf, ReqMode::Estimate),
+                            ReqMode::Estimate);
+  Model->addCommutation(MI, R);
+  return R;
+}
+
+// A copy between two registers is an instruction; between one register and
+// itself the rewrite deletes it.
+unsigned RISCVVortexWindowRecolor::copyCost(unsigned I,
+                                            VortexAssignment::Moves M) const {
+  const MachineInstr &MI = *Insts[I];
+  if (!MI.isCopy())
+    return 0;
+  MCRegister Dst = regOf(MI.getOperand(0), M);
+  MCRegister Src = regOf(MI.getOperand(1), M);
+  return Dst && Src && encodingOf(Dst) != encodingOf(Src);
+}
+
+// The highest window any operand's register is in, plus one: a move never
+// takes a value above it, so the dynamic program needs no other window. A
+// block's later terminators count too: Insts leaves them out, but their
+// requirements fold into the first one's. Meta instructions (debug values
+// among them) do not, so that debug information never changes the code.
+unsigned RISCVVortexWindowRecolor::usedWindows() const {
+  unsigned Max = 0;
+  for (const MachineBasicBlock &MBB : *MF)
+    for (const MachineInstr &MI : MBB) {
+      if (MI.isMetaInstruction())
+        continue;
+      for (const MachineOperand &MO : MI.operands())
+        if (MO.isReg() && MO.getReg())
+          if (MCRegister Reg = regOf(MO, {}))
+            Max = std::max(Max, encodingOf(Reg) / 32);
+    }
+  return Max + 1;
+}
+
+// Gathers the instructions, the stretches and the users of each virtual
+// register.
+void RISCVVortexWindowRecolor::collect() {
+  const unsigned Len = std::max(1u, unsigned(RecolorStretch));
+  for (MachineBasicBlock &MBB : *MF) {
+    unsigned Begin = Insts.size();
+    int FirstTerm = -1;
+    for (MachineInstr &MI : MBB) {
+      if (MI.isMetaInstruction())
+        continue;
+      unsigned Idx = Insts.size();
+      if (MI.isTerminator()) {
+        if (FirstTerm >= 0)
+          Idx = FirstTerm; // its operands count for the first terminator
+        else
+          FirstTerm = Idx;
+      }
+      if (Idx == Insts.size())
+        Insts.push_back(&MI);
+      for (const MachineOperand &MO : MI.operands())
+        if (MO.isReg() && MO.getReg().isVirtual()) {
+          auto &V = RegInsts[MO.getReg()];
+          if (V.empty() || V.back() != Idx)
+            V.push_back(Idx);
+        }
+    }
+    for (unsigned B = Begin, E = Insts.size(); B < E; B += Len) {
+      Stretch S;
+      S.MBB = &MBB;
+      S.Begin = B;
+      S.End = std::min<unsigned>(E, B + Len);
+      Stretches.push_back(S);
+    }
+  }
+  StretchOf.resize(Insts.size());
+  for (unsigned K = 0; K < Stretches.size(); ++K)
+    for (unsigned I = Stretches[K].Begin; I < Stretches[K].End; ++I)
+      StretchOf[I] = K;
+}
+
+// The register of VirtReg's class with encoding Enc, if its allocation order
+// has one.
+MCRegister RISCVVortexWindowRecolor::regFor(Register VirtReg, unsigned Enc) {
+  const TargetRegisterClass *RC = MRI->getRegClass(VirtReg);
+  auto [It, New] = ClassRegs.try_emplace(RC);
+  if (New) {
+    It->second.assign(EncReg.size(), 0);
+    for (MCPhysReg Reg : RCI.getOrder(RC))
+      if (encodingOf(Reg) < EncReg.size() && !It->second[encodingOf(Reg)])
+        It->second[encodingOf(Reg)] = Reg;
+  }
+  return Enc < It->second.size() ? MCRegister(It->second[Enc]) : MCRegister();
+}
+
+// A value on one register unit (not a register group) can move alone.
+bool RISCVVortexWindowRecolor::isMovable(Register VirtReg) const {
+  MCRegister Phys = Asg.physOf(VirtReg);
+  if (!Phys || !LIS->hasInterval(VirtReg))
+    return false;
+  auto Units = TRI->regunits(Phys);
+  return std::distance(Units.begin(), Units.end()) == 1;
+}
+
+// Register masks, fixed registers and the callee-saved registers nothing uses
+// yet keep a value out of a register; other values are checked by the
+// caller.
+bool RISCVVortexWindowRecolor::canMoveTo(Register VirtReg,
+                                         MCRegister PhysReg) const {
+  return PhysReg && !Asg.isUnusedCSR(PhysReg) &&
+         !Asg.fixedInterference(LIS->getInterval(VirtReg), PhysReg);
+}
+
+// Fields that instructions I and J both need, in different windows.
+unsigned
+RISCVVortexWindowRecolor::mismatches(unsigned I, unsigned J,
+                                     const DenseMap<unsigned, Req> &New) const {
+  auto ReqOf = [&](unsigned K) -> const Req & {
+    auto It = New.find(K);
+    return It == New.end() ? Reqs[K] : It->second;
+  };
+  const Req &A = ReqOf(I), &B = ReqOf(J);
+  unsigned N = 0;
+  for (unsigned F = 0; F < NumFields; ++F)
+    N += A.W[F] != AnyWin && B.W[F] != AnyWin && A.W[F] != B.W[F];
+  return N;
+}
+
+// The window writes the placement's dynamic program puts in the stretch, one
+// more if it cannot end in the state its successor wants, and its copies;
+// infinite if the assignment is not usable.
+double RISCVVortexWindowRecolor::cost(const Stretch &S,
+                                      const DenseMap<unsigned, Req> &New,
+                                      VortexAssignment::Moves M) {
+  BlockReqs V;
+  V.reserve(S.End - S.Begin);
+  unsigned Copies = 0;
+  for (unsigned I = S.Begin; I < S.End; ++I) {
+    auto It = New.find(I);
+    const Req &R = It == New.end() ? Reqs[I] : It->second;
+    if (R.Illegal)
+      return std::numeric_limits<double>::infinity();
+    V.push_back({Insts[I], R});
+    Copies += copyCost(I, M);
+  }
+  Work += Model->planSteps(V.size());
+  Plan P = Model->planBlock(V, S.Entry, S.Target);
+  bool Mismatch = S.Target != Model->numStates() && P.Exit != S.Target;
+  return P.numOps() + Mismatch + Copies;
+}
+
+// Plans the whole function under the current assignment, takes each block's
+// entry and preferred exit for its stretches, reprices every stretch, and
+// returns the function's cost: its window writes and copies.
+double RISCVVortexWindowRecolor::refresh() {
+  DenseMap<const MachineBasicBlock *, BlockReqs> BlockReq;
+  auto RegOf = [&](const MachineOperand &MO) { return regOf(MO, {}); };
+  for (MachineBasicBlock &MBB : *MF)
+    BlockReq[&MBB] = Model->blockRequirements(MBB, RegOf, ReqMode::Estimate);
+  FunctionPlan FP = Model->planFunction(*MF, BlockReq);
+  Work += FP.Steps;
+  const unsigned NS = Model->numStates();
+  double Total = 0;
+  for (MachineBasicBlock &MBB : *MF) {
+    auto It = FP.Plans.find(&MBB);
+    if (It != FP.Plans.end())
+      Total += It->second.numOps();
+  }
+  for (unsigned I = 0; I < Insts.size(); ++I)
+    Total += copyCost(I, {});
+
+  DenseMap<unsigned, Req> None;
+  for (unsigned K = 0; K < Stretches.size(); ++K) {
+    Stretch &S = Stretches[K];
+    bool First = K == 0 || Stretches[K - 1].MBB != S.MBB;
+    bool Last = K + 1 == Stretches.size() || Stretches[K + 1].MBB != S.MBB;
+    S.Entry = First ? FP.Entry.lookup(S.MBB) : NS;
+    S.Target = Last ? Model->target(FP, *S.MBB) : NS;
+    S.Cost = cost(S, None, {});
+  }
+  return Total;
+}
+
+// Every value on A takes B and every value on B takes A.
+bool RISCVVortexWindowRecolor::exchange(unsigned A, unsigned B, MoveList &Out) {
+  for (auto [From, To] : {std::pair(A, B), std::pair(B, A)})
+    for (Register VirtReg : Asg.valuesOn(EncReg[From])) {
+      MCRegister Phys = isMovable(VirtReg) ? regFor(VirtReg, To) : MCRegister();
+      if (!canMoveTo(VirtReg, Phys))
+        return false;
+      Out.push_back({VirtReg, Phys});
+    }
+  return !Out.empty();
+}
+
+// VirtReg goes to a register of window Win in its own bank: one that is free
+// over its live range, or else one whose single value there can take
+// VirtReg's register in exchange.
+bool RISCVVortexWindowRecolor::moveToWindow(Register VirtReg, unsigned Win,
+                                            MoveList &Out) {
+  if (!isMovable(VirtReg))
+    return false;
+  MCRegister Cur = Asg.physOf(VirtReg);
+  unsigned CurEnc = encodingOf(Cur);
+  const LiveInterval &LI = LIS->getInterval(VirtReg);
+  for (unsigned Enc = Win * 32; Enc < (Win + 1) * 32; ++Enc) {
+    if (Enc % NumBanks != CurEnc % NumBanks)
+      continue;
+    MCRegister Phys = regFor(VirtReg, Enc);
+    if (!canMoveTo(VirtReg, Phys))
+      continue;
+    // A free register is taken at once; the first exchange found is kept
+    // while a free one is looked for.
+    std::optional<VortexAssignment::Exchange> X =
+        Asg.exchangeFor(LI, Phys, [&](Register Other) -> MCRegister {
+          if (!Out.empty() || !isMovable(Other))
+            return MCRegister();
+          MCRegister Back = regFor(Other, CurEnc);
+          return canMoveTo(Other, Back) ? Back : MCRegister();
+        });
+    if (!X)
+      continue;
+    if (!X->Other) {
+      Out.assign({{VirtReg, Phys}});
+      return true;
+    }
+    Out.assign({{VirtReg, Phys}, {X->Other, X->Back}});
+  }
+  return !Out.empty();
+}
+
+// Each value of Group goes to window Win as moveToWindow would take it there
+// after the moves before it; the values that cannot move stay. Out holds each
+// moved value once, with its final register.
+bool RISCVVortexWindowRecolor::moveGroup(ArrayRef<Register> Group, unsigned Win,
+                                         MoveList &Out) {
+  MoveList Undo;
+  for (Register VirtReg : Group) {
+    MoveList One;
+    if (!moveToWindow(VirtReg, Win, One))
+      continue;
+    for (auto &[Reg, Phys] : One) {
+      Undo.push_back({Reg, Asg.physOf(Reg)});
+      Asg.reassign(Reg, Phys);
+    }
+  }
+  for (auto &[Reg, Phys] : Undo)
+    if (!any_of(Out, [&](const auto &M) { return M.first == Reg; }))
+      Out.push_back({Reg, Asg.physOf(Reg)});
+  for (auto &[Reg, Phys] : reverse(Undo))
+    Asg.reassign(Reg, Phys);
+  return !Out.empty();
+}
+
+// The moves of a candidate under the current assignment, if still legal.
+bool RISCVVortexWindowRecolor::materialize(const Candidate &C, MoveList &Out) {
+  Out.clear();
+  switch (C.Kind) {
+  case Candidate::Exchange:
+    return exchange(C.A, C.B, Out);
+  case Candidate::Value:
+    return moveToWindow(C.Values[0], C.A, Out);
+  case Candidate::Group:
+    return moveGroup(C.Values, C.A, Out);
+  }
+  llvm_unreachable("unknown candidate kind");
+}
+
+// The new requirements of the instructions the moves touch, and the stretches
+// they are in; false if an instruction cannot take its new registers.
+bool RISCVVortexWindowRecolor::touched(const MoveList &M,
+                                       DenseMap<unsigned, Req> &New,
+                                       SmallVectorImpl<unsigned> &Touched) {
+  for (const auto &Move : M)
+    for (unsigned I : RegInsts.lookup(Move.first)) {
+      if (New.count(I))
+        continue;
+      Req R = requirementOf(I, M);
+      if (R.Illegal)
+        return false;
+      New[I] = R;
+      if (!is_contained(Touched, StretchOf[I]))
+        Touched.push_back(StretchOf[I]);
+    }
+  return true;
+}
+
+// Ranks a candidate by the change in copies and in the fields whose
+// windows differ between neighbouring instructions of a stretch: a cheap
+// stand-in for the dynamic program.
+bool RISCVVortexWindowRecolor::rank(Candidate &C) {
+  MoveList M;
+  DenseMap<unsigned, Req> New;
+  SmallVector<unsigned, 8> Touched;
+  if (!materialize(C, M) || !touched(M, New, Touched))
+    return false;
+  const DenseMap<unsigned, Req> None;
+  SmallDenseSet<unsigned, 16> Pairs; // I stands for the pair (I - 1, I)
+  C.Rank = 0;
+  for (auto &[I, R] : New) {
+    C.Rank += double(copyCost(I, M)) - copyCost(I, {});
+    for (unsigned J : {I, I + 1})
+      if (J > 0 && J < Insts.size() && StretchOf[J - 1] == StretchOf[J] &&
+          Pairs.insert(J).second)
+        C.Rank +=
+            double(mismatches(J - 1, J, New)) - mismatches(J - 1, J, None);
+  }
+  return true;
+}
+
+// Gives the values of M their new registers and the touched instructions
+// their new requirements; Undo learns the old registers.
+void RISCVVortexWindowRecolor::apply(const MoveList &M,
+                                     const DenseMap<unsigned, Req> &New,
+                                     MoveList &Undo) {
+  for (auto &[VirtReg, Phys] : M) {
+    Undo.push_back({VirtReg, Asg.physOf(VirtReg)});
+    Original.try_emplace(VirtReg, Asg.physOf(VirtReg));
+    Asg.reassign(VirtReg, Phys);
+  }
+  for (auto &[I, R] : New)
+    Reqs[I] = R;
+}
+
+// The new requirements of the instructions P.M touches and the dynamic
+// program's cost of their stretches, and the change in the function's cost.
+// False if an instruction cannot take its new registers.
+bool RISCVVortexWindowRecolor::price(PricedMove &P) {
+  SmallVector<unsigned, 8> Touched;
+  if (!touched(P.M, P.New, Touched))
+    return false;
+  P.Delta = 0;
+  for (unsigned K : Touched) {
+    const Stretch &S = Stretches[K];
+    double Cost = cost(S, P.New, P.M);
+    P.Delta += Cost - S.Cost;
+    P.NewCost.push_back({Cost, K});
+  }
+  return true;
+}
+
+// Makes a priced move: the new assignment, requirements and stretch costs;
+// the moves made are added to Undo.
+void RISCVVortexWindowRecolor::commit(const PricedMove &P, MoveList &Undo) {
+  LLVM_DEBUG({
+    dbgs() << "Recolor gain " << -P.Delta << ":";
+    for (auto &[VirtReg, Phys] : P.M)
+      dbgs() << ' ' << printReg(VirtReg, TRI) << ' '
+             << printReg(Asg.physOf(VirtReg), TRI) << "->"
+             << printReg(Phys, TRI);
+    dbgs() << '\n';
+  });
+  apply(P.M, P.New, Undo);
+  for (auto &[Cost, K] : P.NewCost)
+    Stretches[K].Cost = Cost;
+}
+
+// Prices a candidate with the dynamic program and makes its moves if they
+// lower the cost; the moves made are added to Undo.
+bool RISCVVortexWindowRecolor::tryMove(const Candidate &C, MoveList &Undo) {
+  PricedMove P;
+  if (!materialize(C, P.M) || !price(P) || !(P.Delta < -MinGain))
+    return false;
+  commit(P, Undo);
+  return true;
+}
+
+// Every exchange of two registers in one bank and different windows, and
+// every move of a value to another window, that lowers the window changes.
+void RISCVVortexWindowRecolor::addCandidates(std::vector<Candidate> &Out) {
+  const unsigned NumRegs = Model->numWindows() * 32;
+  for (unsigned A = 0; A < NumRegs; ++A) {
+    if (!EncReg[A])
+      continue;
+    bool AUsed = Asg.isUsed(EncReg[A]);
+    for (unsigned B = (A / 32 + 1) * 32; B < NumRegs; ++B) {
+      if (B % NumBanks != A % NumBanks || !EncReg[B] ||
+          (!AUsed && !Asg.isUsed(EncReg[B])))
+        continue;
+      Candidate C;
+      C.A = A;
+      C.B = B;
+      if (rank(C) && C.Rank < 0)
+        Out.push_back(C);
+    }
+  }
+  for (auto &[VirtReg, Users] : RegInsts) {
+    if (!isMovable(VirtReg))
+      continue;
+    unsigned CurWin = encodingOf(Asg.physOf(VirtReg)) / 32;
+    for (unsigned Win = 0; Win < Model->numWindows(); ++Win) {
+      if (Win == CurWin)
+        continue;
+      Candidate C;
+      C.Kind = Candidate::Value;
+      C.Values.push_back(VirtReg);
+      C.A = Win;
+      if (rank(C) && C.Rank < 0)
+        Out.push_back(C);
+    }
+  }
+}
+
+// For each stretch and field, the values the field names outside the window
+// it names most often there, to move together into that window: a phase over
+// an array that straddles two windows needs every element moved before the
+// placement saves a write, which no single move shows.
+void RISCVVortexWindowRecolor::addGroupCandidates(std::vector<Candidate> &Out) {
+  if (!RecolorGroup)
+    return;
+  for (const Stretch &S : Stretches) {
+    for (unsigned F = 0; F < NumFields; ++F) {
+      SmallVector<unsigned, 8> Count(Model->numWindows(), 0);
+      for (unsigned I = S.Begin; I < S.End; ++I)
+        if (Reqs[I].W[F] != AnyWin && !Reqs[I].Fixed)
+          ++Count[Reqs[I].W[F]];
+      unsigned Win =
+          std::max_element(Count.begin(), Count.end()) - Count.begin();
+      if (Count[Win] == 0)
+        continue;
+      Candidate C;
+      C.Kind = Candidate::Group;
+      C.A = Win;
+      for (unsigned I = S.Begin; I < S.End && C.Values.size() < RecolorGroup;
+           ++I) {
+        // a pseudo's operands have no encoded fields yet
+        if (Reqs[I].W[F] == AnyWin || Reqs[I].Fixed ||
+            unsigned(Reqs[I].W[F]) == Win || Insts[I]->getDesc().isPseudo())
+          continue;
+        ArrayRef<int8_t> Fields = Model->operandFields(*Insts[I]);
+        for (unsigned K = 0, E = Insts[I]->getNumOperands(); K < E; ++K) {
+          const MachineOperand &MO = Insts[I]->getOperand(K);
+          if (K < Fields.size() && Fields[K] == int8_t(F) && MO.isReg() &&
+              MO.getReg().isVirtual() && !is_contained(C.Values, MO.getReg()))
+            C.Values.push_back(MO.getReg());
+        }
+      }
+      if (C.Values.size() > 1 && rank(C) && C.Rank < 0)
+        Out.push_back(std::move(C));
+    }
+  }
+}
+
+// The recoloring's rounds of priced moves, from a function cost of Best. A
+// round that does not lower the cost is undone and ends them. Returns the
+// cost after them.
+double RISCVVortexWindowRecolor::runRounds(double Best) {
+  for (unsigned Round = 0; Round < RecolorRounds && !overBudget(); ++Round) {
+    std::vector<Candidate> Cands;
+    addCandidates(Cands);
+    addGroupCandidates(Cands);
+    llvm::stable_sort(Cands, [](const Candidate &X, const Candidate &Y) {
+      return X.Rank < Y.Rank;
+    });
+    if (Cands.size() > RecolorCandidates)
+      Cands.resize(RecolorCandidates);
+    MoveList Undo;
+    for (const Candidate &C : Cands) {
+      if (overBudget())
+        break;
+      tryMove(C, Undo);
+    }
+    if (Undo.empty())
+      break;
+    double Cost = refresh();
+    LLVM_DEBUG(dbgs() << "Recolor round " << Round << " of " << MF->getName()
+                      << ": " << Best << " -> " << Cost << '\n');
+    if (!(Cost < Best)) {
+      undo(Undo);
+      refresh();
+      break;
+    }
+    Best = Cost;
+  }
+  return Best;
+}
+
+void RISCVVortexWindowRecolor::undo(const MoveList &Undo) {
+  for (auto &[VirtReg, Phys] : reverse(Undo))
+    Asg.reassign(VirtReg, Phys);
+  for (unsigned I = 0; I < Insts.size(); ++I)
+    Reqs[I] = requirementOf(I, {});
+}
+
+bool RISCVVortexWindowRecolor::runOnMachineFunction(MachineFunction &Fn) {
+  const auto &ST = Fn.getSubtarget<RISCVSubtarget>();
+  if (!EnableRecolor || skipFunction(Fn.getFunction()) ||
+      RISCV::getVortexMaxRegs(ST) <= 32 || RISCV::getVortexRwinMode() != 0)
+    return false;
+
+  MF = &Fn;
+  TRI = ST.getRegisterInfo();
+  MRI = &Fn.getRegInfo();
+  LIS = &getAnalysis<LiveIntervalsWrapperPass>().getLIS();
+  VRM = &getAnalysis<VirtRegMapWrapperLegacy>().getVRM();
+  LiveRegMatrix &LRM = getAnalysis<LiveRegMatrixWrapperLegacy>().getLRM();
+  RCI.runOnMachineFunction(Fn);
+  Asg.init(Fn, *VRM, *LIS, LRM, RCI);
+  NumBanks = std::max(1u, RISCVRegisterInfo::getVortexGPRBanks());
+  Work = 0;
+  Budget = uint64_t(RecolorBudget) * 1000000;
+  Insts.clear();
+  Stretches.clear();
+  RegInsts.clear();
+  ClassRegs.clear();
+  Original.clear();
+  EncReg.assign(RISCV::getVortexMaxRegs(ST), 0);
+  for (MCPhysReg Reg : RISCV::GPRRegClass)
+    if (encodingOf(Reg) < EncReg.size())
+      EncReg[encodingOf(Reg)] = Reg;
+
+  collect();
+  unsigned NB = usedWindows();
+  if (NB < 2)
+    return false;
+  Model = std::make_unique<WindowModel>(Fn, NB);
+  Reqs.resize(Insts.size());
+  for (unsigned I = 0; I < Insts.size(); ++I)
+    Reqs[I] = requirementOf(I, {});
+  // The allocator's assignment is usable, so its estimate must be too.
+  assert(none_of(Reqs, [](const Req &R) { return R.Illegal; }) &&
+         "the window model rejects the allocator's assignment");
+
+  const double Start = refresh();
+  double Best = runRounds(Start);
+
+  unsigned Moved = 0;
+  for (auto &[VirtReg, Phys] : Original)
+    Moved += Asg.physOf(VirtReg) != Phys;
+  NumMoved += Moved;
+  LLVM_DEBUG(dbgs() << "Recolor " << Fn.getName() << ": cost " << Start
+                    << " -> " << Best << ", " << Moved << " values moved, "
+                    << Work / 1000000 << "M steps\n");
+  Model.reset();
+  return Moved != 0;
+}

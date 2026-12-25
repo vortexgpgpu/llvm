@@ -200,6 +200,7 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   initializeRISCVMakeCompressibleOptPass(*PR);
   initializeRISCVVortexRegWindowPass(*PR);
   initializeRISCVVortexBankReassignPass(*PR);
+  initializeRISCVVortexWindowRecolorPass(*PR);
   initializeRISCVVortexRVCAlignPass(*PR);
   initializeRISCVGatherScatterLoweringPass(*PR);
   initializeRISCVCodeGenPreparePass(*PR);
@@ -816,6 +817,10 @@ void RISCVPassConfig::addFastRegAlloc() {
 bool RISCVPassConfig::addPreRewrite() {
   if (TM->getOptLevel() == CodeGenOptLevel::None)
     return false;
+  // Windows first: a window write costs more than a bank conflict, and the
+  // recoloring keeps each value's bank while the bank reassignment keeps its
+  // window.
+  addPass(createRISCVVortexWindowRecolorPass());
   addPass(createRISCVVortexBankReassignPass());
   return true;
 }

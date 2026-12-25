@@ -101,6 +101,9 @@ FunctionPass *createRISCVVortexRegWindowPass(bool CheckOnly = false);
 
 FunctionPass *createRISCVVortexBankReassignPass();
 void initializeRISCVVortexBankReassignPass(PassRegistry &);
+// Changes the assignment before the rewrite to need fewer window writes.
+FunctionPass *createRISCVVortexWindowRecolorPass();
+void initializeRISCVVortexWindowRecolorPass(PassRegistry &);
 class MachineSchedContext;
 class ScheduleDAGMILive;
 ScheduleDAGMILive *createVortexWindowSchedLive(MachineSchedContext *C);

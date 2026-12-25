@@ -1,0 +1,42 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -O3 -start-before=greedy -riscv-vortex-rwin-recolor \
+# RUN:   -debug-only=riscv-vortex-window-recolor %s -o - 2>&1 | FileCheck %s
+
+# Before frame lowering a stack access names a frame index where its base
+# register goes. The window model caches each opcode's operand fields, so a
+# store to the stack seen first must not hide the base field of the stores
+# after it: the store through x40 needs a window write (rs1 in window 1),
+# and the recoloring's estimate of the allocation must count it, as the
+# placement does.
+
+# CHECK: Recolor f: cost 1.000000e+00 -> 1.000000e+00, 0 values moved
+# CHECK-LABEL: {{^}}f:
+# CHECK:         sw a1, 12(sp)
+# CHECK-NEXT:    vx_rpfx 0, 1, 0, 0
+# CHECK-NEXT:    sw a2, 0(x40)
+
+--- |
+  define void @f(ptr %p, i32 %v, i32 %w) {
+    %buf = alloca i32, align 4
+    store volatile i32 %v, ptr %buf, align 4
+    store i32 %w, ptr %p, align 4
+    ret void
+  }
+...
+---
+name:            f
+tracksRegLiveness: true
+stack:
+  - { id: 0, name: buf, size: 4, alignment: 4 }
+body:             |
+  bb.0 (%ir-block.0):
+    liveins: $x11, $x12, $x40
+
+    %2:gpr = COPY $x12
+    %1:gpr = COPY $x11
+    %0:gpr = COPY $x40
+    SW %1, %stack.0.buf, 0 :: (volatile store (s32) into %ir.buf)
+    SW %2, %0, 0 :: (store (s32) into %ir.p)
+    PseudoRET
+...
