@@ -21,6 +21,11 @@
 // windows, so an instruction inserted after placement without its windows is
 // a build error rather than code that names the wrong registers.
 //
+// With compressed instructions a `mv` (addi rd, rs, 0) without window
+// registers keeps its 32-bit form where the rs1 or rs2 window is not zero:
+// c.mv expands to `add rd, x0, rs`, which reads x0 and its source in fields
+// the 32-bit form leaves free.
+//
 // Within a block the placement is exact (dynamic programming over the window
 // states). Across blocks a forward dataflow fixes each block's entry state;
 // a block whose predecessors disagree starts from an unknown state. A block
@@ -44,8 +49,10 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "MCTargetDesc/RISCVBaseInfo.h"
 #include "RISCV.h"
 #include "RISCVInstrInfo.h"
+#include "RISCVMachineFunctionInfo.h"
 #include "RISCVSubtarget.h"
 #include "RISCVVortexWindowModel.h"
 #include "llvm/ADT/DenseMap.h"
@@ -58,6 +65,7 @@
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineLoopInfo.h"
 #include "llvm/CodeGen/ScheduleDAGInstrs.h"
+#include "llvm/MC/MCInst.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <limits>
@@ -71,6 +79,7 @@ using namespace llvm::RISCVVortexWindows;
 #define PASS_NAME "RISC-V Vortex register window placement"
 
 STATISTIC(NumRwin, "Number of vx_rwin instructions inserted");
+STATISTIC(NumMoveKept, "Moves kept at 32 bits for the rs2 window");
 
 // The plain reorder is off by default: a vx_rwin or vx_rpfx fuses with the
 // next instruction in the fetched line, so fewer switches save little, while
@@ -471,10 +480,42 @@ void RISCVVortexRegWindow::planFetchParity(
                     AloneOf);
 }
 
+// Whether the AsmPrinter compresses MI to c.mv. The window requirement comes
+// from the 32-bit form: `mv rd, rs` is `addi rd, rs, 0`, which leaves the rs2
+// field free. c.mv expands to `add rd, x0, rs`, with the source in the rs2
+// field and x0 in the rs1 field, so it reads the right registers only where
+// both windows are 0. It is the one compressed form whose expansion puts a
+// register of an instruction without window registers in a field its 32-bit
+// form leaves free (a commuted c.add or c.mul comes from an instruction that
+// pins all three fields); RISCVRVC::compress already keeps an instruction
+// with a window register in its 32-bit form unless its expansion is itself.
+static bool emitsCompressedMove(const MachineInstr &MI,
+                                const RISCVSubtarget &ST) {
+  if (!ST.hasStdExtCOrZca() || MI.getOpcode() != RISCV::ADDI)
+    return false;
+  MCInst In, Out;
+  In.setOpcode(MI.getOpcode());
+  for (const MachineOperand &MO : MI.operands()) {
+    if (MO.isReg() && MO.isImplicit())
+      continue;
+    if (MO.isReg() && !RISCVRVC::isWindowedReg(MO.getReg()))
+      In.addOperand(MCOperand::createReg(MO.getReg()));
+    else if (MO.isImm())
+      In.addOperand(MCOperand::createImm(MO.getImm()));
+    else
+      return false;
+  }
+  return RISCVRVC::compress(Out, In, ST) && Out.getOpcode() == RISCV::C_MV;
+}
+
 // Replays the windows of every reachable block from the state its predecessors
 // leave (window zero at the entry, unknown where they disagree) and fails on
 // an instruction whose operands are not in the windows it runs under.
+// Placement marks each move that c.mv would read wrongly to keep its 32-bit
+// form; the CheckOnly instance fails on one that is not marked.
 void RISCVVortexRegWindow::checkPlacement(MachineFunction &MF) {
+  const auto &ST = MF.getSubtarget<RISCVSubtarget>();
+  auto *RVFI = MF.getInfo<RISCVMachineFunctionInfo>();
   auto apply = [&](const MachineInstr &MI, unsigned S) {
     if (MI.getOpcode() != RISCV::VX_RWIN)
       return S;
@@ -527,6 +568,21 @@ void RISCVVortexRegWindow::checkPlacement(MachineFunction &MF) {
         continue;
       }
       Req R = Model->requirement(MI);
+      // A move under a nonzero rs1 or rs2 window keeps its 32-bit form.
+      if (emitsCompressedMove(MI, ST)) {
+        bool Zero = Pfx ? Pfx->getOperand(1).getImm() == 0 &&
+                              Pfx->getOperand(2).getImm() == 0
+                        : S != NS && Model->field(S, 1) == 0 &&
+                              Model->field(S, 2) == 0;
+        if (!Zero && !RVFI->isKeptUncompressed(MI)) {
+          if (CheckOnly)
+            report_fatal_error("vortex register windows: a move in " +
+                               MF.getName() +
+                               " is compressed under a nonzero rs2 window");
+          RVFI->keepUncompressed(MI);
+          ++NumMoveKept;
+        }
+      }
       if (Pfx) {
         for (unsigned F = 0; F < NumFields; ++F)
           if (R.W[F] != AnyWin && R.W[F] != Pfx->getOperand(F).getImm())
