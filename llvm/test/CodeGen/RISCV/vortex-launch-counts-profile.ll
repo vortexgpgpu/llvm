@@ -1,5 +1,5 @@
-; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-launch-calls=32 \
-; RUN:   -stop-after=riscv-vortex-launch-counts < %s | FileCheck %s
+; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+; RUN:   -riscv-vortex-launch-calls=32 -stop-after=riscv-vortex-launch-counts < %s | FileCheck %s
 
 ; A module with profile data keeps it: -riscv-vortex-launch-calls adds no
 ; synthetic count, neither to the profiled kernel nor to its callee without a

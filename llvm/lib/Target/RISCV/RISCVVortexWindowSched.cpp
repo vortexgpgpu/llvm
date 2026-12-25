@@ -18,9 +18,11 @@
 // order fits in x0..x31 is scheduled as without windows: the generic
 // directions and heuristics, with the integer pressure held to what x0..x31
 // hold ahead of them. That removes the window writes level order brings into
-// such regions, but level order also interleaves independent chains more
-// evenly than the generic heuristics do, even with the Vortex latencies, and
-// the gate loses more than it gains, so it is off by default.
+// such regions. Level order also interleaves independent chains more evenly
+// than the generic heuristics do, even with the Vortex latencies, so the gate
+// lost more than it gained on its own; with the window recoloring, the
+// latency-ruled reorder and the other register-window defaults it wins (hot
+// set geomean cycles -1.4% at 256 and 64 registers), so it is on by default.
 //
 // Both schedulers, and the generic one for Vortex code tuned with a
 // scheduling model, keep a region's original order when their schedule
@@ -43,7 +45,7 @@
 using namespace llvm;
 
 static cl::opt<bool> PressureGate(
-    "riscv-vortex-window-sched-gate", cl::Hidden, cl::init(false),
+    "riscv-vortex-window-sched-gate", cl::Hidden, cl::init(true),
     cl::desc("Vortex: schedule in level order only the regions whose integer "
              "pressure in program order exceeds x0..x31; the others as "
              "without windows"));

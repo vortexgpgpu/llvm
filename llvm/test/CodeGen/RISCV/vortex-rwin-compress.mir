@@ -1,4 +1,5 @@
 # RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 # RUN:   -riscv-vortex-align-insts=0 -verify-machineinstrs \
 # RUN:   -start-before=riscv-vortex-reg-window \
 # RUN:   -show-mc-encoding %s -o - | FileCheck %s

@@ -7,7 +7,7 @@
 # RUN:   -riscv-vortex-window-sched-gate -run-pass=machine-scheduler %s -o - \
 # RUN:   | FileCheck %s --check-prefixes=LOW,LEVEL
 # RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
-# RUN:   -run-pass=machine-scheduler %s -o - \
+# RUN:   -riscv-vortex-window-sched-gate=0 -run-pass=machine-scheduler %s -o - \
 # RUN:   | FileCheck %s --check-prefixes=ALL,LEVEL
 # RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
 # RUN:   -riscv-vortex-window-sched=0 -run-pass=machine-scheduler %s -o - \

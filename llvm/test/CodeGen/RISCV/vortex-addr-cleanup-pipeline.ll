@@ -1,8 +1,8 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=256 \
-; RUN:   -riscv-vortex-addr-cleanup -debug-pass=Structure < %s -o /dev/null 2>&1 \
+; RUN:   -debug-pass=Structure < %s -o /dev/null 2>&1 \
 ; RUN:   | FileCheck %s --check-prefix=ON
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=256 \
-; RUN:   -debug-pass=Structure < %s -o /dev/null 2>&1 \
+; RUN:   -riscv-vortex-addr-cleanup=0 -debug-pass=Structure < %s -o /dev/null 2>&1 \
 ; RUN:   | FileCheck %s --check-prefix=OFF
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=32 \
 ; RUN:   -riscv-vortex-addr-cleanup -debug-pass=Structure < %s -o /dev/null 2>&1 \

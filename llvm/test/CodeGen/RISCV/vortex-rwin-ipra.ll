@@ -1,6 +1,7 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
 ; RUN:   -riscv-vortex-ipra < %s | FileCheck %s
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
+; RUN:   -riscv-vortex-ipra=0 \
 ; RUN:   < %s | FileCheck %s --check-prefix=NOIPRA
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-ipra \
 ; RUN:   < %s | FileCheck %s --check-prefix=NOIPRA

@@ -1,4 +1,5 @@
 # RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 # RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s \
 # RUN:   -filetype=obj -o %t.o
 # RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.o | FileCheck %s

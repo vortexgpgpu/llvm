@@ -1,8 +1,11 @@
-; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-launch-calls=32 \
+; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
 ; RUN:   -stop-after=riscv-vortex-launch-counts < %s | FileCheck %s
+; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+; RUN:   -riscv-vortex-launch-calls=0 -stop-after=finalize-isel < %s \
+; RUN:   | FileCheck %s --check-prefix=OFF
 ; RUN: llc -mtriple=riscv32 -mattr=+xvortex -stop-after=finalize-isel \
 ; RUN:   < %s | FileCheck %s --check-prefix=OFF
-; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-launch-calls=32 -O0 \
+; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 -O0 \
 ; RUN:   -stop-after=finalize-isel < %s | FileCheck %s --check-prefix=OFF
 
 ; -riscv-vortex-launch-calls gives each function its estimated runs per
@@ -10,8 +13,10 @@
 ; escapes (a vx_spawn_threads body, a kernel in a table) run 32 times; callees
 ; run as often as their call sites, weighted by the call block's frequency.
 ; Counts are stored in 1/1024 runs: 32 runs is 32768.
-; Without the option, and at -O0, the pass does not run: the IR after
-; selection, past the pass's place in the pipeline, has no count.
+; The pass runs by default on register-window targets (more than 32
+; registers). With -riscv-vortex-launch-calls=0, without windows, and at -O0
+; it does not run: the IR after selection, past the pass's place in the
+; pipeline, has no count.
 
 declare void @spawn(ptr, ptr)
 

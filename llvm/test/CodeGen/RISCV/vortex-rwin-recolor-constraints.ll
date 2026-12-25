@@ -1,17 +1,26 @@
 ; REQUIRES: asserts
+; The other register-window defaults are off in these RUN lines.
+; DEFINE: %{rwin-off} = -riscv-vortex-rwin-reorder-latency=0 \
+; DEFINE:   -riscv-vortex-rwin-parity-tiebreak=0 \
+; DEFINE:   -riscv-vortex-window-sched-gate=0
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   %{rwin-off} -riscv-vortex-rwin-recolor=0 \
 ; RUN:   -riscv-vortex-max-regs=64 < %s | FileCheck %s
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   %{rwin-off} \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor < %s \
 ; RUN:   | FileCheck %s
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   %{rwin-off} \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
 ; RUN:   -riscv-vortex-rwin-recolor-phase \
 ; RUN:   -riscv-vortex-rwin-recolor-tie < %s | FileCheck %s
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   %{rwin-off} -riscv-vortex-rwin-recolor=0 \
 ; RUN:   -riscv-vortex-max-regs=64 -stats < %s -o /dev/null 2>&1 \
 ; RUN:   | FileCheck %s --check-prefix=BASE
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   %{rwin-off} \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor -stats < %s \
 ; RUN:   -o /dev/null 2>&1 | FileCheck %s --check-prefix=RECOLOR
 

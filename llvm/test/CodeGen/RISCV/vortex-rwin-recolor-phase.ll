@@ -1,25 +1,36 @@
+; The other register-window defaults are off in these RUN lines.
+; DEFINE: %{rwin-off} = -riscv-vortex-rwin-reorder-latency=0 \
+; DEFINE:   -riscv-vortex-rwin-parity-tiebreak=0 \
+; DEFINE:   -riscv-vortex-window-sched-gate=0
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
+; RUN:   %{rwin-off} -riscv-vortex-rwin-recolor-phase=0 \
+; RUN:   -riscv-vortex-rwin-recolor-tie=0 \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor < %s \
 ; RUN:   | grep -E "vx_(rwin|rpfx)" | count 63
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
+; RUN:   %{rwin-off} -riscv-vortex-rwin-recolor-tie=0 \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
 ; RUN:   -riscv-vortex-rwin-recolor-phase < %s \
 ; RUN:   | grep -E "vx_(rwin|rpfx)" | count 37
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
+; RUN:   %{rwin-off} -riscv-vortex-rwin-recolor-tie=0 \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
 ; RUN:   -riscv-vortex-rwin-recolor-phase < %s | FileCheck %s
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
+; RUN:   %{rwin-off} \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
 ; RUN:   -riscv-vortex-rwin-recolor-phase -riscv-vortex-rwin-recolor-tie < %s \
 ; RUN:   | grep -E "vx_(rwin|rpfx)" | count 43
 ;
 ; Debug values change nothing: debugify puts one after every instruction.
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
+; RUN:   %{rwin-off} \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
 ; RUN:   -riscv-vortex-rwin-recolor-phase \
 ; RUN:   -riscv-vortex-rwin-recolor-tie -filetype=obj < %s -o %t.o
 ; RUN: llvm-objdump -d --no-show-raw-insn %t.o > %t.nodbg
 ; RUN: opt -passes=debugify < %s | llc -mtriple=riscv32 \
+; RUN:   %{rwin-off} \
 ; RUN:   -mattr=+m,+zfinx,+zicond,+xvortex -O3 -riscv-vortex-max-regs=64 \
 ; RUN:   -riscv-vortex-rwin-recolor \
 ; RUN:   -riscv-vortex-rwin-recolor-phase -riscv-vortex-rwin-recolor-tie \

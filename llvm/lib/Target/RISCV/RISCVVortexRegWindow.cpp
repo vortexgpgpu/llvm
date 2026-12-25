@@ -72,9 +72,12 @@ using namespace llvm::RISCVVortexWindows;
 
 STATISTIC(NumRwin, "Number of vx_rwin instructions inserted");
 
-// Off by default: a vx_rwin or vx_rpfx fuses with the next instruction in the
-// fetched line, so fewer switches save little, while reordering can pull apart
-// the independent instructions that hide a dependency chain's latency.
+// The plain reorder is off by default: a vx_rwin or vx_rpfx fuses with the
+// next instruction in the fetched line, so fewer switches save little, while
+// reordering can pull apart the independent instructions that hide a
+// dependency chain's latency. The reorder with the latency rule
+// (-riscv-vortex-rwin-reorder-latency, on by default) only breaks the ties
+// among the instructions the scheduling model lets issue soonest.
 static cl::opt<bool> EnableReorder(
     "riscv-vortex-rwin-reorder", cl::Hidden, cl::init(false),
     cl::desc("Reorder independent instructions so consecutive ones share "
@@ -84,7 +87,7 @@ static cl::opt<bool> FetchParity(
     cl::desc("Align functions to 8 bytes and place window writes where they "
              "fuse with the next instruction (the first word of a fetch pair)"));
 static cl::opt<bool> ReorderLatency(
-    "riscv-vortex-rwin-reorder-latency", cl::Hidden, cl::init(false),
+    "riscv-vortex-rwin-reorder-latency", cl::Hidden, cl::init(true),
     cl::desc("Reorder independent instructions so consecutive ones share "
              "register windows, choosing only among those the scheduling "
              "model lets issue with the shortest stall (implies "
@@ -94,13 +97,13 @@ static cl::opt<unsigned> ReorderReach(
     cl::desc("How far ahead of the earliest unscheduled instruction the "
              "reorder may pick one (0 = anywhere in the region)"));
 static cl::opt<bool> ParityTieBreak(
-    "riscv-vortex-rwin-parity-tiebreak", cl::Hidden, cl::init(false),
+    "riscv-vortex-rwin-parity-tiebreak", cl::Hidden, cl::init(true),
     cl::desc("With -riscv-vortex-rwin-parity, count a window write that does "
              "not fuse as one write plus a tie-breaking fraction instead of "
              "-riscv-vortex-rwin-alone-cost writes, so that the placement "
              "does not add writes to make others fuse"));
 static cl::opt<unsigned> ParityHotFreq(
-    "riscv-vortex-rwin-parity-hot-freq", cl::Hidden, cl::init(0),
+    "riscv-vortex-rwin-parity-hot-freq", cl::Hidden, cl::init(16),
     cl::desc("With -riscv-vortex-rwin-parity-tiebreak, keep the full "
              "-riscv-vortex-rwin-alone-cost in blocks expected to run at least "
              "this many times: their frequency relative to the function entry "

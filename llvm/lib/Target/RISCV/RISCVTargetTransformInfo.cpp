@@ -36,7 +36,7 @@ static cl::opt<unsigned> RVVRegisterWidthLMUL(
 // save: a variable increment takes the place of the invariant offset its user
 // would hold without the chain, so only reuses of an increment save one.
 static cl::opt<bool> VortexLSRChainReuse(
-    "riscv-vortex-lsr-chain-reuse", cl::Hidden, cl::init(false),
+    "riscv-vortex-lsr-chain-reuse", cl::Hidden, cl::init(true),
     cl::desc("Vortex: with register windows, do not charge LSR's IV chains a "
              "register for each variable increment, which replaces the "
              "invariant offset of its user"));

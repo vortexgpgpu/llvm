@@ -1,12 +1,11 @@
-# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -riscv-vortex-max-regs=64 \
-# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s -o - \
+# DEFINE: %{llc} = llc -mtriple=riscv32 -mattr=+xvortex,+zfinx \
+# DEFINE:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-parity-tiebreak=0 \
+# DEFINE:   -verify-machineinstrs -start-before=riscv-vortex-reg-window
+# RUN: %{llc} -riscv-vortex-rwin-reorder-latency=0 %s -o - \
 # RUN:   | FileCheck %s --check-prefix=NONE
-# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -riscv-vortex-max-regs=64 \
-# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window \
-# RUN:   -riscv-vortex-rwin-reorder %s -o - | FileCheck %s --check-prefix=AGREE
-# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -riscv-vortex-max-regs=64 \
-# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window \
-# RUN:   -riscv-vortex-rwin-reorder-latency %s -o - \
+# RUN: %{llc} -riscv-vortex-rwin-reorder -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   %s -o - | FileCheck %s --check-prefix=AGREE
+# RUN: %{llc} -riscv-vortex-rwin-reorder-latency %s -o - \
 # RUN:   | FileCheck %s --check-prefix=LATENCY
 
 # The add of x40 waits for the load. In the given order the block switches

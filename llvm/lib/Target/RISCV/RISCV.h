@@ -139,7 +139,8 @@ bool useVortexWindowHeuristics(const MCSubtargetInfo &STI);
 // `vortex.kernel` annotation of the `__kernel` macro): the device runs it once
 // per thread of a launch.
 bool isVortexKernelEntry(const Function &F);
-// Whether -riscv-vortex-launch-calls asks for the launch-count pass.
+// Whether the launch-count pass runs: -riscv-vortex-launch-calls is not 0
+// and there are register windows.
 bool useVortexLaunchCounts();
 // How many times F runs: its profile entry count, or the runs per launch the
 // launch-count pass estimated (RISCVVortexLaunchCounts.cpp); none without

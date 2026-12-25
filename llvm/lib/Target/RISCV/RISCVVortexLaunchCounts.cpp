@@ -83,7 +83,7 @@ constexpr double MaxCount = 0x1p62;
 // placement track); it is a tuning value, not a thread count the cost models
 // see.
 static cl::opt<unsigned> LaunchCalls(
-    "riscv-vortex-launch-calls", cl::Hidden, cl::init(0),
+    "riscv-vortex-launch-calls", cl::Hidden, cl::init(32),
     cl::desc("Give each function of a Vortex module a synthetic entry count: "
              "its runs per launch, where a kernel entry or a function whose "
              "address escapes (a vx_spawn_threads body, a kernel in a table of "
@@ -244,7 +244,12 @@ ModulePass *llvm::createRISCVVortexLaunchCountsPass() {
   return new RISCVVortexLaunchCounts();
 }
 
-bool RISCV::useVortexLaunchCounts() { return LaunchCalls != 0; }
+// The counts serve only the window placement
+// (-riscv-vortex-rwin-parity-hot-freq), so the pass runs only with register
+// windows.
+bool RISCV::useVortexLaunchCounts() {
+  return LaunchCalls != 0 && getVortexMaxRegs() > 32;
+}
 
 std::optional<double> RISCV::getVortexFunctionRuns(const Function &F) {
   std::optional<Function::ProfileCount> Count =

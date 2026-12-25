@@ -167,7 +167,7 @@ static cl::opt<bool> EnablePostMISchedLoadStoreClustering(
 // index between several accesses keeps one pointer live per access. With
 // register windows each extra live pointer pushes the working set past x31.
 static cl::opt<bool> VortexAddrCleanup(
-    "riscv-vortex-addr-cleanup", cl::Hidden, cl::init(false),
+    "riscv-vortex-addr-cleanup", cl::Hidden, cl::init(true),
     cl::desc("Vortex: with register windows, split constant offsets out of "
              "address computations and strength-reduce straight-line address "
              "arithmetic before instruction selection"));
@@ -275,7 +275,7 @@ static std::string vortexFeatures(StringRef FS) {
 }
 
 static cl::opt<bool> VortexIPRA(
-    "riscv-vortex-ipra", cl::Hidden, cl::init(false),
+    "riscv-vortex-ipra", cl::Hidden, cl::init(true),
     cl::desc("With Vortex register windows, allocate registers across calls "
              "within the module (interprocedural register allocation)"));
 

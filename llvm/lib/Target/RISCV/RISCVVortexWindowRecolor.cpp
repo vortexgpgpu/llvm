@@ -70,18 +70,18 @@ using namespace llvm::RISCVVortexWindows;
 STATISTIC(NumMoved, "Number of virtual registers moved to another window");
 
 static cl::opt<bool> EnableRecolor(
-    "riscv-vortex-rwin-recolor", cl::Hidden, cl::init(false),
+    "riscv-vortex-rwin-recolor", cl::Hidden, cl::init(true),
     cl::desc("Change the register assignment before the rewrite to need "
              "fewer Vortex register-window writes"));
 static cl::opt<bool> RecolorPhase(
-    "riscv-vortex-rwin-recolor-phase", cl::Hidden, cl::init(false),
+    "riscv-vortex-rwin-recolor-phase", cl::Hidden, cl::init(true),
     cl::desc("After the recoloring's rounds, move each value to the register "
              "window that the instructions near its operands use in the "
              "operands' fields (-riscv-vortex-rwin-phase-reach), run the "
              "rounds again, and keep the result if the function then needs "
              "fewer window writes"));
 static cl::opt<bool> RecolorTie(
-    "riscv-vortex-rwin-recolor-tie", cl::Hidden, cl::init(false),
+    "riscv-vortex-rwin-recolor-tie", cl::Hidden, cl::init(true),
     cl::desc("With -riscv-vortex-rwin-recolor-phase, also count the windows "
              "of the values a value is computed from or computes"));
 static cl::opt<unsigned> PhaseReach(
