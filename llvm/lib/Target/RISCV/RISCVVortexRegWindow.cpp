@@ -89,6 +89,9 @@ public:
   WindowDAG(MachineFunction &MF)
       : ScheduleDAGInstrs(MF, nullptr, /*RemoveKillFlags=*/true) {}
   void schedule() override {}
+  /// Moves each debug value of the region back after the instruction it
+  /// followed, once the region's instructions are in their new order.
+  void placeDebugValues(MachineBasicBlock &MBB);
 };
 
 class RISCVVortexRegWindow : public MachineFunctionPass {
@@ -124,9 +127,13 @@ FunctionPass *llvm::createRISCVVortexRegWindowPass(bool CheckOnly) {
   return new RISCVVortexRegWindow(CheckOnly);
 }
 
+// Debug instructions never split a region: they would make -g change the
+// code (WindowDAG::placeDebugValues puts them back).
 bool RISCVVortexRegWindow::isRegionBoundary(const MachineInstr &MI) const {
   const MachineBasicBlock *MBB = MI.getParent();
-  if (MI.isDebugInstr() || MI.isCall() || MI.isInlineAsm() ||
+  if (MI.isDebugInstr())
+    return false;
+  if (MI.isCall() || MI.isInlineAsm() ||
       TII->isSchedulingBoundary(MI, MBB, *MBB->getParent()))
     return true;
   Req R = Model->requirement(MI);
@@ -151,10 +158,10 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
       continue;
     }
     auto Begin = I;
-    unsigned N = 0;
+    unsigned N = 0; // instructions to order, debug ones left out
     while (I != E && !isRegionBoundary(*I)) {
+      N += !I->isDebugInstr();
       ++I;
-      ++N;
     }
     auto End = I;
     if (N < 3)
@@ -210,12 +217,24 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
           Ready.push_back(S);
       }
     }
-    DAG.exitRegion();
-    DAG.finishBlock();
     assert(Order.size() == N && "region not fully scheduled");
     for (MachineInstr *MI : Order)
       MBB.splice(End, &MBB, MI->getIterator());
+    DAG.placeDebugValues(MBB);
+    DAG.exitRegion();
+    DAG.finishBlock();
   }
+}
+
+// As ScheduleDAGMI::placeDebugValues: the debug values the dependence graph
+// paired with the instruction before them go back after it, top down; the
+// region's first one, and the debug instructions it does not pair (labels),
+// stay at the region's start, where the reordered instructions left them.
+void WindowDAG::placeDebugValues(MachineBasicBlock &MBB) {
+  for (auto &[DbgMI, Prev] : reverse(DbgValues))
+    MBB.splice(std::next(Prev->getIterator()), &MBB, DbgMI);
+  DbgValues.clear();
+  FirstDbgValue = nullptr;
 }
 
 bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
