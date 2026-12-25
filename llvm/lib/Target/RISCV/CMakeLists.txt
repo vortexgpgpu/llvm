@@ -64,6 +64,7 @@ add_llvm_target(RISCVCodeGen
   RISCVVectorPeephole.cpp
   RISCVVLOptimizer.cpp
   RISCVVortexKEntry.cpp
+  RISCVVortexAssignment.cpp
   RISCVVortexBankReassign.cpp
   RISCVVortexRegWindow.cpp
   RISCVVortexWindowModel.cpp

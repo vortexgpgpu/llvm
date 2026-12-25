@@ -53,6 +53,13 @@ static cl::opt<unsigned> VortexGPRBanks(
 
 unsigned RISCVRegisterInfo::getVortexGPRBanks() { return VortexGPRBanks; }
 
+// How much more the Vortex allocation heuristics weigh an operand in a block
+// that loops on itself (an innermost loop) than one elsewhere.
+static constexpr unsigned VortexSelfLoopWeight = 8;
+static unsigned vortexBlockWeight(const MachineBasicBlock &MBB) {
+  return MBB.isSuccessor(&MBB) ? VortexSelfLoopWeight : 1;
+}
+
 static_assert(RISCV::X1 == RISCV::X0 + 1, "Register list not consecutive");
 static_assert(RISCV::X31 == RISCV::X0 + 31, "Register list not consecutive");
 static_assert(RISCV::F1_H == RISCV::F0_H + 1, "Register list not consecutive");
@@ -1153,7 +1160,7 @@ bool RISCVRegisterInfo::getRegAllocationHints(
       unsigned Uses = 0;
       for (auto &MO : MRI->reg_nodbg_operands(VirtReg)) {
         const MachineBasicBlock *MBB = MO.getParent()->getParent();
-        Weight[MBB] += MBB->isSuccessor(MBB) ? 8 : 1;
+        Weight[MBB] += vortexBlockWeight(*MBB);
         Uses += MO.isUse();
       }
       const MachineBasicBlock *Home = nullptr;
@@ -1273,7 +1280,7 @@ void RISCVRegisterInfo::addVortexBankHints(
         !MI.readsVirtualRegister(VirtReg))
       continue;
     const MachineBasicBlock *MBB = MI.getParent();
-    unsigned Weight = MBB->isSuccessor(MBB) ? 8 : 1;
+    unsigned Weight = vortexBlockWeight(*MBB);
     for (const MachineOperand &MO : MI.operands()) {
       if (!MO.isReg() || !MO.isUse() || MO.isImplicit() || MO.isUndef())
         continue;
