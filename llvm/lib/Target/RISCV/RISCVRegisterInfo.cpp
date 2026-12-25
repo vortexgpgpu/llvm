@@ -12,6 +12,7 @@
 
 #include "RISCVRegisterInfo.h"
 #include "RISCV.h"
+#include "RISCVMachineFunctionInfo.h"
 #include "RISCVSubtarget.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallSet.h"
@@ -144,11 +145,30 @@ RISCVRegisterInfo::getIPRACSRegs(const MachineFunction *MF) const {
 // calls it inserts after the clobbers are collected, plus the tail-call
 // register for the tail calls it may insert (under IPRA it outlines from no
 // other function).
+//
+// Where a branch relaxation runs again after the clobbers are collected
+// (RISCV::relaxesBranchesLate), a function large enough that a jump may then
+// fall out of reach (it has a branch relaxation scratch slot, see
+// RISCVFrameLowering::processFunctionBeforeFrameFinalized) may get an indirect
+// jump through any register of x0..x31 the scavenger finds free: all of them
+// but x0, sp, gp, tp and ra (which is live wherever it is not saved) are
+// clobbered. A saved callee-saved register among them is reported too, which
+// costs its callers only in such a function.
 ArrayRef<MCPhysReg>
 RISCVRegisterInfo::getIntraCallClobberedRegs(const MachineFunction *MF) const {
   static const MCPhysReg X5X6[] = {RISCV::X5, RISCV::X6};
   static const MCPhysReg X5X7[] = {RISCV::X5, RISCV::X7};
+  static const MCPhysReg LateScratch[] = {
+      RISCV::X5,  RISCV::X6,  RISCV::X7,  RISCV::X8,  RISCV::X9,  RISCV::X10,
+      RISCV::X11, RISCV::X12, RISCV::X13, RISCV::X14, RISCV::X15, RISCV::X16,
+      RISCV::X17, RISCV::X18, RISCV::X19, RISCV::X20, RISCV::X21, RISCV::X22,
+      RISCV::X23, RISCV::X24, RISCV::X25, RISCV::X26, RISCV::X27, RISCV::X28,
+      RISCV::X29, RISCV::X30, RISCV::X31};
   const auto &STI = MF->getSubtarget<RISCVSubtarget>();
+  if (RISCV::relaxesBranchesLate(STI) &&
+      MF->getInfo<RISCVMachineFunctionInfo>()
+              ->getBranchRelaxationScratchFrameIndex() != -1)
+    return LateScratch;
   ArrayRef<MCPhysReg> Regs =
       RISCVII::getTailExpandUseRegNo(STI.getFeatureBits()) == RISCV::X7
           ? ArrayRef<MCPhysReg>(X5X7)

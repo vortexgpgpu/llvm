@@ -802,6 +802,10 @@ void RISCVPassConfig::addPreEmitPass2() {
     addPass(createRISCVVortexRegWindowPass());
   if (RISCV::mayAlignVortexRVC())
     addPass(createRISCVVortexRVCAlignPass());
+  // This relaxation runs after TargetPassConfig collected the registers the
+  // function clobbers for interprocedural register allocation; the registers
+  // an indirect jump it inserts may scavenge are reported up front
+  // (RISCVRegisterInfo::getIntraCallClobberedRegs).
   if (Windows || RISCV::mayAlignVortexRVC())
     addPass(&BranchRelaxationPassID);
   if (Windows)

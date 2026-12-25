@@ -152,6 +152,10 @@ bool useVortexWindowHints(const MCSubtargetInfo &STI);
 // default with register windows).
 bool mayAlignVortexRVC();
 bool useVortexRVCAlign(const RISCVSubtarget &ST);
+// Whether a branch relaxation runs again on ST's code after the Vortex
+// register windows or the RVC alignment change its size (addPreEmitPass2),
+// once the registers the code clobbers have been collected.
+bool relaxesBranchesLate(const RISCVSubtarget &ST);
 } // namespace RISCV
 
 FunctionPass *createRISCVVortexWideLoadSplitPass();

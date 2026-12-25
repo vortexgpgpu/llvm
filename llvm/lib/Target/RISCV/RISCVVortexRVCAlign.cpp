@@ -76,6 +76,10 @@ bool RISCV::useVortexRVCAlign(const RISCVSubtarget &ST) {
   return RVCAlign == cl::BOU_TRUE || getVortexMaxRegs(ST) > 32;
 }
 
+bool RISCV::relaxesBranchesLate(const RISCVSubtarget &ST) {
+  return getVortexMaxRegs(ST) > 32 || useVortexRVCAlign(ST);
+}
+
 namespace {
 
 class RISCVVortexRVCAlign : public MachineFunctionPass {
