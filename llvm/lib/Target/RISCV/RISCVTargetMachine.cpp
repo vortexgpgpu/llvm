@@ -216,6 +216,7 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   initializeRISCVGatherScatterLoweringPass(*PR);
   initializeRISCVCodeGenPreparePass(*PR);
   initializeRISCVVortexKEntryPass(*PR);
+  initializeRISCVVortexLaunchCountsPass(*PR);
   initializeRISCVVortexWideLoadSplitPass(*PR);
   initializeRISCVPostRAExpandPseudoPass(*PR);
   initializeRISCVMergeBaseOffsetOptPass(*PR);
@@ -618,6 +619,8 @@ void RISCVPassConfig::addIRPasses() {
   addPass(createAtomicExpandLegacyPass());
   addPass(createRISCVZacasABIFixPass());
   addPass(createRISCVVortexKEntryPass());
+  if (getOptLevel() != CodeGenOptLevel::None && RISCV::useVortexLaunchCounts())
+    addPass(createRISCVVortexLaunchCountsPass());
 
   if (getOptLevel() != CodeGenOptLevel::None) {
     // Merge word-aligned float loads and stores into the v2f32/v4f32

@@ -16,9 +16,11 @@
 
 #include "MCTargetDesc/RISCVBaseInfo.h"
 #include "llvm/Target/TargetMachine.h"
+#include <optional>
 
 namespace llvm {
 class ModulePass;
+class Function;
 class FunctionPass;
 class InstructionSelector;
 class MCSubtargetInfo;
@@ -95,6 +97,10 @@ void initializeRISCVZacasABIFixPass(PassRegistry &);
 ModulePass *createRISCVVortexKEntryPass();
 void initializeRISCVVortexKEntryPass(PassRegistry &);
 
+// Synthetic entry counts: each function's estimated runs per launch.
+ModulePass *createRISCVVortexLaunchCountsPass();
+void initializeRISCVVortexLaunchCountsPass(PassRegistry &);
+
 // CheckOnly: replay the placed windows and fail on a mismatch, inserting
 // nothing (run after the passes that may still add instructions).
 FunctionPass *createRISCVVortexRegWindowPass(bool CheckOnly = false);
@@ -129,6 +135,16 @@ unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
 unsigned getVortexRwinMode();
 // Allocation and scheduling heuristics that serve sticky windows.
 bool useVortexWindowHeuristics(const MCSubtargetInfo &STI);
+// Whether F is a Vortex kernel entry (the "vortex-kernel" attribute or the
+// `vortex.kernel` annotation of the `__kernel` macro): the device runs it once
+// per thread of a launch.
+bool isVortexKernelEntry(const Function &F);
+// Whether -riscv-vortex-launch-calls asks for the launch-count pass.
+bool useVortexLaunchCounts();
+// How many times F runs: its profile entry count, or the runs per launch the
+// launch-count pass estimated (RISCVVortexLaunchCounts.cpp); none without
+// either.
+std::optional<double> getVortexFunctionRuns(const Function &F);
 bool useVortexWindowSched(const MCSubtargetInfo &STI);
 bool useVortexWindowHints(const MCSubtargetInfo &STI);
 // The -riscv-vortex-align-insts option: the pipeline may need the alignment

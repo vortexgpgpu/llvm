@@ -103,7 +103,7 @@ RISCVRegisterInfo::RISCVRegisterInfo(unsigned HwMode)
 // PEI for leaf kernels automatically (saved only when actually clobbered).
 static const MCPhysReg CSR_VortexKernel_SaveList[] = {RISCV::X1, 0};
 
-static bool isVortexKernelEntry(const Function &F) {
+bool RISCV::isVortexKernelEntry(const Function &F) {
   if (F.hasFnAttribute("vortex-kernel"))
     return true;
   const Module *M = F.getParent();
@@ -168,7 +168,7 @@ RISCVRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   auto &Subtarget = MF->getSubtarget<RISCVSubtarget>();
   if (MF->getFunction().getCallingConv() == CallingConv::GHC)
     return CSR_NoRegs_SaveList;
-  if (isVortexKernelEntry(MF->getFunction()))
+  if (RISCV::isVortexKernelEntry(MF->getFunction()))
     return CSR_VortexKernel_SaveList;
   if (MF->getFunction().hasFnAttribute("interrupt")) {
     if (Subtarget.hasStdExtD())
