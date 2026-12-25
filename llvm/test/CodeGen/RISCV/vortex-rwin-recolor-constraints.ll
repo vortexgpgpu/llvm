@@ -5,6 +5,9 @@
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor < %s \
 ; RUN:   | FileCheck %s
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
+; RUN:   -riscv-vortex-rwin-recolor-phase < %s | FileCheck %s
+; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
 ; RUN:   -riscv-vortex-max-regs=64 -stats < %s -o /dev/null 2>&1 \
 ; RUN:   | FileCheck %s --check-prefix=BASE
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
@@ -15,7 +18,8 @@
 ; temporary also read by inline asm, whose operands the window placement
 ; cannot give windows (their class keeps them in x1..x31). The recoloring
 ; moves other values between windows (32 -> 21 window writes) but neither
-; inline-asm operand: each move keeps a value in its register class.
+; inline-asm operand: each move keeps a value in its register class. The
+; phase sweeps use the same moves.
 
 ; CHECK-LABEL: kern:
 ; CHECK:         vx_split_n a3, a4

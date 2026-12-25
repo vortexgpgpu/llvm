@@ -141,6 +141,9 @@ struct RISCVRegisterInfo : public RISCVGenRegisterInfo {
 
   // Register file banks of the Vortex target (-riscv-vortex-gpr-banks).
   static unsigned getVortexGPRBanks();
+  /// How much the Vortex allocation heuristics weigh an operand in MBB:
+  /// more in a block that loops on itself (an innermost loop).
+  static unsigned vortexBlockWeight(const MachineBasicBlock &MBB);
 
   void addVortexBankHints(Register VirtReg, ArrayRef<MCPhysReg> Order,
                           SmallVectorImpl<MCPhysReg> &Hints,

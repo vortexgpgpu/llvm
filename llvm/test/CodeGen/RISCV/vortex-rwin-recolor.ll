@@ -4,6 +4,13 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor < %s \
 ; RUN:   | FileCheck %s --check-prefix=RECOLOR
+; The phase sweeps raise this function's cost (12 -> 17 window writes) and the
+; rounds after them only get back to 12, not below the rounds alone: the
+; phase assignment is undone and the code is the recoloring's.
+; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
+; RUN:   -riscv-vortex-rwin-recolor-phase < %s \
+; RUN:   | FileCheck %s --check-prefix=RECOLOR
 ; With no work budget the assignment stays as allocated.
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \

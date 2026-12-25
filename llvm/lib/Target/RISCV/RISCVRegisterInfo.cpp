@@ -56,7 +56,7 @@ unsigned RISCVRegisterInfo::getVortexGPRBanks() { return VortexGPRBanks; }
 // How much more the Vortex allocation heuristics weigh an operand in a block
 // that loops on itself (an innermost loop) than one elsewhere.
 static constexpr unsigned VortexSelfLoopWeight = 8;
-static unsigned vortexBlockWeight(const MachineBasicBlock &MBB) {
+unsigned RISCVRegisterInfo::vortexBlockWeight(const MachineBasicBlock &MBB) {
   return MBB.isSuccessor(&MBB) ? VortexSelfLoopWeight : 1;
 }
 

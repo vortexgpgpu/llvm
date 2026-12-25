@@ -73,6 +73,18 @@ static cl::opt<bool> EnableRecolor(
     "riscv-vortex-rwin-recolor", cl::Hidden, cl::init(false),
     cl::desc("Change the register assignment before the rewrite to need "
              "fewer Vortex register-window writes"));
+static cl::opt<bool> RecolorPhase(
+    "riscv-vortex-rwin-recolor-phase", cl::Hidden, cl::init(false),
+    cl::desc("After the recoloring's rounds, move each value to the register "
+             "window that the instructions near its operands use in the "
+             "operands' fields (-riscv-vortex-rwin-phase-reach), run the "
+             "rounds again, and keep the result if the function then needs "
+             "fewer window writes"));
+static cl::opt<unsigned> PhaseReach(
+    "riscv-vortex-rwin-phase-reach", cl::Hidden, cl::init(4),
+    cl::desc("Instructions before and after a use of a value whose fields "
+             "the phase assignment of -riscv-vortex-rwin-recolor-phase "
+             "counts"));
 static cl::opt<unsigned> RecolorBudget(
     "riscv-vortex-rwin-recolor-budget", cl::Hidden, cl::init(100),
     cl::desc("Work the recoloring may spend per function, in millions of "
@@ -98,6 +110,10 @@ namespace {
 
 /// Least change in cost the recoloring counts as a gain.
 constexpr double MinGain = 1e-6;
+
+/// Most passes of the phase assignment over a function's values: a value's
+/// votes depend on the windows of its neighbours, which a pass changes.
+constexpr unsigned MaxPhaseSweeps = 4;
 
 /// A change of the assignment: values with their new registers.
 using MoveList = SmallVector<std::pair<Register, MCRegister>, 8>;
@@ -206,7 +222,11 @@ private:
   bool price(PricedMove &P);
   void commit(const PricedMove &P, MoveList &Undo);
   bool tryMove(const Candidate &C, MoveList &Undo);
-  double runRounds(double Best);
+  int fieldOf(const MachineInstr &MI, unsigned OpIdx);
+  SmallVector<unsigned, 8> phaseVotes(Register VirtReg);
+  bool sweepPhases(MoveList &Undo);
+  double assignPhases(double Best, MoveList &Undo);
+  double runRounds(double Best, MoveList *Log);
   void addCandidates(std::vector<Candidate> &Out);
   void undo(const MoveList &Undo);
 };
@@ -689,10 +709,134 @@ void RISCVVortexWindowRecolor::addGroupCandidates(std::vector<Candidate> &Out) {
   }
 }
 
+// The field (0..3 for rd, rs1, rs2, rs3) of operand OpIdx of MI in the window
+// model (WindowModel::operandFields), or -1 where it has none: an implicit or
+// non-register operand, an operand of a pseudo (the model only estimates
+// those), or one of an encoding that keeps its operands in window zero.
+int RISCVVortexWindowRecolor::fieldOf(const MachineInstr &MI, unsigned OpIdx) {
+  const MachineOperand &MO = MI.getOperand(OpIdx);
+  if (!MO.isReg() || MO.isImplicit() || MI.getDesc().isPseudo())
+    return -1;
+  return std::max<int>(Model->operandFields(MI)[OpIdx], -1);
+}
+
+// The phase votes of VirtReg under the current assignment: for each window,
+// how many times the instructions within -riscv-vortex-rwin-phase-reach of
+// each of its operands use that window in the operand's field (a block that
+// loops on itself counts RISCVRegisterInfo::vortexBlockWeight times). Calls
+// and inline asm run in window zero whatever their operands, so they do not
+// vote.
+SmallVector<unsigned, 8>
+RISCVVortexWindowRecolor::phaseVotes(Register VirtReg) {
+  SmallVector<unsigned, 8> Votes(Model->numWindows(), 0);
+  auto Add = [&](const MachineOperand &MO, unsigned W) {
+    if (!MO.isReg() || MO.isImplicit() || !MO.getReg() ||
+        MO.getReg() == VirtReg)
+      return;
+    Register Reg = MO.getReg();
+    if (Reg.isVirtual())
+      Reg =
+          (VRM && VRM->hasPhys(Reg)) ? Register(VRM->getPhys(Reg)) : Register();
+    if (!Reg || MRI->isConstantPhysReg(Reg))
+      return;
+    unsigned Win = encodingOf(Reg) / 32;
+    if (Win < Votes.size())
+      Votes[Win] += W;
+  };
+  for (const MachineOperand &MO : MRI->reg_nodbg_operands(VirtReg)) {
+    const MachineInstr &MI = *MO.getParent();
+    if (MO.isImplicit() || MI.isCall() || MI.isInlineAsm())
+      continue;
+    int F = fieldOf(MI, MO.getOperandNo());
+    if (F < 0)
+      continue;
+    const MachineBasicBlock &MBB = *MI.getParent();
+    unsigned W = RISCVRegisterInfo::vortexBlockWeight(MBB);
+    // the instructions within reach on either side, debug ones left out
+    auto Visit = [&](const MachineInstr &Near) {
+      if (Near.isCall() || Near.isInlineAsm())
+        return;
+      for (unsigned I = 0, E = Near.getNumOperands(); I < E; ++I)
+        if (fieldOf(Near, I) == F)
+          Add(Near.getOperand(I), W);
+    };
+    unsigned N = 0;
+    for (auto It = MachineBasicBlock::const_iterator(MI);
+         It != MBB.begin() && N < PhaseReach;) {
+      --It;
+      if (!It->isDebugInstr()) {
+        Visit(*It);
+        ++N;
+      }
+    }
+    N = 0;
+    for (auto It = std::next(MachineBasicBlock::const_iterator(MI));
+         It != MBB.end() && N < PhaseReach; ++It)
+      if (!It->isDebugInstr()) {
+        Visit(*It);
+        ++N;
+      }
+  }
+  return Votes;
+}
+
+// One pass over the values in the order of their first instruction: each
+// goes to the window the instructions near its operands use most in the
+// operands' fields (phaseVotes under the current assignment), if a register
+// there can take it.
+// The allocator is blind to windows and scatters a phase's values over
+// several of them; no single move out of such a mix saves a write until most
+// of the phase has moved, so the pass does not price its moves: the caller
+// judges them together. Returns whether a value moved.
+bool RISCVVortexWindowRecolor::sweepPhases(MoveList &Undo) {
+  SmallVector<std::pair<unsigned, Register>, 0> Order;
+  for (auto &[VirtReg, Users] : RegInsts)
+    if (isMovable(VirtReg))
+      Order.push_back({Users.front(), VirtReg});
+  llvm::sort(Order);
+  bool Moved = false;
+  for (auto &[First, VirtReg] : Order) {
+    SmallVector<unsigned, 8> W = phaseVotes(VirtReg);
+    unsigned Cur = encodingOf(Asg.physOf(VirtReg)) / 32;
+    if (Cur >= W.size())
+      continue;
+    unsigned Best = Cur;
+    for (unsigned Win = 0; Win < W.size(); ++Win)
+      if (W[Win] > W[Best])
+        Best = Win;
+    if (Best == Cur)
+      continue;
+    Candidate C;
+    C.Kind = Candidate::Value;
+    C.Values.push_back(VirtReg);
+    C.A = Best;
+    MoveList M;
+    DenseMap<unsigned, Req> New;
+    SmallVector<unsigned, 8> Touched;
+    if (!materialize(C, M) || !touched(M, New, Touched))
+      continue;
+    apply(M, New, Undo);
+    Moved = true;
+  }
+  return Moved;
+}
+
+// Sweeps the phases until no value moves, then prices the result once.
+// Returns the function's cost after it.
+double RISCVVortexWindowRecolor::assignPhases(double Best, MoveList &Undo) {
+  for (unsigned Sweep = 0; Sweep < MaxPhaseSweeps; ++Sweep)
+    if (!sweepPhases(Undo))
+      break;
+  double Cost = Undo.empty() ? Best : refresh();
+  LLVM_DEBUG(dbgs() << "Recolor phases of " << MF->getName() << ": " << Best
+                    << " -> " << Cost << '\n');
+  return Cost;
+}
+
 // The recoloring's rounds of priced moves, from a function cost of Best. A
-// round that does not lower the cost is undone and ends them. Returns the
-// cost after them.
-double RISCVVortexWindowRecolor::runRounds(double Best) {
+// round that does not lower the cost is undone and ends them. Log, if given,
+// learns the old registers of every move kept. Returns the cost after them.
+double RISCVVortexWindowRecolor::runRounds(double Best, MoveList *Log) {
   for (unsigned Round = 0; Round < RecolorRounds && !overBudget(); ++Round) {
     std::vector<Candidate> Cands;
     addCandidates(Cands);
@@ -719,6 +863,8 @@ double RISCVVortexWindowRecolor::runRounds(double Best) {
       break;
     }
     Best = Cost;
+    if (Log)
+      Log->append(Undo.begin(), Undo.end());
   }
   return Best;
 }
@@ -770,7 +916,20 @@ bool RISCVVortexWindowRecolor::runOnMachineFunction(MachineFunction &Fn) {
          "the window model rejects the allocator's assignment");
 
   const double Start = refresh();
-  double Best = runRounds(Start);
+  double Best = runRounds(Start, /*Log=*/nullptr);
+  if (RecolorPhase) {
+    // The phases move many values at once, past costs that no single move of
+    // a round gets over; the rounds after them repair what the votes got
+    // wrong. The whole is kept only if it beats the rounds alone.
+    MoveList Undo;
+    double Cost = runRounds(assignPhases(Best, Undo), &Undo);
+    if (Cost < Best - MinGain) {
+      Best = Cost;
+    } else {
+      undo(Undo);
+      refresh();
+    }
+  }
 
   unsigned Moved = 0;
   for (auto &[VirtReg, Phys] : Original)
