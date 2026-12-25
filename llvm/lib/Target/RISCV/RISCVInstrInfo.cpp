@@ -18,6 +18,7 @@
 #include "RISCVSubtarget.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Analysis/MemoryLocation.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/CodeGen/LiveIntervals.h"
@@ -30,6 +31,7 @@
 #include "llvm/CodeGen/StackMaps.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/Module.h"
+#include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCInstBuilder.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -1739,6 +1741,55 @@ RISCVInstrInfo::optimizeSelect(MachineInstr &MI,
   // The caller will erase MI, but not DefMI.
   DefMI->eraseFromParent();
   return NewMI;
+}
+
+// Whether Stmt, an inline asm statement without labels or comments, is a
+// directive that emits no bytes: it only sets assembler state or a symbol.
+static bool isNonEmittingAsmDirective(StringRef Stmt) {
+  StringRef Name = Stmt.take_until([](char C) { return isSpace(C); });
+  return StringSwitch<bool>(Name.lower())
+      .Cases(".option", ".set", ".equ", ".type", true)
+      .Default(false);
+}
+
+// The generic estimate counts every statement but `.space` as one instruction
+// of the largest size, labels and directives included. A directive that emits
+// nothing (`.option norvc` around windowed hand asm, say) then shifts the
+// fetch-parity model of the register window pass, which places its window
+// writes by instruction sizes. Drop the statements that emit no bytes (labels,
+// comments, isNonEmittingAsmDirective) and measure the rest as the generic
+// estimate does, so `.insn`, data and alignment directives keep their size
+// and branch relaxation stays conservative.
+unsigned RISCVInstrInfo::getInlineAsmLength(const char *Str,
+                                            const MCAsmInfo &MAI,
+                                            const TargetSubtargetInfo *STI) const {
+  StringRef Sep = MAI.getSeparatorString();
+  StringRef Comment = MAI.getCommentString();
+  std::string Kept;
+  SmallVector<StringRef, 8> Lines, Stmts;
+  StringRef(Str).split(Lines, '\n');
+  for (StringRef Line : Lines) {
+    Stmts.clear();
+    Line.split(Stmts, Sep);
+    for (StringRef Stmt : Stmts) {
+      if (!Comment.empty())
+        Stmt = Stmt.split(Comment).first;
+      Stmt = Stmt.trim();
+      // Labels: a name and a colon before the statement, if any.
+      for (;;) {
+        size_t Len = Stmt.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$");
+        if (Len == 0 || Len == StringRef::npos || Stmt[Len] != ':')
+          break;
+        Stmt = Stmt.drop_front(Len + 1).ltrim();
+      }
+      if (Stmt.empty() || isNonEmittingAsmDirective(Stmt))
+        continue;
+      Kept += Stmt;
+      Kept += '\n';
+    }
+  }
+  return TargetInstrInfo::getInlineAsmLength(Kept.c_str(), MAI, STI);
 }
 
 unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {

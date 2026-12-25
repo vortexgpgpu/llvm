@@ -120,6 +120,10 @@ public:
 
   unsigned getInstSizeInBytes(const MachineInstr &MI) const override;
 
+  unsigned getInlineAsmLength(
+      const char *Str, const MCAsmInfo &MAI,
+      const TargetSubtargetInfo *STI = nullptr) const override;
+
   bool analyzeBranch(MachineBasicBlock &MBB, MachineBasicBlock *&TBB,
                      MachineBasicBlock *&FBB,
                      SmallVectorImpl<MachineOperand> &Cond,
