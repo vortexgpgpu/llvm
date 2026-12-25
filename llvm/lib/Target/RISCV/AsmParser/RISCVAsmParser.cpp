@@ -129,6 +129,10 @@ class RISCVAsmParser : public MCTargetAsmParser {
   // possible, compression of the instruction is performed.
   void emitToStreamer(MCStreamer &S, const MCInst &Inst);
 
+  // The last instruction emitted is a vx_rpfx that sets a nonzero window: the
+  // next one is compressed only to a field-preserving form.
+  bool AfterWindowPrefix = false;
+
   // Helper to emit a combination of LUI, ADDI(W), and SLLI instructions that
   // synthesize the desired immedate value into the destination register.
   void emitLoadImm(MCRegister DestReg, int64_t Value, MCStreamer &Out);
@@ -3460,9 +3464,27 @@ bool RISCVAsmParser::parseDirectiveVariantCC() {
   return false;
 }
 
+// Whether Inst is a vx_rpfx that sets a nonzero window for some field.
+static bool isWindowPrefix(const MCInst &Inst) {
+  if (Inst.getOpcode() != RISCV::VX_RPFX)
+    return false;
+  return any_of(Inst, [](const MCOperand &MO) {
+    return MO.isImm() && MO.getImm() != 0;
+  });
+}
+
 void RISCVAsmParser::emitToStreamer(MCStreamer &S, const MCInst &Inst) {
   MCInst CInst;
-  bool Res = RISCVRVC::compress(CInst, Inst, getSTI());
+  // A vx_rpfx windows the fields of the instruction that follows it. A
+  // compressed form can move a register to another field (c.mv expands to
+  // `add rd, x0, rs`, so the source of `mv` moves from rs1 to rs2), and the
+  // hardware applies the windows to the fields of the expansion: compress
+  // that instruction only as the compiler compresses one that names a window
+  // register, when the expansion keeps every field.
+  bool Prefixed = AfterWindowPrefix;
+  AfterWindowPrefix = isWindowPrefix(Inst);
+  bool Res = Prefixed ? RISCVRVC::compressFieldPreserving(CInst, Inst, getSTI())
+                      : RISCVRVC::compress(CInst, Inst, getSTI());
   if (Res)
     ++RISCVNumInstrsCompressed;
   S.emitInstruction((Res ? CInst : Inst), getSTI());

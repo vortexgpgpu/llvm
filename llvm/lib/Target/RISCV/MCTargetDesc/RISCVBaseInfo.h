@@ -544,6 +544,11 @@ namespace RISCVRVC {
 // x32..x255 (and their f16/f32 views): Vortex window registers.
 bool isWindowedReg(MCRegister Reg);
 bool compress(MCInst &OutInst, const MCInst &MI, const MCSubtargetInfo &STI);
+// Compress MI only to a form whose expansion keeps every register in its own
+// field, the rule for an instruction that names a window register: what an
+// assembler applies to the instruction a vx_rpfx prefixes.
+bool compressFieldPreserving(MCInst &OutInst, const MCInst &MI,
+                             const MCSubtargetInfo &STI);
 bool uncompress(MCInst &OutInst, const MCInst &MI, const MCSubtargetInfo &STI);
 } // namespace RISCVRVC
 

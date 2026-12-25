@@ -231,6 +231,11 @@ bool RISCVRVC::compress(MCInst &OutInst, const MCInst &MI,
   return compressInst(OutInst, MI, STI);
 }
 
+bool RISCVRVC::compressFieldPreserving(MCInst &OutInst, const MCInst &MI,
+                                       const MCSubtargetInfo &STI) {
+  return compressWindowed(OutInst, MI, STI);
+}
+
 bool RISCVRVC::uncompress(MCInst &OutInst, const MCInst &MI,
                           const MCSubtargetInfo &STI) {
   return uncompressInst(OutInst, MI, STI);
