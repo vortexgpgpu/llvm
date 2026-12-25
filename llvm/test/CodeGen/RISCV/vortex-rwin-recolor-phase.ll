@@ -8,16 +8,22 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
 ; RUN:   -riscv-vortex-rwin-recolor-phase < %s | FileCheck %s
+; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
+; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
+; RUN:   -riscv-vortex-rwin-recolor-phase -riscv-vortex-rwin-recolor-tie < %s \
+; RUN:   | grep -E "vx_(rwin|rpfx)" | count 43
 ;
 ; Debug values change nothing: debugify puts one after every instruction.
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -O3 \
 ; RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-recolor \
-; RUN:   -riscv-vortex-rwin-recolor-phase -filetype=obj < %s -o %t.o
+; RUN:   -riscv-vortex-rwin-recolor-phase \
+; RUN:   -riscv-vortex-rwin-recolor-tie -filetype=obj < %s -o %t.o
 ; RUN: llvm-objdump -d --no-show-raw-insn %t.o > %t.nodbg
 ; RUN: opt -passes=debugify < %s | llc -mtriple=riscv32 \
 ; RUN:   -mattr=+m,+zfinx,+zicond,+xvortex -O3 -riscv-vortex-max-regs=64 \
 ; RUN:   -riscv-vortex-rwin-recolor \
-; RUN:   -riscv-vortex-rwin-recolor-phase -filetype=obj -o %t.o
+; RUN:   -riscv-vortex-rwin-recolor-phase -riscv-vortex-rwin-recolor-tie \
+; RUN:   -filetype=obj -o %t.o
 ; RUN: llvm-objdump -d --no-show-raw-insn %t.o > %t.dbg
 ; RUN: diff %t.nodbg %t.dbg
 
@@ -29,6 +35,10 @@
 ; (-riscv-vortex-rwin-recolor-phase) moves every value to the window its
 ; neighbours use in the same field, all at once, and the rounds run again: 37
 ; writes. The recoloring keeps the allocator's spill decisions: none here.
+; The tie votes (-riscv-vortex-rwin-recolor-tie) also count the windows of
+; the values each key is computed from and computes; in a compare-exchange
+; network those pull the keys across the phases' windows: 43 writes, still
+; fewer than the rounds alone, so the result is kept.
 
 ; CHECK-LABEL: sortnet:
 ; CHECK-NOT: (sp)

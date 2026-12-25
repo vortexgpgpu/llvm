@@ -80,6 +80,10 @@ static cl::opt<bool> RecolorPhase(
              "operands' fields (-riscv-vortex-rwin-phase-reach), run the "
              "rounds again, and keep the result if the function then needs "
              "fewer window writes"));
+static cl::opt<bool> RecolorTie(
+    "riscv-vortex-rwin-recolor-tie", cl::Hidden, cl::init(false),
+    cl::desc("With -riscv-vortex-rwin-recolor-phase, also count the windows "
+             "of the values a value is computed from or computes"));
 static cl::opt<unsigned> PhaseReach(
     "riscv-vortex-rwin-phase-reach", cl::Hidden, cl::init(4),
     cl::desc("Instructions before and after a use of a value whose fields "
@@ -723,9 +727,11 @@ int RISCVVortexWindowRecolor::fieldOf(const MachineInstr &MI, unsigned OpIdx) {
 // The phase votes of VirtReg under the current assignment: for each window,
 // how many times the instructions within -riscv-vortex-rwin-phase-reach of
 // each of its operands use that window in the operand's field (a block that
-// loops on itself counts RISCVRegisterInfo::vortexBlockWeight times). Calls
-// and inline asm run in window zero whatever their operands, so they do not
-// vote.
+// loops on itself counts RISCVRegisterInfo::vortexBlockWeight times); with
+// -riscv-vortex-rwin-recolor-tie also the windows of the values its
+// instructions compute it from (where it is defined) or compute from it
+// (where it is used). Calls and inline asm run in window zero whatever their
+// operands, so they do not vote.
 SmallVector<unsigned, 8>
 RISCVVortexWindowRecolor::phaseVotes(Register VirtReg) {
   SmallVector<unsigned, 8> Votes(Model->numWindows(), 0);
@@ -747,11 +753,15 @@ RISCVVortexWindowRecolor::phaseVotes(Register VirtReg) {
     const MachineInstr &MI = *MO.getParent();
     if (MO.isImplicit() || MI.isCall() || MI.isInlineAsm())
       continue;
+    const MachineBasicBlock &MBB = *MI.getParent();
+    unsigned W = RISCVRegisterInfo::vortexBlockWeight(MBB);
+    if (RecolorTie)
+      for (const MachineOperand &Other : MI.operands())
+        if (Other.isReg() && Other.isDef() != MO.isDef())
+          Add(Other, W);
     int F = fieldOf(MI, MO.getOperandNo());
     if (F < 0)
       continue;
-    const MachineBasicBlock &MBB = *MI.getParent();
-    unsigned W = RISCVRegisterInfo::vortexBlockWeight(MBB);
     // the instructions within reach on either side, debug ones left out
     auto Visit = [&](const MachineInstr &Near) {
       if (Near.isCall() || Near.isInlineAsm())
@@ -782,8 +792,9 @@ RISCVVortexWindowRecolor::phaseVotes(Register VirtReg) {
 
 // One pass over the values in the order of their first instruction: each
 // goes to the window the instructions near its operands use most in the
-// operands' fields (phaseVotes under the current assignment), if a register
-// there can take it.
+// operands' fields (phaseVotes under the current assignment; with
+// -riscv-vortex-rwin-recolor-tie also the windows of the values it is
+// computed from or computes), if a register there can take it.
 // The allocator is blind to windows and scatters a phase's values over
 // several of them; no single move out of such a mix saves a write until most
 // of the phase has moved, so the pass does not price its moves: the caller
