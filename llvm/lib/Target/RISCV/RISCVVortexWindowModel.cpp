@@ -38,6 +38,9 @@ static cl::opt<bool> Commute(
 
 namespace {
 constexpr uint32_t Inf = UINT32_MAX / 2;
+/// Most rounds of the branch-relaxation estimate: a round can only move
+/// blocks by the few bytes of a relaxed branch.
+constexpr unsigned MaxRelaxRounds = 8;
 } // end anonymous namespace
 
 WindowModel::WindowModel(const MachineFunction &MF, unsigned NumWindows)
@@ -610,6 +613,58 @@ bool WindowModel::parityKnown(const MachineFunction &MF,
   return true;
 }
 
+// The conditional branches the relaxation handles; the compressed ones never
+// get here (parityKnown).
+static bool isRelaxableBranch(const MachineInstr &MI) {
+  switch (MI.getOpcode()) {
+  case RISCV::BEQ:
+  case RISCV::BNE:
+  case RISCV::BLT:
+  case RISCV::BGE:
+  case RISCV::BLTU:
+  case RISCV::BGEU:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// As BranchRelaxation::fixupConditionalBranch: a conditional branch out of
+// reach becomes an inverted branch over a jump to its destination, 4 bytes
+// more (a block that ends in a conditional branch and a jump keeps its size
+// and gets a new block with a jump after it, 4 bytes too), unless the jump's
+// destination is within the conditional branch's reach: then the two swap
+// destinations, the inverted branch to the jump's and the jump to the
+// branch's, and nothing grows. Distances are measured from the branch, as
+// the relaxation does: the terminators after it come before the block's end.
+unsigned WindowModel::relaxGrowth(
+    const MachineBasicBlock &MBB, uint64_t End,
+    const DenseMap<const MachineBasicBlock *, uint64_t> &Start,
+    SizeOfFn SizeOf) const {
+  uint64_t Tail = 0;
+  for (const MachineInstr &MI : MBB.terminators())
+    Tail += sizeOf(MI, SizeOf);
+  unsigned Grow = 0;
+  for (auto It = MBB.getFirstTerminator(), E = MBB.end(); It != E; ++It) {
+    uint64_t At = End - Tail;
+    Tail -= sizeOf(*It, SizeOf);
+    if (!isRelaxableBranch(*It))
+      continue;
+    auto Reaches = [&](const MachineInstr &Br) {
+      int64_t Disp =
+          int64_t(Start.lookup(TII->getBranchDestBlock(Br))) - int64_t(At);
+      return TII->isBranchOffsetInRange(It->getOpcode(), Disp);
+    };
+    if (Reaches(*It))
+      continue;
+    auto Next = skipDebugInstructionsForward(std::next(It), E);
+    if (Next != E && Next->isUnconditionalBranch() && Reaches(*Next))
+      continue;
+    Grow += 4;
+  }
+  return Grow;
+}
+
 // A block keeps the exit state its successors were planned from; an unknown
 // exit may become any state. The branch relaxation after the placement turns
 // a conditional branch that the inserted writes put out of reach into an
@@ -636,7 +691,7 @@ void WindowModel::planParity(
   // in; true if any grew. Like the relaxation, a block never shrinks back.
   auto Relax = [&]() {
     bool Grew = false;
-    for (unsigned Round = 0; Round < 8; ++Round) {
+    for (unsigned Round = 0; Round < MaxRelaxRounds; ++Round) {
       DenseMap<const MachineBasicBlock *, uint64_t> Start;
       uint64_t Off = 0;
       for (const MachineBasicBlock &MBB : MF) {
@@ -647,24 +702,7 @@ void WindowModel::planParity(
       bool Changed = false;
       for (const MachineBasicBlock &MBB : MF) {
         uint64_t End = Start[&MBB] + Size[&MBB] + 4 * Ops(MBB);
-        unsigned G = 0;
-        for (const MachineInstr &MI : MBB.terminators()) {
-          switch (MI.getOpcode()) {
-          case RISCV::BEQ:
-          case RISCV::BNE:
-          case RISCV::BLT:
-          case RISCV::BGE:
-          case RISCV::BLTU:
-          case RISCV::BGEU:
-            break;
-          default:
-            continue;
-          }
-          MachineBasicBlock *Dest = TII->getBranchDestBlock(MI);
-          int64_t Disp = int64_t(Start[Dest]) - int64_t(End);
-          if (!TII->isBranchOffsetInRange(MI.getOpcode(), Disp))
-            G += 4;
-        }
+        unsigned G = relaxGrowth(MBB, End, Start, SizeOf);
         if (G > Grow.lookup(&MBB)) {
           Grow[&MBB] = G;
           Changed = Grew = true;
@@ -697,6 +735,12 @@ void WindowModel::planParity(
       Slot ^= ((Body + Grow.lookup(&MBB)) / 4) & 1;
     }
   };
+  // The relaxation is estimated with the writes of the dataflow's plan, the
+  // blocks are replanned for it, and the estimate is redone once with the new
+  // writes in (blocks only grow, as in the relaxation). Where the real
+  // relaxation still differs (the last replan moved a branch across the edge
+  // of its reach), only the fetch parity of the slots after it is off; the
+  // windows themselves are replayed after the relaxation.
   Relax();
   Replan();
   if (Relax())

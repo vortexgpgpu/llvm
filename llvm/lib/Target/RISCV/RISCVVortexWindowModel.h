@@ -233,6 +233,12 @@ public:
 private:
   /// Size of MI in bytes: SizeOf's if given, else the instruction info's.
   unsigned sizeOf(const MachineInstr &MI, SizeOfFn SizeOf) const;
+  /// Bytes the branch relaxation adds to MBB, which ends at End, with every
+  /// block starting at Start.
+  unsigned
+  relaxGrowth(const MachineBasicBlock &MBB, uint64_t End,
+              const DenseMap<const MachineBasicBlock *, uint64_t> &Start,
+              SizeOfFn SizeOf) const;
   /// A pseudo's requirement before the rewrite (see ReqMode::Estimate).
   Req pseudoEstimate(const MachineInstr &MI, RegOfFn RegOf) const;
 
