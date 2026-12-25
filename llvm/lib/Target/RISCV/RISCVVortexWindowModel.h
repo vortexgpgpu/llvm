@@ -25,6 +25,8 @@
 #include "llvm/MC/MCRegister.h"
 #include <deque>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace llvm {
 
@@ -78,6 +80,35 @@ using BlockReqs = SmallVector<std::pair<MachineInstr *, Req>, 32>;
 /// WindowModel::aloneCost() of them, and a commuted instruction costs one
 /// unit, so that ties go to the instruction as it is.
 constexpr uint32_t OpUnit = 64;
+
+/// Cost of a state that no placement reaches.
+constexpr uint32_t Unreachable = UINT32_MAX / 2;
+
+/// The fetch slots of a parity-aware block plan: the parity of the block's
+/// first 4-byte slot, and what a window write in an odd slot (one that does
+/// not fuse) costs, in OpUnits, against OpUnit in an even one.
+struct SlotParity {
+  unsigned First = 0;
+  uint32_t Alone = OpUnit;
+};
+
+/// Forward tables of the per-block dynamic program (WindowModel::runBlockDP):
+/// Cost[p * (NS + 1) + s], the cheapest cost of ending the block in state s
+/// with the next slot at parity p (p is 0 without a slot model);
+/// How[(i * NP + p) * (NS + 1) + s], how instruction i was reached in state s
+/// with the slot after it at parity p (kept, after a vx_rwin into s, or under
+/// a one-shot vx_rpfx); BestBefore[i * NP + p], the cheapest state before
+/// instruction i at slot parity p; and Sz[i], the parity of instruction i's
+/// size in 4-byte words.
+struct BlockDP {
+  std::optional<SlotParity> Par; // the slot model, if parity-aware
+  std::vector<uint32_t> Cost;
+  std::vector<uint8_t> How;
+  std::vector<unsigned> BestBefore;
+  std::vector<uint8_t> Sz;
+  /// Slot parities tracked.
+  unsigned numParities() const { return Par ? 2 : 1; }
+};
 
 /// The placement of one block for a given entry state and preferred exit.
 struct Plan {
@@ -196,13 +227,24 @@ public:
   /// in OpUnits.
   uint32_t aloneCost() const;
 
+  /// The forward pass of the exact placement of one block from state Entry
+  /// (see BlockDP). With a slot model Par a write in an odd slot costs
+  /// Par->Alone; SizeOf gives the instruction sizes (default: the
+  /// instruction info's).
+  BlockDP runBlockDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
+                     unsigned Entry, std::optional<SlotParity> Par = std::nullopt,
+                     SizeOfFn SizeOf = nullptr) const;
+  /// The plan from the forward tables DP of runBlockDP over Reqs: the
+  /// cheapest that ends in state Target, or in another state where that is
+  /// cheaper than a write into Target at the end; with ForceExit, in Target.
+  Plan planFromDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
+                  const BlockDP &DP, unsigned Target,
+                  bool ForceExit = false) const;
   /// Exact placement of one block from state Entry, preferring to end in
-  /// Target (or forced to, with ForceExit). With a Parity (that of the
-  /// block's first 4-byte slot) a write in an odd slot costs more; SizeOf
-  /// gives the instruction sizes (default: the instruction info's).
+  /// Target (or forced to, with ForceExit): planFromDP of runBlockDP.
   Plan planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs, unsigned Entry,
-                 unsigned Target, int Parity = -1, bool ForceExit = false,
-                 SizeOfFn SizeOf = nullptr) const;
+                 unsigned Target, std::optional<SlotParity> Par = std::nullopt,
+                 bool ForceExit = false, SizeOfFn SizeOf = nullptr) const;
 
   /// Entry and exit states of every block and their placements, from the
   /// cross-block dataflow over Reqs.

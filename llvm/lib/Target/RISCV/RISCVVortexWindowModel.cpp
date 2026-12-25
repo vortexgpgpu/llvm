@@ -37,10 +37,14 @@ static cl::opt<bool> Commute(
              "current register windows"));
 
 namespace {
-constexpr uint32_t Inf = UINT32_MAX / 2;
+constexpr uint32_t Inf = Unreachable;
+/// How the per-block dynamic program reached a state at an instruction.
+enum : uint8_t { Kept, Switched, Prefixed };
 /// Most rounds of the branch-relaxation estimate: a round can only move
 /// blocks by the few bytes of a relaxed branch.
 constexpr unsigned MaxRelaxRounds = 8;
+/// Rounds of the heuristic dataflow over block entry and exit states.
+constexpr unsigned DataflowRounds = 8;
 } // end anonymous namespace
 
 WindowModel::WindowModel(const MachineFunction &MF, unsigned NumWindows)
@@ -378,47 +382,44 @@ unsigned WindowModel::sizeOf(const MachineInstr &MI, SizeOfFn SizeOf) const {
 }
 
 // Cost[s] is the cheapest set of vx_rwin and vx_rpfx that reaches the current
-// instruction in state s with every earlier requirement met. Without a Parity
-// every write costs 1. With one (the parity of the block's first 4-byte
-// slot), the state also holds the parity of the next slot, a write costs 1 in
-// an even slot (it fuses) and AloneCost in an odd one, and a switch may also
-// go before an instruction that does not need it.
-Plan WindowModel::planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
-                            unsigned Entry, unsigned Target, int Parity,
-                            bool ForceExit, SizeOfFn SizeOf) const {
+// instruction in state s with every earlier requirement met. Without a slot
+// model every write costs 1. With one, the state also holds the parity of the
+// next slot (starting from Par->First), a write costs 1 in an even slot (it
+// fuses) and Par->Alone / OpUnit in an odd one, and a switch may also go
+// before an instruction that does not need it.
+BlockDP WindowModel::runBlockDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
+                                unsigned Entry, std::optional<SlotParity> SP,
+                                SizeOfFn SizeOf) const {
   const unsigned N = Reqs.size();
-  const bool Par = Parity >= 0;
-  const unsigned NP = Par ? 2 : 1;   // slot parities tracked
+  const bool Par = SP.has_value();
+  BlockDP DP;
+  DP.Par = SP;
+  const unsigned NP = DP.numParities();
   const unsigned Flip = Par ? 1 : 0; // a write moves the next slot by one
   const unsigned W = NS + 1;
   auto At = [&](unsigned S, unsigned P) { return P * W + S; };
-  // a write costs OpUnit (AloneCost of them in an odd slot); a commuted
-  // instruction costs 1, so that ties go to the instruction as it is
-  auto OpCost = [&](unsigned P) -> uint32_t {
-    return (Par && P) ? aloneCost() : OpUnit;
-  };
-  std::vector<uint32_t> Cost(NP * W, Inf), Next(NP * W);
-  Cost[At(Entry, Par ? unsigned(Parity) : 0)] = 0;
-  // How[i][p][s]: how instruction i was reached in state s with the slot after
-  // it at parity p: kept, after a vx_rwin into s, or under a one-shot vx_rpfx.
-  enum : uint8_t { Kept, Switched, Prefixed };
-  std::vector<uint8_t> How(size_t(N) * NP * W, Kept);
-  // BestBefore[i][p]: the cheapest state before instruction i, slot parity p
-  std::vector<unsigned> BestBefore(size_t(N) * NP);
-  // Sz[i]: parity of instruction i's size in 4-byte words
-  std::vector<uint8_t> Sz(N, 0);
+  // a write costs OpUnit (Alone in an odd slot); a commuted instruction
+  // costs 1, so that ties go to the instruction as it is
+  auto OpCost = [&](unsigned P) -> uint32_t { return P ? SP->Alone : OpUnit; };
+  std::vector<uint32_t> &Cost = DP.Cost;
+  Cost.assign(NP * W, Inf);
+  std::vector<uint32_t> Next(NP * W);
+  Cost[At(Entry, Par ? SP->First : 0)] = 0;
+  DP.How.assign(size_t(N) * NP * W, Kept);
+  DP.BestBefore.resize(size_t(N) * NP);
+  DP.Sz.assign(N, 0);
 
   for (unsigned I = 0; I < N; ++I) {
     const MachineInstr &MI = *Reqs[I].first;
     const Req &R = Reqs[I].second;
     if (Par)
-      Sz[I] = (sizeOf(MI, SizeOf) / 4) & 1;
+      DP.Sz[I] = (sizeOf(MI, SizeOf) / 4) & 1;
     unsigned Best[2] = {0, 0};
     for (unsigned P = 0; P < NP; ++P) {
       for (unsigned S = 1; S <= NS; ++S)
         if (Cost[At(S, P)] < Cost[At(Best[P], P)])
           Best[P] = S;
-      BestBefore[size_t(I) * NP + P] = Best[P];
+      DP.BestBefore[size_t(I) * NP + P] = Best[P];
     }
     // a prefix gives the instruction its windows and leaves the warp's as
     // they are; it cannot sit between a block's terminators
@@ -428,10 +429,10 @@ Plan WindowModel::planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
     // terminators or before a label or other meta instruction
     bool CanSwitch =
         !R.any() || (Par && !MI.isTerminator() && !MI.isMetaInstruction());
-    uint8_t *H = &How[size_t(I) * NP * W];
+    uint8_t *H = &DP.How[size_t(I) * NP * W];
     for (unsigned Q = 0; Q < NP; ++Q) {
       // parity of the slot before the instruction, and before a write there
-      unsigned P = Q ^ Sz[I], P2 = P ^ Flip;
+      unsigned P = Q ^ DP.Sz[I], P2 = P ^ Flip;
       for (unsigned S = 0; S <= NS; ++S) {
         uint32_t &C = Next[At(S, Q)];
         C = Inf;
@@ -460,16 +461,31 @@ Plan WindowModel::planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
     }
     Cost.swap(Next);
   }
+  return DP;
+}
+
+Plan WindowModel::planFromDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
+                             const BlockDP &DP, unsigned Target,
+                             bool ForceExit) const {
+  const unsigned N = Reqs.size();
+  const bool Par = DP.Par.has_value();
+  const unsigned NP = DP.numParities();
+  const unsigned Flip = Par ? 1 : 0;
+  const unsigned W = NS + 1;
+  auto At = [&](unsigned S, unsigned P) { return P * W + S; };
+  auto OpCost = [&](unsigned P) -> uint32_t {
+    return P ? DP.Par->Alone : OpUnit;
+  };
 
   Plan P;
   unsigned Exit = 0, ExitPar = 0;
   uint32_t ExitCost = Inf;
   for (unsigned Q = 0; Q < NP; ++Q) {
     for (unsigned S = 0; S <= NS; ++S) {
-      if (Cost[At(S, Q)] >= Inf || (ForceExit && S != Target))
+      if (DP.Cost[At(S, Q)] >= Inf || (ForceExit && S != Target))
         continue;
       uint32_t C =
-          Cost[At(S, Q)] + ((Target != NS && S != Target) ? OpCost(Q) : 0);
+          DP.Cost[At(S, Q)] + ((Target != NS && S != Target) ? OpCost(Q) : 0);
       if (C < ExitCost || (C == ExitCost && S == Target && Exit != Target)) {
         ExitCost = C;
         Exit = S;
@@ -479,7 +495,7 @@ Plan WindowModel::planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
   }
   assert(ExitCost < Inf && "no feasible window placement");
   P.Exit = Exit;
-  P.Cost = Cost[At(Exit, ExitPar)];
+  P.Cost = DP.Cost[At(Exit, ExitPar)];
   P.CostToTarget = ExitCost;
   P.Want = NS;
 
@@ -487,8 +503,8 @@ Plan WindowModel::planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
   for (unsigned I = N; I-- > 0;) {
     if (!Reqs[I].second.any())
       P.Want = S;
-    uint8_t H = How[(size_t(I) * NP) * W + At(S, Q)];
-    Q ^= Sz[I];
+    uint8_t H = DP.How[(size_t(I) * NP) * W + At(S, Q)];
+    Q ^= DP.Sz[I];
     if (H == Prefixed) {
       P.Prefixes.push_back(Reqs[I]);
       Q ^= Flip;
@@ -500,12 +516,20 @@ Plan WindowModel::planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
     if (H == Switched) {
       P.Inserts.push_back({Reqs[I].first, S});
       Q ^= Flip;
-      S = BestBefore[size_t(I) * NP + Q];
+      S = DP.BestBefore[size_t(I) * NP + Q];
     }
   }
-  assert((!Par || Q == unsigned(Parity)) && "slot parity lost in the replay");
+  assert((!Par || Q == DP.Par->First) && "slot parity lost in the replay");
   std::reverse(P.Inserts.begin(), P.Inserts.end());
   return P;
+}
+
+Plan WindowModel::planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
+                            unsigned Entry, unsigned Target,
+                            std::optional<SlotParity> Par, bool ForceExit,
+                            SizeOfFn SizeOf) const {
+  return planFromDP(Reqs, runBlockDP(Reqs, Entry, Par, SizeOf), Target,
+                    ForceExit);
 }
 
 unsigned WindowModel::target(const FunctionPlan &FP,
@@ -557,7 +581,7 @@ FunctionPlan WindowModel::planFunction(
   };
 
   // Heuristic rounds: entry states, exit preferences and wants settle.
-  for (unsigned Round = 0; Round < 8; ++Round) {
+  for (unsigned Round = 0; Round < DataflowRounds; ++Round) {
     bool Changed = false;
     for (auto *MBB : RPOT) {
       unsigned E = mergePreds(MBB, false);
@@ -726,7 +750,8 @@ void WindowModel::planParity(
       if (It != Plans.end()) {
         unsigned X = FP.Exit[&MBB];
         const BlockReqs &R = Reqs.find(&MBB)->second;
-        It->second = planBlock(R, FP.Entry[&MBB], X, Slot,
+        SlotParity SP{Slot, aloneCost()};
+        It->second = planBlock(R, FP.Entry[&MBB], X, SP,
                                /*ForceExit=*/X != NS, SizeOf);
         FP.Steps += planSteps(R.size(), /*Parity=*/true);
         Slot ^= Ops(MBB) & 1;
