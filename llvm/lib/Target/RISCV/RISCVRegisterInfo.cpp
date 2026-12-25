@@ -130,6 +130,32 @@ RISCVRegisterInfo::getIPRACSRegs(const MachineFunction *MF) const {
   return CSR_IPRA_SaveList;
 }
 
+// Registers that a call to MF clobbers without an instruction of MF defining
+// them, so interprocedural register allocation must not report them preserved:
+// the register a direct tail call (PseudoTAIL) expands through while encoding,
+// and, where the machine outliner may outline from MF, t0, which links the
+// calls it inserts after the clobbers are collected, plus the tail-call
+// register for the tail calls it may insert (under IPRA it outlines from no
+// other function).
+ArrayRef<MCPhysReg>
+RISCVRegisterInfo::getIntraCallClobberedRegs(const MachineFunction *MF) const {
+  static const MCPhysReg X5X6[] = {RISCV::X5, RISCV::X6};
+  static const MCPhysReg X5X7[] = {RISCV::X5, RISCV::X7};
+  const auto &STI = MF->getSubtarget<RISCVSubtarget>();
+  ArrayRef<MCPhysReg> Regs =
+      RISCVII::getTailExpandUseRegNo(STI.getFeatureBits()) == RISCV::X7
+          ? ArrayRef<MCPhysReg>(X5X7)
+          : ArrayRef<MCPhysReg>(X5X6);
+  if (RISCVInstrInfo::outlinesFromByDefault(*MF))
+    return Regs;
+  bool HasTailCall = any_of(*MF, [](const MachineBasicBlock &MBB) {
+    return any_of(MBB.terminators(), [](const MachineInstr &MI) {
+      return MI.getOpcode() == RISCV::PseudoTAIL;
+    });
+  });
+  return HasTailCall ? Regs.drop_front() : ArrayRef<MCPhysReg>();
+}
+
 const MCPhysReg *
 RISCVRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   auto &Subtarget = MF->getSubtarget<RISCVSubtarget>();

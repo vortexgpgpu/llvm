@@ -215,6 +215,10 @@ public:
 
   bool shouldOutlineFromFunctionByDefault(MachineFunction &MF) const override;
 
+  // Whether the machine outliner outlines from MF without being told to
+  // outline from every function.
+  static bool outlinesFromByDefault(const MachineFunction &MF);
+
   // Calculate target-specific information for a set of outlining candidates.
   std::optional<std::unique_ptr<outliner::OutlinedFunction>>
   getOutliningCandidateInfo(

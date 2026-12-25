@@ -3212,6 +3212,12 @@ bool RISCVInstrInfo::isFunctionSafeToOutlineFrom(
   if (F.hasSection())
     return false;
 
+  // Interprocedural register allocation gave F's callers its clobbers before
+  // the outliner runs; they include t0, the outlined calls' link register,
+  // only for functions outlined from by default (getIntraCallClobberedRegs).
+  if (MF.getTarget().Options.EnableIPRA && !outlinesFromByDefault(MF))
+    return false;
+
   // It's safe to outline from MF.
   return true;
 }
@@ -3230,6 +3236,10 @@ enum MachineOutlinerConstructionID {
 
 bool RISCVInstrInfo::shouldOutlineFromFunctionByDefault(
     MachineFunction &MF) const {
+  return outlinesFromByDefault(MF);
+}
+
+bool RISCVInstrInfo::outlinesFromByDefault(const MachineFunction &MF) {
   return MF.getFunction().hasMinSize();
 }
 
