@@ -1,4 +1,12 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -O3 -riscv-vortex-max-regs=64 \
+; RUN:   -riscv-vortex-rwin-reorder-latency -filetype=obj < %s -o %t.o
+; RUN: llvm-objdump -d --no-show-raw-insn %t.o > %t.nodbg
+; RUN: opt -passes=debugify < %s | llc -mtriple=riscv32 -mattr=+m,+xvortex \
+; RUN:   -O3 -riscv-vortex-max-regs=64 -riscv-vortex-rwin-reorder-latency \
+; RUN:   -filetype=obj -o %t.o
+; RUN: llvm-objdump -d --no-show-raw-insn %t.o > %t.dbg
+; RUN: diff %t.nodbg %t.dbg
+; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -O3 -riscv-vortex-max-regs=64 \
 ; RUN:   -riscv-vortex-rwin-reorder -filetype=obj < %s -o %t.o
 ; RUN: llvm-objdump -d --no-show-raw-insn %t.o > %t.nodbg
 ; RUN: opt -passes=debugify < %s | llc -mtriple=riscv32 -mattr=+m,+xvortex \
@@ -7,8 +15,8 @@
 ; RUN: llvm-objdump -d --no-show-raw-insn %t.o > %t.dbg
 ; RUN: diff %t.nodbg %t.dbg
 
-; The window reorder (-riscv-vortex-rwin-reorder) orders each region of a
-; block itself.
+; The window reorder (-riscv-vortex-rwin-reorder, and with the latency rule
+; -riscv-vortex-rwin-reorder-latency) orders each region of a block itself.
 ; A debug value is not an instruction: it must not split a region, or -g
 ; would change the code. Here debugify puts a debug value after every
 ; instruction of 40 independent load, multiply, add and store chains; the

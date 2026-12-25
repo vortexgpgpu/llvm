@@ -56,6 +56,8 @@
 #include "llvm/CodeGen/ScheduleDAGInstrs.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
+#include <limits>
+#include <tuple>
 
 using namespace llvm;
 using namespace llvm::RISCVVortexWindows;
@@ -76,6 +78,12 @@ static cl::opt<bool> FetchParity(
     "riscv-vortex-rwin-parity", cl::Hidden, cl::init(true),
     cl::desc("Align functions to 8 bytes and place window writes where they "
              "fuse with the next instruction (the first word of a fetch pair)"));
+static cl::opt<bool> ReorderLatency(
+    "riscv-vortex-rwin-reorder-latency", cl::Hidden, cl::init(false),
+    cl::desc("Reorder independent instructions so consecutive ones share "
+             "register windows, choosing only among those the scheduling "
+             "model lets issue with the shortest stall (implies "
+             "-riscv-vortex-rwin-reorder)"));
 static cl::opt<unsigned> ReorderReach(
     "riscv-vortex-rwin-reorder-reach", cl::Hidden, cl::init(8),
     cl::desc("How far ahead of the earliest unscheduled instruction the "
@@ -148,8 +156,11 @@ bool RISCVVortexRegWindow::isRegionBoundary(const MachineInstr &MI) const {
 // dependences are met, take the earliest one the current windows already
 // satisfy, else the earliest one. A phase whose operands span several blocks
 // then switches once per block instead of once per element. With a reach, only
-// instructions that close to the earliest unscheduled one are candidates, so the
-// order keeps the scheduler's spacing of loads and long-latency operations.
+// instructions that close to the earliest unscheduled one are candidates, so
+// the order keeps the scheduler's spacing of loads and long-latency operations.
+// With the latency rule, the candidates are further narrowed to those whose
+// operands the scheduling model makes ready soonest, one instruction issuing
+// per cycle: the window agreement only breaks the ties of the latency order.
 void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
                                         WindowDAG &DAG) {
   for (auto I = MBB.begin(), E = MBB.end(); I != E;) {
@@ -185,27 +196,44 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
         Ready.push_back(U);
     int8_t Cur[NumFields] = {AnyWin, AnyWin, AnyWin, AnyWin};
     SmallVector<MachineInstr *, 64> Order;
+    // Issue cycle of each scheduled instruction, and the cycle the next one
+    // issues in at the earliest.
+    std::vector<unsigned> Issue(NU, 0);
+    unsigned Cycle = 0;
+    auto ReadyCycle = [&](unsigned U) {
+      unsigned C = 0;
+      for (const SDep &D : DAG.SUnits[U].Preds)
+        if (D.getSUnit()->NodeNum < NU)
+          C = std::max(C, Issue[D.getSUnit()->NodeNum] + D.getLatency());
+      return C;
+    };
     while (!Ready.empty()) {
       unsigned BestIdx = 0;
       bool BestFits = false;
+      unsigned BestStall = std::numeric_limits<unsigned>::max();
       // every dependence points forward in the original order, so the earliest
       // unscheduled instruction is always ready
       unsigned First = *std::min_element(Ready.begin(), Ready.end());
       for (unsigned K = 0; K < Ready.size(); ++K) {
         if (ReorderReach && Ready[K] > First + ReorderReach)
           continue;
+        unsigned Stall =
+            ReorderLatency ? std::max(ReadyCycle(Ready[K]), Cycle) - Cycle : 0;
         const Req &Q = R[Ready[K]];
         bool Fits = true;
         for (unsigned F = 0; F < NumFields; ++F)
           Fits &= Q.W[F] == AnyWin || Cur[F] == AnyWin || Q.W[F] == Cur[F];
-        if ((Fits && !BestFits) ||
-            (Fits == BestFits && Ready[K] < Ready[BestIdx])) {
+        if (std::make_tuple(Stall, !Fits, Ready[K]) <
+            std::make_tuple(BestStall, !BestFits, Ready[BestIdx])) {
           BestIdx = K;
           BestFits = Fits;
+          BestStall = Stall;
         }
       }
       unsigned U = Ready[BestIdx];
       Ready.erase(Ready.begin() + BestIdx);
+      Issue[U] = std::max(ReadyCycle(U), Cycle);
+      Cycle = Issue[U] + 1;
       for (unsigned F = 0; F < NumFields; ++F)
         if (R[U].W[F] != AnyWin)
           Cur[F] = R[U].W[F];
@@ -284,7 +312,7 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
     return Modified;
   }
 
-  if (EnableReorder) {
+  if (EnableReorder || ReorderLatency) {
     WindowDAG DAG(MF);
     for (auto &MBB : MF)
       reorderBlock(MBB, DAG);
