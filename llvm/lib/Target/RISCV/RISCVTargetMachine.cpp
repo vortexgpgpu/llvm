@@ -161,6 +161,17 @@ static cl::opt<bool> EnablePostMISchedLoadStoreClustering(
     cl::desc("Enable PostRA load and store clustering in the machine scheduler"),
     cl::init(true));
 
+// Straight-line code computes each address as base + (index + constant) or
+// base + (index + 1) * stride. Instruction selection folds such a constant into
+// the memory access only where its add has one use, so code that shares an
+// index between several accesses keeps one pointer live per access. With
+// register windows each extra live pointer pushes the working set past x31.
+static cl::opt<bool> VortexAddrCleanup(
+    "riscv-vortex-addr-cleanup", cl::Hidden, cl::init(false),
+    cl::desc("Vortex: with register windows, split constant offsets out of "
+             "address computations and strength-reduce straight-line address "
+             "arithmetic before instruction selection"));
+
 static cl::opt<bool>
     EnableVLOptimizer("riscv-enable-vl-optimizer",
                       cl::desc("Enable the RISC-V VL Optimizer pass"),
@@ -523,6 +534,7 @@ public:
   }
   
   void addIRPasses() override;
+  void addVortexAddressCleanupPasses();
   bool addPreISel() override;
   void addCodeGenPrepare() override;
   bool addInstSelector() override;
@@ -590,6 +602,18 @@ bool RISCVPassConfig::addRegAssignAndRewriteOptimized() {
   return TargetPassConfig::addRegAssignAndRewriteOptimized();
 }
 
+/// Shares the address arithmetic of straight-line code: split constant
+/// offsets out of GEP indices, rewrite (b + c) * s as b * s + c * s, then
+/// remove the common subexpressions this exposes. The passes and their order
+/// are those of AMDGPUPassConfig::addStraightLineScalarOptimizationPasses.
+void RISCVPassConfig::addVortexAddressCleanupPasses() {
+  addPass(createSeparateConstOffsetFromGEPPass());
+  addPass(createStraightLineStrengthReducePass());
+  addPass(createEarlyCSEPass());
+  addPass(createNaryReassociatePass());
+  addPass(createEarlyCSEPass());
+}
+
 void RISCVPassConfig::addIRPasses() {
   addPass(createAtomicExpandLegacyPass());
   addPass(createRISCVZacasABIFixPass());
@@ -613,6 +637,11 @@ void RISCVPassConfig::addIRPasses() {
     addPass(createRISCVGatherScatterLoweringPass());
     addPass(createInterleavedAccessPass());
     addPass(createRISCVCodeGenPreparePass());
+
+    // Before loop strength reduction, which TargetPassConfig adds. The
+    // register count is a global option, like the windows themselves.
+    if (VortexAddrCleanup && RISCV::getVortexMaxRegs() > 32)
+      addVortexAddressCleanupPasses();
   }
 
   TargetPassConfig::addIRPasses();
