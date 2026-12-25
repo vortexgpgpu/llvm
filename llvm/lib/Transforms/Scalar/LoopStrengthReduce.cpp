@@ -3129,7 +3129,10 @@ static bool isProfitableChain(IVChain &Chain,
   // the original code may cost a register. For example, sign-extended array
   // indices can produce ridiculous increments like this:
   // IV + ((sext i32 (2 * %s) to i64) + (-1 * (sext i32 %s to i64)))
-  cost += NumVarIncrements;
+  // A target may know that LSR's solution without the chain keeps an
+  // invariant offset for that user anyway, which the increment replaces.
+  if (!TTI.isLSRChainVarIncrementRegisterNeutral())
+    cost += NumVarIncrements;
 
   // Reusing variable increments likely saves a register to hold the multiple of
   // the stride.

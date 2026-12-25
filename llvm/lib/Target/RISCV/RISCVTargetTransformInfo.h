@@ -461,6 +461,11 @@ public:
   bool isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
                      const TargetTransformInfo::LSRCost &C2);
 
+  /// With register windows (and -riscv-vortex-lsr-chain-reuse), a variable
+  /// increment of an IV chain replaces the invariant offset LSR would keep for
+  /// its user, so it costs no register.
+  bool isLSRChainVarIncrementRegisterNeutral() const;
+
   bool
   shouldConsiderAddressTypePromotion(const Instruction &I,
                                      bool &AllowPromotionWithoutCommonHeader);

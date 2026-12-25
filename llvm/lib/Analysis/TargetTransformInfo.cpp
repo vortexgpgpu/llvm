@@ -446,6 +446,10 @@ bool TargetTransformInfo::isProfitableLSRChainElement(Instruction *I) const {
   return TTIImpl->isProfitableLSRChainElement(I);
 }
 
+bool TargetTransformInfo::isLSRChainVarIncrementRegisterNeutral() const {
+  return TTIImpl->isLSRChainVarIncrementRegisterNeutral();
+}
+
 bool TargetTransformInfo::canMacroFuseCmp() const {
   return TTIImpl->canMacroFuseCmp();
 }

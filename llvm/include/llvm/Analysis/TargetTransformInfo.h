@@ -766,6 +766,13 @@ public:
   /// \returns true if LSR should not optimize a chain that includes \p I.
   bool isProfitableLSRChainElement(Instruction *I) const;
 
+  /// \returns true if a loop-invariant, non-constant increment in an IV chain
+  /// costs LSR no register: without the chain, the user at that distance from
+  /// the head needs an invariant offset or an induction variable of its own,
+  /// and the increment takes its place. LSR then charges a chain only for its
+  /// own register and credits each reused increment.
+  bool isLSRChainVarIncrementRegisterNeutral() const;
+
   /// Return true if the target can fuse a compare and branch.
   /// Loop-strength-reduction (LSR) uses that knowledge to adjust its cost
   /// calculation for the instructions in a loop.
@@ -1990,6 +1997,7 @@ public:
   virtual bool isNumRegsMajorCostOfLSR() = 0;
   virtual bool shouldDropLSRSolutionIfLessProfitable() const = 0;
   virtual bool isProfitableLSRChainElement(Instruction *I) = 0;
+  virtual bool isLSRChainVarIncrementRegisterNeutral() const = 0;
   virtual bool canMacroFuseCmp() = 0;
   virtual bool canSaveCmp(Loop *L, BranchInst **BI, ScalarEvolution *SE,
                           LoopInfo *LI, DominatorTree *DT, AssumptionCache *AC,
@@ -2522,6 +2530,9 @@ public:
   }
   bool isProfitableLSRChainElement(Instruction *I) override {
     return Impl.isProfitableLSRChainElement(I);
+  }
+  bool isLSRChainVarIncrementRegisterNeutral() const override {
+    return Impl.isLSRChainVarIncrementRegisterNeutral();
   }
   bool canMacroFuseCmp() override { return Impl.canMacroFuseCmp(); }
   bool canSaveCmp(Loop *L, BranchInst **BI, ScalarEvolution *SE, LoopInfo *LI,

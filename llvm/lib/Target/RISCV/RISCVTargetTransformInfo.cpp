@@ -8,6 +8,7 @@
 
 #include "RISCVTargetTransformInfo.h"
 #include "MCTargetDesc/RISCVMatInt.h"
+#include "RISCV.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/CodeGen/BasicTTIImpl.h"
@@ -29,6 +30,16 @@ static cl::opt<unsigned> RVVRegisterWidthLMUL(
         "The LMUL to use for getRegisterBitWidth queries. Affects LMUL used "
         "by autovectorized code. Fractional LMULs are not supported."),
     cl::init(2), cl::Hidden);
+
+// With register windows a value beyond window 0 costs a window operation at
+// its uses, so LSR's IV chains should be priced by the registers they really
+// save: a variable increment takes the place of the invariant offset its user
+// would hold without the chain, so only reuses of an increment save one.
+static cl::opt<bool> VortexLSRChainReuse(
+    "riscv-vortex-lsr-chain-reuse", cl::Hidden, cl::init(false),
+    cl::desc("Vortex: with register windows, do not charge LSR's IV chains a "
+             "register for each variable increment, which replaces the "
+             "invariant offset of its user"));
 
 static cl::opt<unsigned> SLPMaxVF(
     "riscv-v-slp-max-vf",
@@ -2470,6 +2481,10 @@ RISCVTTIImpl::getPreferredAddressingMode(const Loop *L,
     return TTI::AMK_PostIndexed;
 
   return BasicTTIImplBase::getPreferredAddressingMode(L, SE);
+}
+
+bool RISCVTTIImpl::isLSRChainVarIncrementRegisterNeutral() const {
+  return VortexLSRChainReuse && RISCV::getVortexMaxRegs(*ST) > 32;
 }
 
 bool RISCVTTIImpl::isLSRCostLess(const TargetTransformInfo::LSRCost &C1,

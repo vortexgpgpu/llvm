@@ -263,6 +263,8 @@ public:
 
   bool isProfitableLSRChainElement(Instruction *I) const { return false; }
 
+  bool isLSRChainVarIncrementRegisterNeutral() const { return false; }
+
   bool canMacroFuseCmp() const { return false; }
 
   bool canSaveCmp(Loop *L, BranchInst **BI, ScalarEvolution *SE, LoopInfo *LI,
