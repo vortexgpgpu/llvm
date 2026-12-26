@@ -169,6 +169,16 @@ let TargetPrefix = "riscv" in {
                               [llvm_anyvector_ty, llvm_anyvector_ty,
                                llvm_i32_ty],
                               [IntrWriteMem, ImmArg<ArgIndex<2>>]>;
+  // vx_flw.d/.q and vx_fsw.d/.q: 2 or 4 consecutive words at the pointer
+  // (4-byte aligned) to or from a register group.
+  def int_riscv_vx_flw_wide
+      : DefaultAttrsIntrinsic<[llvm_anyvector_ty], [llvm_ptr_ty],
+                              [IntrReadMem, IntrArgMemOnly,
+                               NoCapture<ArgIndex<0>>]>;
+  def int_riscv_vx_fsw_wide
+      : DefaultAttrsIntrinsic<[], [llvm_anyvector_ty, llvm_ptr_ty],
+                              [IntrWriteMem, IntrArgMemOnly,
+                               NoCapture<ArgIndex<1>>]>;
 
 } // TargetPrefix = "riscv"
 

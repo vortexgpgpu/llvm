@@ -1812,6 +1812,20 @@ bool RISCVTargetLowering::getTgtMemIntrinsic(IntrinsicInfo &Info,
   switch (Intrinsic) {
   default:
     return false;
+  case Intrinsic::riscv_vx_flw_wide:
+  case Intrinsic::riscv_vx_fsw_wide: {
+    // 2 or 4 consecutive words at the pointer, 4-byte aligned.
+    bool IsStore = Intrinsic == Intrinsic::riscv_vx_fsw_wide;
+    Type *VT = IsStore ? I.getArgOperand(0)->getType() : I.getType();
+    Info.opc = IsStore ? ISD::INTRINSIC_VOID : ISD::INTRINSIC_W_CHAIN;
+    Info.memVT = getValueType(DL, VT);
+    Info.ptrVal = I.getArgOperand(IsStore ? 1 : 0);
+    Info.offset = 0;
+    Info.align = Align(4);
+    Info.flags |=
+        IsStore ? MachineMemOperand::MOStore : MachineMemOperand::MOLoad;
+    return true;
+  }
   case Intrinsic::riscv_masked_atomicrmw_xchg_i32:
   case Intrinsic::riscv_masked_atomicrmw_add_i32:
   case Intrinsic::riscv_masked_atomicrmw_sub_i32:

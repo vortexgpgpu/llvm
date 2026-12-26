@@ -120,6 +120,21 @@ def : Pat<(riscv_vx_fsw (v2f32 GPRG2:$rs2),
 def : Pat<(riscv_vx_fsw (v4f32 GPRG4:$rs2),
                         (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12)),
           (VX_FSW_Q_INX GPRG4:$rs2, GPR:$rs1, simm12_lsb0000:$imm12)>;
+
+// The llvm.riscv.vx.flw.wide/fsw.wide intrinsics: x-register groups of XLen
+// lanes, which are legal whether or not the f32 vectors are.
+def : Pat<(v2i32 (int_riscv_vx_flw_wide
+                     (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12))),
+          (VX_FLW_D_INX GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(v4i32 (int_riscv_vx_flw_wide
+                     (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12))),
+          (VX_FLW_Q_INX GPR:$rs1, simm12_lsb0000:$imm12)>;
+def : Pat<(int_riscv_vx_fsw_wide (v2i32 GPRG2:$rs2),
+              (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12)),
+          (VX_FSW_D_INX GPRG2:$rs2, GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(int_riscv_vx_fsw_wide (v4i32 GPRG4:$rs2),
+              (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12)),
+          (VX_FSW_Q_INX GPRG4:$rs2, GPR:$rs1, simm12_lsb0000:$imm12)>;
 } // Predicates = [HasVendorXVortexLdstWide, HasStdExtZfinx, NoStdExtF, IsRV32]
 
 // Zfinx keeps an f32 vector in the GPR group class of the XLen vector of its
