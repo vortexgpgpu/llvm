@@ -20851,7 +20851,11 @@ EmitLoweredCascadedSelect(MachineInstr &First, MachineInstr &Second,
         .addReg(RISCV::X0)
         .addMBB(SinkMBB);
 
-    auto DestReg1 = F->getRegInfo().createVirtualRegister(&RISCV::GPRRegClass);
+    // The inner PHI carries the first select's value: it takes that
+    // select's register class (FPR32/FPR64, or GPRF32/GPRPair under
+    // Zfinx/Zdinx), not GPR.
+    Register DestReg1 = F->getRegInfo().createVirtualRegister(
+        F->getRegInfo().getRegClass(First.getOperand(0).getReg()));
     BuildMI(*SinkMBB1, SinkMBB1->begin(), DL, TII.get(RISCV::PHI), DestReg1)
         .addReg(Op1Reg4)
         .addMBB(FirstMBB)
