@@ -12,10 +12,10 @@
 // instruction, each field's window equals the block of the register encoded in
 // it. Field 0 names x0 only in window 0, so an x0 operand needs window 0.
 //
-// The window state is zero at function entry, calls, returns, traps and around
-// divergence (vx_split/vx_join/vx_pred/vx_tmc), and at inline asm. A
-// conditional branch also needs the rd window zero: branch relaxation, which
-// runs after this pass, may turn it into a branch over a `jal x0`.
+// The window state is zero at function entry, landing pads, calls, returns,
+// traps and around divergence (vx_split/vx_join/vx_pred/vx_tmc), and at inline
+// asm. A conditional branch also needs the rd window zero: branch relaxation,
+// which runs after this pass, may turn it into a branch over a `jal x0`.
 //
 // A second instance (CheckOnly) runs after that relaxation and replays the
 // windows, so an instruction inserted after placement without its windows is
@@ -509,8 +509,9 @@ static bool emitsCompressedMove(const MachineInstr &MI,
 }
 
 // Replays the windows of every reachable block from the state its predecessors
-// leave (window zero at the entry, unknown where they disagree) and fails on
-// an instruction whose operands are not in the windows it runs under.
+// leave (window zero at the entry and at a landing pad, unknown where they
+// disagree) and fails on an instruction whose operands are not in the windows
+// it runs under.
 // Placement marks each move that c.mv would read wrongly to keep its 32-bit
 // form; the CheckOnly instance fails on one that is not marked.
 void RISCVVortexRegWindow::checkPlacement(MachineFunction &MF) {
@@ -532,10 +533,10 @@ void RISCVVortexRegWindow::checkPlacement(MachineFunction &MF) {
   for (bool Changed = true; Changed;) {
     Changed = false;
     for (MachineBasicBlock *MBB : RPOT) {
-      unsigned E = (MBB == &MF.front()) ? 0u : Undef;
+      unsigned E = (MBB == &MF.front() || MBB->isEHPad()) ? 0u : Undef;
       for (MachineBasicBlock *Pred : MBB->predecessors()) {
         auto It = Exit.find(Pred);
-        if (It == Exit.end() || It->second == Undef)
+        if (MBB->isEHPad() || It == Exit.end() || It->second == Undef)
           continue;
         E = (E == Undef || E == It->second) ? It->second : NS;
       }

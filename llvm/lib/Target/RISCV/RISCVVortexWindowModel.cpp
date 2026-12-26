@@ -607,10 +607,12 @@ unsigned WindowModel::target(const FunctionPlan &FP,
 }
 
 // A block's entry is the merge of its predecessors' exits: zero at the
-// function entry, unknown where they disagree. A block with a single successor
-// prefers to end in the state its successor wants, so loop bodies close in the
-// state the loop header needs and the switch into that state lands in the
-// preheader.
+// function entry, unknown where they disagree. A landing pad starts in window
+// zero whatever its invoke block's exit: the unwinder enters it from the
+// personality routine, after a chain of returns, all in window zero. A block
+// with a single successor prefers to end in the state its successor wants, so
+// loop bodies close in the state the loop header needs and the switch into
+// that state lands in the preheader.
 FunctionPlan WindowModel::planFunction(
     MachineFunction &MF,
     const DenseMap<const MachineBasicBlock *, BlockReqs> &Reqs) const {
@@ -630,6 +632,8 @@ FunctionPlan WindowModel::planFunction(
   }
 
   auto mergePreds = [&](const MachineBasicBlock *MBB, bool Strict) {
+    if (MBB->isEHPad())
+      return 0u;
     unsigned M = (MBB == EntryMBB) ? 0u : Undef;
     for (auto *Pred : MBB->predecessors()) {
       unsigned E = FP.Exit.lookup(Pred);
