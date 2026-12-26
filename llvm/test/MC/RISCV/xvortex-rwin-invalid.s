@@ -2,7 +2,11 @@
 # RUN: not llvm-mc -triple=riscv32 -mattr=+xvortex < %s 2>&1 \
 # RUN:   | FileCheck %s --check-prefix=VX
 
-# Without XVortex there are only 32 x registers.
+# Without XVortex there are no window writes and only 32 x registers.
+# NOVX: :[[@LINE+1]]:1: error: instruction requires the following: 'XVortex' (Vortex ISA Extension){{$}}
+vx_rwin 1, 0, 0, 0
+# NOVX: :[[@LINE+1]]:1: error: instruction requires the following: 'XVortex' (Vortex ISA Extension){{$}}
+vx_rpfx 1, 0, 0, 0
 # NOVX: :[[@LINE+1]]:5: error: invalid operand for instruction
 add x40, x41, x42
 # NOVX: :[[@LINE+1]]:5: error: invalid operand for instruction

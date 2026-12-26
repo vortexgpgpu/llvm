@@ -65,6 +65,7 @@ def VX_ROP : RVInstR4<0, 1, RISCV_CUSTOM1, (outs), (ins GPR:$rs1, GPR:$rs2, GPR:
 
 // Register windows: sets the warp's window for the rd, rs1, rs2 and rs3 fields.
 // Each window sits in the low bits of its own field, rs3's in funct3.
+let Predicates = [HasVendorXVortex], DecoderNamespace = "XVortex" in {
 let hasSideEffects = 1, mayStore = 0, mayLoad = 0 in
 def VX_RWIN : RVInst<(outs), (ins uimm3:$wrd, uimm3:$wrs1, uimm3:$wrs2, uimm3:$wrs3),
                      "vx_rwin", "$wrd, $wrs1, $wrs2, $wrs3", [], InstFormatR>, Sched<[]> {
@@ -83,8 +84,8 @@ def VX_RWIN : RVInst<(outs), (ins uimm3:$wrd, uimm3:$wrs1, uimm3:$wrs2, uimm3:$w
   let Inst{6-0} = RISCV_CUSTOM2.Value;
 }
 
-// Study only: one-instruction prefix (funct7 2) with the same layout; fused
-// with the instruction after it, it models a 64-bit instruction.
+// One-shot prefix (funct7 2) with the same layout: the windows of the next
+// instruction only, after which the warp's windows apply again.
 let hasSideEffects = 1, mayStore = 0, mayLoad = 0 in
 def VX_RPFX : RVInst<(outs), (ins uimm3:$wrd, uimm3:$wrs1, uimm3:$wrs2, uimm3:$wrs3),
                      "vx_rpfx", "$wrd, $wrs1, $wrs2, $wrs3", [], InstFormatR>, Sched<[]> {
@@ -102,6 +103,7 @@ def VX_RPFX : RVInst<(outs), (ins uimm3:$wrd, uimm3:$wrs1, uimm3:$wrs2, uimm3:$w
   let Inst{9-7} = wrd;
   let Inst{6-0} = RISCV_CUSTOM2.Value;
 }
+} // Predicates = [HasVendorXVortex], DecoderNamespace = "XVortex"
 
 def VX_MOV : Pseudo<(outs GPR:$dst), (ins GPR:$src), [], "vx_mov", "$dst, $src"> {}
 
