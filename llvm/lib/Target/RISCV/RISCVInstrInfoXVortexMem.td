@@ -155,3 +155,78 @@ defm PseudoVX_FPRG2 : VXGroupSpill<FPRG2, 2>;
 defm PseudoVX_FPRG4 : VXGroupSpill<FPRG4, 4>;
 defm PseudoVX_FPRG8 : VXGroupSpill<FPRG8, 8>;
 }
+
+//===----------------------------------------------------------------------===//
+// Matrix loads and stores (custom-3)
+//===----------------------------------------------------------------------===//
+//
+//   vx_ldm fd, imm12(rs1)      I-type, funct3 0
+//   vx_stm fs2, imm12(rs1)     S-type, funct3 2
+//
+// move a warp's matrix fragment of NR = 4 or 8 registers from fd/fs2 on, in
+// the fragment register order of the warp MMA, between registers and the J =
+// 2 or 4 row groups whose lane addresses are the J registers from rs1 (a
+// multiple of J). imm12[2:0] is the fragment shape, imm12[11:3] a byte
+// offset. Each field names its whole group, so under register windows a group
+// is a run of consecutive registers of one window.
+//
+// The definitions with plain GPR operands are the assembler's. The
+// codegen-only ones take the groups as register tuples (GPRG2/4/8), so the
+// register allocator picks each group and the window passes see its window in
+// the tuple's encoding. They are selected for llvm.riscv.vx.ldm/stm.
+
+let Predicates = [HasVendorXVortex], DecoderNamespace = "XVortex" in {
+let hasSideEffects = 0, mayLoad = 1, mayStore = 0 in
+def VX_LDM : RVInstI<0b000, OPC_CUSTOM_3, (outs GPR:$rd),
+                     (ins GPRMem:$rs1, simm12:$imm12), "vx_ldm",
+                     "$rd, ${imm12}(${rs1})">,
+             Sched<[WriteLDW, ReadMemBase]>;
+let hasSideEffects = 0, mayLoad = 0, mayStore = 1 in
+def VX_STM : RVInstS<0b010, OPC_CUSTOM_3, (outs),
+                     (ins GPR:$rs2, GPRMem:$rs1, simm12:$imm12), "vx_stm",
+                     "$rs2, ${imm12}(${rs1})">,
+             Sched<[WriteSTW, ReadStoreData, ReadMemBase]>;
+} // Predicates = [HasVendorXVortex], DecoderNamespace = "XVortex"
+
+// vx_ldm is a macro-op of one load per fragment register, each reading its
+// row group's address register: the fragment may not overlap the addresses.
+let hasSideEffects = 0, mayLoad = 1, mayStore = 0, isCodeGenOnly = 1,
+    Constraints = "@earlyclobber $rd" in
+class VXLdmGroup<RegisterClass FragRC, RegisterClass AddrRC>
+    : RVInstI<0b000, OPC_CUSTOM_3, (outs FragRC:$rd),
+              (ins AddrRC:$rs1, simm12:$imm12), "vx_ldm",
+              "$rd, ${imm12}(${rs1})">,
+      Sched<[WriteLDW, ReadMemBase]>;
+
+let hasSideEffects = 0, mayLoad = 0, mayStore = 1, isCodeGenOnly = 1 in
+class VXStmGroup<RegisterClass FragRC, RegisterClass AddrRC>
+    : RVInstS<0b010, OPC_CUSTOM_3, (outs),
+              (ins FragRC:$rs2, AddrRC:$rs1, simm12:$imm12), "vx_stm",
+              "$rs2, ${imm12}(${rs1})">,
+      Sched<[WriteSTW, ReadStoreData, ReadMemBase]>;
+
+let Predicates = [HasVendorXVortex, IsRV32] in {
+// VX_LDM<NR>_J<J>: NR fragment registers, J address registers.
+def VX_LDM4_J2 : VXLdmGroup<GPRG4, GPRG2>;
+def VX_LDM4_J4 : VXLdmGroup<GPRG4, GPRG4>;
+def VX_LDM8_J2 : VXLdmGroup<GPRG8, GPRG2>;
+def VX_LDM8_J4 : VXLdmGroup<GPRG8, GPRG4>;
+def VX_STM4_J2 : VXStmGroup<GPRG4, GPRG2>;
+def VX_STM4_J4 : VXStmGroup<GPRG4, GPRG4>;
+def VX_STM8_J2 : VXStmGroup<GPRG8, GPRG2>;
+def VX_STM8_J4 : VXStmGroup<GPRG8, GPRG4>;
+
+multiclass VXLdmStmPat<ValueType FragVT, RegisterClass FragRC,
+                       ValueType AddrVT, RegisterClass AddrRC,
+                       Instruction Ldm, Instruction Stm> {
+  def : Pat<(FragVT (int_riscv_vx_ldm (AddrVT AddrRC:$rs1), timm:$imm)),
+            (Ldm AddrRC:$rs1, timm:$imm)>;
+  def : Pat<(int_riscv_vx_stm (FragVT FragRC:$rs2), (AddrVT AddrRC:$rs1),
+                              timm:$imm),
+            (Stm FragRC:$rs2, AddrRC:$rs1, timm:$imm)>;
+}
+defm : VXLdmStmPat<v4i32, GPRG4, v2i32, GPRG2, VX_LDM4_J2, VX_STM4_J2>;
+defm : VXLdmStmPat<v4i32, GPRG4, v4i32, GPRG4, VX_LDM4_J4, VX_STM4_J4>;
+defm : VXLdmStmPat<v8i32, GPRG8, v2i32, GPRG2, VX_LDM8_J2, VX_STM8_J2>;
+defm : VXLdmStmPat<v8i32, GPRG8, v4i32, GPRG4, VX_LDM8_J4, VX_STM8_J4>;
+} // Predicates = [HasVendorXVortex, IsRV32]

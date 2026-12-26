@@ -29,3 +29,23 @@ def tfu_sinpif : RISCVXVortexBuiltin<"float(float)", "xvortextfu">;
 def tfu_cospif : RISCVXVortexBuiltin<"float(float)", "xvortextfu">;
 def tfu_tanhf  : RISCVXVortexBuiltin<"float(float)", "xvortextfu">;
 } // Attributes = [NoThrow, Const]
+
+//===----------------------------------------------------------------------===//
+// XVortex register-group loads and stores (RV32). A group is a vector of
+// 32-bit lanes that the compiler keeps in one aligned register group.
+//===----------------------------------------------------------------------===//
+let Attributes = [NoThrow] in {
+// vx_ldm/vx_stm of a matrix fragment of 4 or 8 registers; _j2/_j4: the lane
+// addresses of its 2 or 4 row groups. The constant is the fragment shape ORed
+// with a byte offset.
+let Features = "xvortex,32bit" in {
+def ldm4_j2 : RISCVXVortexBuiltin<"_Vector<4, unsigned int>(_Vector<2, unsigned int>, _Constant int)">;
+def ldm4_j4 : RISCVXVortexBuiltin<"_Vector<4, unsigned int>(_Vector<4, unsigned int>, _Constant int)">;
+def ldm8_j2 : RISCVXVortexBuiltin<"_Vector<8, unsigned int>(_Vector<2, unsigned int>, _Constant int)">;
+def ldm8_j4 : RISCVXVortexBuiltin<"_Vector<8, unsigned int>(_Vector<4, unsigned int>, _Constant int)">;
+def stm4_j2 : RISCVXVortexBuiltin<"void(_Vector<4, unsigned int>, _Vector<2, unsigned int>, _Constant int)">;
+def stm4_j4 : RISCVXVortexBuiltin<"void(_Vector<4, unsigned int>, _Vector<4, unsigned int>, _Constant int)">;
+def stm8_j2 : RISCVXVortexBuiltin<"void(_Vector<8, unsigned int>, _Vector<2, unsigned int>, _Constant int)">;
+def stm8_j4 : RISCVXVortexBuiltin<"void(_Vector<8, unsigned int>, _Vector<4, unsigned int>, _Constant int)">;
+} // Features = "xvortex,32bit"
+} // Attributes = [NoThrow]

@@ -23486,6 +23486,22 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
     ID = Intrinsic::riscv_vx_tfu_tanh;
     break;
 
+  // XVortex matrix loads and stores on register groups
+  case RISCV::BI__builtin_riscv_vx_ldm4_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm4_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm8_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm8_j4:
+    ID = Intrinsic::riscv_vx_ldm;
+    IntrinsicTypes = {ResultType, Ops[0]->getType()};
+    break;
+  case RISCV::BI__builtin_riscv_vx_stm4_j2:
+  case RISCV::BI__builtin_riscv_vx_stm4_j4:
+  case RISCV::BI__builtin_riscv_vx_stm8_j2:
+  case RISCV::BI__builtin_riscv_vx_stm8_j4:
+    ID = Intrinsic::riscv_vx_stm;
+    IntrinsicTypes = {Ops[0]->getType(), Ops[1]->getType()};
+    break;
+
     // Vector builtins are handled from here.
 #include "clang/Basic/riscv_vector_builtin_cg.inc"
 

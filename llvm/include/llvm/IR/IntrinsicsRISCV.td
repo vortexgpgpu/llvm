@@ -153,6 +153,23 @@ let TargetPrefix = "riscv" in {
   def int_riscv_vx_tfu_cospi : VortexTFUIntrinsic;
   def int_riscv_vx_tfu_tanh  : VortexTFUIntrinsic;
 
+  // Register-group loads and stores. The groups are vectors of XLen lanes
+  // that the backend keeps in register tuples of any register window.
+  //
+  // vx_ldm/vx_stm: a matrix fragment (<4|8 x ixlen>) from or to the row
+  // groups whose lane addresses are the lanes of the address vector (<2|4 x
+  // ixlen>); the immediate is the fragment shape ORed with a byte offset. The
+  // footprint depends on the shape, so they may read or write any memory.
+  def int_riscv_vx_ldm
+      : DefaultAttrsIntrinsic<[llvm_anyvector_ty],
+                              [llvm_anyvector_ty, llvm_i32_ty],
+                              [IntrReadMem, ImmArg<ArgIndex<1>>]>;
+  def int_riscv_vx_stm
+      : DefaultAttrsIntrinsic<[],
+                              [llvm_anyvector_ty, llvm_anyvector_ty,
+                               llvm_i32_ty],
+                              [IntrWriteMem, ImmArg<ArgIndex<2>>]>;
+
 } // TargetPrefix = "riscv"
 
 //===----------------------------------------------------------------------===//
