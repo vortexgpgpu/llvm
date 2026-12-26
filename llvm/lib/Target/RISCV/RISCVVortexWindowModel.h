@@ -212,6 +212,12 @@ public:
   /// The same for the registers the operands name, in final code.
   Req requirement(const MachineInstr &MI);
 
+  /// Instructions the COPY MI becomes with its operands in the registers
+  /// RegOf gives: none between a register and itself, else one move per
+  /// register of the value (a register group is one per register; both sides
+  /// must be the same size).
+  unsigned copyMoves(const MachineInstr &MI, RegOfFn RegOf) const;
+
   /// Lets a commutable instruction whose commutable operands sit in different
   /// windows also run with those two fields' windows swapped.
   void addCommutation(const MachineInstr &MI, Req &R);
@@ -293,6 +299,10 @@ private:
               SizeOfFn SizeOf) const;
   /// A pseudo's requirement before the rewrite (see ReqMode::Estimate).
   Req pseudoEstimate(const MachineInstr &MI, RegOfFn RegOf) const;
+  /// The requirement of a register group's spill or reload pseudo before the rewrite: that of the scalar accesses
+  /// it becomes, one per register. std::nullopt for any other instruction.
+  std::optional<Req> groupSpillEstimate(const MachineInstr &MI,
+                                        RegOfFn RegOf) const;
 
   const RISCVInstrInfo *TII;
   const TargetRegisterInfo *TRI;

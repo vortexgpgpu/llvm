@@ -152,20 +152,63 @@ std::optional<unsigned> WindowModel::windowOf(MCRegister Reg) const {
   return Win;
 }
 
+unsigned WindowModel::copyMoves(const MachineInstr &MI, RegOfFn RegOf) const {
+  assert(MI.isCopy() && "not a copy");
+  MCRegister Dst = RegOf(MI.getOperand(0)), Src = RegOf(MI.getOperand(1));
+  if (!Dst || !Src || TRI->getEncodingValue(Dst) == TRI->getEncodingValue(Src))
+    return 0;
+  // RegOf resolves sub-register indices, so both sides name registers of the
+  // same size; count the smaller side so a malformed copy is never priced as
+  // a whole group.
+  auto NumUnits = [&](MCRegister Reg) -> unsigned {
+    auto Units = TRI->regunits(Reg);
+    return std::distance(Units.begin(), Units.end());
+  };
+  unsigned DstUnits = NumUnits(Dst), SrcUnits = NumUnits(Src);
+  assert(DstUnits == SrcUnits && "copy between registers of different sizes");
+  return std::max(1u, std::min(DstUnits, SrcUnits));
+}
+
+// The spill or reload pseudo's operands are those of its scalar accesses: the
+// group (the data, rs2 of a store or rd of a load), the base (rs1: a frame
+// index, which frame lowering makes sp or the frame pointer), the offset.
+std::optional<Req> WindowModel::groupSpillEstimate(const MachineInstr &MI,
+                                                   RegOfFn RegOf) const {
+  std::optional<RISCV::VXGroupSpillInfo> Info = RISCV::getVXGroupSpillInfo(
+      MI.getOpcode(), MI.getMF()->getSubtarget<RISCVSubtarget>().is64Bit());
+  if (!Info)
+    return std::nullopt;
+  Req R;
+  const MachineOperand &Data = MI.getOperand(0), &Base = MI.getOperand(1);
+  if (MCRegister Reg = Data.isReg() ? RegOf(Data) : MCRegister()) {
+    std::optional<unsigned> Win = windowOf(Reg);
+    if (!Win) {
+      R.Illegal = true;
+      return R;
+    }
+    R.W[Info->IsLoad ? 0 : 2] = *Win;
+  }
+  if (Base.isFI())
+    R.W[1] = 0;
+  else if (MCRegister Reg = Base.isReg() ? RegOf(Base) : MCRegister())
+    R.W[1] = TRI->getEncodingValue(Reg) >> 5;
+  return R;
+}
+
 Req WindowModel::pseudoEstimate(const MachineInstr &MI, RegOfFn RegOf) const {
   Req R;
   auto Win = [&](MCRegister Reg) {
     return int8_t(TRI->getEncodingValue(Reg) >> 5);
   };
   if (MI.isCopy()) {
-    MCRegister Dst = RegOf(MI.getOperand(0)), Src = RegOf(MI.getOperand(1));
-    if (Dst && Src &&
-        TRI->getEncodingValue(Dst) != TRI->getEncodingValue(Src)) {
-      R.W[0] = Win(Dst);
-      R.W[1] = Win(Src);
+    if (copyMoves(MI, RegOf)) {
+      R.W[0] = Win(RegOf(MI.getOperand(0)));
+      R.W[1] = Win(RegOf(MI.getOperand(1)));
     }
     return R;
   }
+  if (std::optional<Req> Spill = groupSpillEstimate(MI, RegOf))
+    return *Spill;
   unsigned NextUse = 1;
   for (const MachineOperand &MO : MI.explicit_operands()) {
     if (!MO.isReg() || !MO.getReg())

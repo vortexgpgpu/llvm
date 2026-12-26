@@ -32,6 +32,12 @@
 // reassignment see do not change; the bank reassignment runs after this pass
 // and moves values only within their window.
 //
+// A register group (a tuple of consecutive registers that one field names by
+// its first) is one value on several registers. It moves whole: into an
+// aligned tuple of its class in another window, so it never crosses a window
+// boundary, and an exchange of registers becomes an exchange of two aligned
+// blocks that hold the groups whole.
+//
 // Candidates are ranked by how many times the fields' windows change from one
 // instruction to the next, which is cheap, and the best are priced with the
 // dynamic program on the stretches of code they touch, in each block from the
@@ -51,6 +57,7 @@
 #include "RISCVVortexAssignment.h"
 #include "RISCVVortexWindowModel.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/LiveIntervals.h"
 #include "llvm/CodeGen/LiveRegMatrix.h"
@@ -125,12 +132,13 @@ using MoveList = SmallVector<std::pair<Register, MCRegister>, 8>;
 /// A candidate move, before it is checked against the current assignment.
 struct Candidate {
   enum KindTy {
-    Exchange, // every value on register A takes B and every value on B, A
+    Exchange, // the values on the Size registers from A and from B swap
     Value,    // Values[0] moves to window A
     Group,    // the values of Values move to window A
   } Kind = Exchange;
   SmallVector<Register, 8> Values;
-  unsigned A = 0, B = 0; // registers (Exchange) or window (A)
+  unsigned A = 0, B = 0; // first registers (Exchange) or window (A)
+  unsigned Size = 1;     // registers of each exchanged block (Exchange)
   double Rank = 0;       // change in window transitions and copies
 };
 
@@ -195,8 +203,10 @@ private:
   unsigned usedWindows() const;
   void collect();
   MCRegister regFor(Register VirtReg, unsigned Enc);
+  unsigned numRegs(MCRegister PhysReg) const;
   bool isMovable(Register VirtReg) const;
   bool canMoveTo(Register VirtReg, MCRegister PhysReg) const;
+  MCRegister shifted(Register VirtReg, int Delta);
 
   unsigned mismatches(unsigned I, unsigned J,
                       const DenseMap<unsigned, Req> &New) const;
@@ -204,7 +214,8 @@ private:
               VortexAssignment::Moves M);
   double refresh();
 
-  bool exchange(unsigned A, unsigned B, MoveList &Out);
+  bool exchange(unsigned A, unsigned B, unsigned Size, MoveList &Out);
+  void addBlockCandidates(std::vector<Candidate> &Out);
   bool moveToWindow(Register VirtReg, unsigned Win, MoveList &Out);
   bool moveGroup(ArrayRef<Register> Group, unsigned Win, MoveList &Out);
   void addGroupCandidates(std::vector<Candidate> &Out);
@@ -280,16 +291,16 @@ Req RISCVVortexWindowRecolor::requirementOf(unsigned I,
   return R;
 }
 
-// A copy between two registers is an instruction; between one register and
-// itself the rewrite deletes it.
+// A copy between two registers is an instruction (one per register of a
+// group, see WindowModel::copyMoves); between one register and itself the
+// rewrite deletes it.
 unsigned RISCVVortexWindowRecolor::copyCost(unsigned I,
                                             VortexAssignment::Moves M) const {
   const MachineInstr &MI = *Insts[I];
   if (!MI.isCopy())
     return 0;
-  MCRegister Dst = regOf(MI.getOperand(0), M);
-  MCRegister Src = regOf(MI.getOperand(1), M);
-  return Dst && Src && encodingOf(Dst) != encodingOf(Src);
+  return Model->copyMoves(MI,
+                          [&](const MachineOperand &MO) { return regOf(MO, M); });
 }
 
 // The highest window any operand's register is in, plus one: a move never
@@ -365,22 +376,43 @@ MCRegister RISCVVortexWindowRecolor::regFor(Register VirtReg, unsigned Enc) {
   return Enc < It->second.size() ? MCRegister(It->second[Enc]) : MCRegister();
 }
 
-// A value on one register unit (not a register group) can move alone.
+// The registers PhysReg covers: one for a register, the size of a group.
+unsigned RISCVVortexWindowRecolor::numRegs(MCRegister PhysReg) const {
+  auto Units = TRI->regunits(PhysReg);
+  return std::distance(Units.begin(), Units.end());
+}
+
+// A value on one register unit can move alone, and so can a register group
+// within one window, as a whole.
 bool RISCVVortexWindowRecolor::isMovable(Register VirtReg) const {
   MCRegister Phys = Asg.physOf(VirtReg);
   if (!Phys || !LIS->hasInterval(VirtReg))
     return false;
-  auto Units = TRI->regunits(Phys);
-  return std::distance(Units.begin(), Units.end()) == 1;
+  return numRegs(Phys) == 1 ||
+         (Model && Model->windowOf(Phys).has_value());
+}
+
+// The register of VirtReg's class Delta encodings away from its own, keeping
+// its alignment (a class holds only aligned groups); none if VirtReg cannot
+// move or the class has no such register.
+MCRegister RISCVVortexWindowRecolor::shifted(Register VirtReg, int Delta) {
+  if (!isMovable(VirtReg))
+    return MCRegister();
+  int Enc = int(encodingOf(Asg.physOf(VirtReg))) + Delta;
+  return Enc < 0 ? MCRegister() : regFor(VirtReg, unsigned(Enc));
 }
 
 // Register masks, fixed registers and the callee-saved registers nothing uses
-// yet keep a value out of a register; other values are checked by the
-// caller.
+// yet (any of a group's) keep a value out of a register; other values are
+// checked by the caller.
 bool RISCVVortexWindowRecolor::canMoveTo(Register VirtReg,
                                          MCRegister PhysReg) const {
-  return PhysReg && !Asg.isUnusedCSR(PhysReg) &&
-         !Asg.fixedInterference(LIS->getInterval(VirtReg), PhysReg);
+  if (!PhysReg || Asg.isUnusedCSR(PhysReg))
+    return false;
+  for (MCPhysReg Sub : TRI->subregs(PhysReg))
+    if (Asg.isUnusedCSR(Sub))
+      return false;
+  return !Asg.fixedInterference(LIS->getInterval(VirtReg), PhysReg);
 }
 
 // Fields that instructions I and J both need, in different windows.
@@ -453,21 +485,33 @@ double RISCVVortexWindowRecolor::refresh() {
   return Total;
 }
 
-// Every value on A takes B and every value on B takes A.
-bool RISCVVortexWindowRecolor::exchange(unsigned A, unsigned B, MoveList &Out) {
+// The values on the Size registers from A and those from B swap blocks, each
+// keeping its place in the block: every value must lie whole in its block,
+// so that no other value's interference changes (with Size 1: every value on
+// A takes B and every value on B takes A).
+bool RISCVVortexWindowRecolor::exchange(unsigned A, unsigned B, unsigned Size,
+                                        MoveList &Out) {
   for (auto [From, To] : {std::pair(A, B), std::pair(B, A)})
-    for (Register VirtReg : Asg.valuesOn(EncReg[From])) {
-      MCRegister Phys = isMovable(VirtReg) ? regFor(VirtReg, To) : MCRegister();
-      if (!canMoveTo(VirtReg, Phys))
-        return false;
-      Out.push_back({VirtReg, Phys});
-    }
+    for (unsigned K = 0; K < Size; ++K)
+      for (Register VirtReg : Asg.valuesOn(EncReg[From + K])) {
+        if (any_of(Out, [&](const auto &M) { return M.first == VirtReg; }))
+          continue;
+        MCRegister Cur = Asg.physOf(VirtReg);
+        unsigned Enc = encodingOf(Cur);
+        if (Enc < From || Enc + numRegs(Cur) > From + Size)
+          return false;
+        MCRegister Phys = shifted(VirtReg, int(To) - int(From));
+        if (!canMoveTo(VirtReg, Phys))
+          return false;
+        Out.push_back({VirtReg, Phys});
+      }
   return !Out.empty();
 }
 
-// VirtReg goes to a register of window Win in its own bank: one that is free
-// over its live range, or else one whose single value there can take
-// VirtReg's register in exchange.
+// VirtReg goes to a register of window Win in its own bank (a group: a group
+// of its class whose first register is): one that is free over its live
+// range, or else one whose single value there can take VirtReg's place in
+// exchange.
 bool RISCVVortexWindowRecolor::moveToWindow(Register VirtReg, unsigned Win,
                                             MoveList &Out) {
   if (!isMovable(VirtReg))
@@ -483,11 +527,13 @@ bool RISCVVortexWindowRecolor::moveToWindow(Register VirtReg, unsigned Win,
       continue;
     // A free register is taken at once; the first exchange found is kept
     // while a free one is looked for.
+    // the displaced value moves by the same distance the other way, so a
+    // group keeps its alignment and a register takes VirtReg's
     std::optional<VortexAssignment::Exchange> X =
         Asg.exchangeFor(LI, Phys, [&](Register Other) -> MCRegister {
-          if (!Out.empty() || !isMovable(Other))
+          if (!Out.empty())
             return MCRegister();
-          MCRegister Back = regFor(Other, CurEnc);
+          MCRegister Back = shifted(Other, int(CurEnc) - int(Enc));
           return canMoveTo(Other, Back) ? Back : MCRegister();
         });
     if (!X)
@@ -529,7 +575,7 @@ bool RISCVVortexWindowRecolor::materialize(const Candidate &C, MoveList &Out) {
   Out.clear();
   switch (C.Kind) {
   case Candidate::Exchange:
-    return exchange(C.A, C.B, Out);
+    return exchange(C.A, C.B, C.Size, Out);
   case Candidate::Value:
     return moveToWindow(C.Values[0], C.A, Out);
   case Candidate::Group:
@@ -633,6 +679,15 @@ bool RISCVVortexWindowRecolor::tryMove(const Candidate &C, MoveList &Undo) {
   PricedMove P;
   if (!materialize(C, P.M) || !price(P) || !(P.Delta < -MinGain))
     return false;
+  LLVM_DEBUG({
+    static const char *const Kinds[] = {"exchange", "value", "group"};
+    dbgs() << "Recolor " << Kinds[C.Kind];
+    if (C.Kind == Candidate::Exchange)
+      dbgs() << " of " << C.Size << " from " << C.A << " and " << C.B;
+    else
+      dbgs() << " to window " << C.A;
+    dbgs() << '\n';
+  });
   commit(P, Undo);
   return true;
 }
@@ -656,6 +711,7 @@ void RISCVVortexWindowRecolor::addCandidates(std::vector<Candidate> &Out) {
         Out.push_back(C);
     }
   }
+  addBlockCandidates(Out);
   for (auto &[VirtReg, Users] : RegInsts) {
     if (!isMovable(VirtReg))
       continue;
@@ -669,6 +725,33 @@ void RISCVVortexWindowRecolor::addCandidates(std::vector<Candidate> &Out) {
       C.A = Win;
       if (rank(C) && C.Rank < 0)
         Out.push_back(C);
+    }
+  }
+}
+
+// Every exchange of the block a movable group fills with a block of its size in another window, starting in the group's
+// bank, that lowers the window changes: the exchange of two registers cannot
+// move a group. A block that holds values not whole in it, or whose group the
+// class does not have at the other place, does not materialize.
+void RISCVVortexWindowRecolor::addBlockCandidates(std::vector<Candidate> &Out) {
+  SmallSet<std::tuple<unsigned, unsigned, unsigned>, 32> Seen;
+  for (auto &[VirtReg, Users] : RegInsts) {
+    MCRegister Phys = Asg.physOf(VirtReg);
+    if (!Phys || !isMovable(VirtReg) || numRegs(Phys) < 2)
+      continue;
+    const unsigned Size = numRegs(Phys), First = encodingOf(Phys);
+    for (unsigned Win = 0; Win < Model->numWindows(); ++Win) {
+      if (Win == First / 32)
+        continue;
+      for (unsigned B = Win * 32 + First % NumBanks; B + Size <= (Win + 1) * 32;
+           B += NumBanks) {
+        Candidate C;
+        C.A = std::min(First, B);
+        C.B = std::max(First, B);
+        C.Size = Size;
+        if (Seen.insert({C.A, C.B, Size}).second && rank(C) && C.Rank < 0)
+          Out.push_back(C);
+      }
     }
   }
 }

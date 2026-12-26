@@ -59,7 +59,6 @@ define void @move8(<4 x i32> %src, <4 x i32> %dst) {
 ; W0-NEXT:    .cfi_def_cfa_offset 0
 ; W0-NEXT:    ret
 ;
-;
 ; TU-LABEL: move8:
 ; TU:       # %bb.0:
 ; TU-NEXT:    lw a5, 12(a0)
@@ -88,7 +87,6 @@ define i32 @lane3(<2 x i32> %src) {
 ; W0-NEXT:    mv a0, a5
 ; W0-NEXT:    ret
 ;
-;
 ; TU-LABEL: lane3:
 ; TU:       # %bb.0:
 ; TU-NEXT:    vx_ldm a2, 1(a0)
@@ -115,7 +113,6 @@ define <4 x i32> @addr_dies(<4 x i32> %src) {
 ; W0-NEXT:    sw t5, 8(a0)
 ; W0-NEXT:    sw t6, 12(a0)
 ; W0-NEXT:    ret
-;
 ;
 ; TU-LABEL: addr_dies:
 ; TU:       # %bb.0:
@@ -228,7 +225,6 @@ define void @high(<4 x i32> %src, <4 x i32> %dst) {
 ; W0-NEXT:    .cfi_def_cfa_offset 0
 ; W0-NEXT:    ret
 ;
-;
 ; TU-LABEL: high:
 ; TU:       # %bb.0:
 ; TU-NEXT:    addi sp, sp, -48
@@ -259,16 +255,16 @@ define void @high(<4 x i32> %src, <4 x i32> %dst) {
 ; TU-NEXT:    .cfi_offset s10, -44
 ; TU-NEXT:    .cfi_offset s11, -48
 ; TU-NEXT:    lw x35, 12(a1)
+; TU-NEXT:    lw x39, 12(a0)
 ; TU-NEXT:    lw x34, 8(a1)
+; TU-NEXT:    lw x38, 8(a0)
 ; TU-NEXT:    lw x33, 4(a1)
+; TU-NEXT:    lw x37, 4(a0)
 ; TU-NEXT:    lw x32, 0(a1)
+; TU-NEXT:    lw x36, 0(a0)
+; TU-NEXT:    vx_rpfx 1, 1, 0, 0
+; TU-NEXT:    vx_ldm x40, 4(x36)
 ; TU-NEXT:    vx_rwin 0, 0, 0, 0
-; TU-NEXT:    lw a5, 12(a0)
-; TU-NEXT:    lw a4, 8(a0)
-; TU-NEXT:    lw a3, 4(a0)
-; TU-NEXT:    lw a2, 0(a0)
-; TU-NEXT:    vx_rpfx 1, 0, 0, 0
-; TU-NEXT:    vx_ldm x40, 4(a2)
 ; TU-NEXT:    #APP
 ; TU-NEXT:    #NO_APP
 ; TU-NEXT:    vx_rpfx 0, 1, 1, 0
