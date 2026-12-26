@@ -496,32 +496,16 @@ def GPRF16C : RISCVRegisterClass<[f16], 16, (add (sequence "X%u_H", 10, 15),
 def GPRF16NoX0 : RISCVRegisterClass<[f16], 16, (sub GPRF16, X0_H)>;
 def GPRF16LoNoX0 : RISCVRegisterClass<[f16], 16, (sub GPRF16NoX0, (sequence "X%u_H", 32, 255))>;
 
-// With register windows, FP values (Zfinx) fill the windowed registers from
-// x32 up, leaving x0..x31 to addresses and counters, so the operands of an FP
-// phase share windows.
-defvar GPRF32VortexOrder = (add (sequence "X%u_W", 32, 255),
-                                (sequence "X%u_W", 10, 17),
-                                (sequence "X%u_W", 5, 7),
-                                (sequence "X%u_W", 28, 31),
-                                (sequence "X%u_W", 8, 9),
-                                (sequence "X%u_W", 18, 27),
-                                (sequence "X%u_W", 0, 4));
 def GPRF32 : RISCVRegisterClass<[f32], 32, (add (sequence "X%u_W", 10, 17),
                                                 (sequence "X%u_W", 5, 7),
                                                 (sequence "X%u_W", 28, 31),
                                                 (sequence "X%u_W", 8, 9),
                                                 (sequence "X%u_W", 18, 27),
                                                 (sequence "X%u_W", 0, 4),
-                                                (sequence "X%u_W", 32, 255))> {
-  let AltOrders = [GPRF32VortexOrder];
-  let AltOrderSelect = [{ return RISCV::useVortexWindowHints(MF.getSubtarget()) ? 1 : 0; }];
-}
+                                                (sequence "X%u_W", 32, 255))>;
 def GPRF32C : RISCVRegisterClass<[f32], 32, (add (sequence "X%u_W", 10, 15),
                                                  (sequence "X%u_W", 8, 9))>;
-def GPRF32NoX0 : RISCVRegisterClass<[f32], 32, (sub GPRF32, X0_W)> {
-  let AltOrders = [(sub GPRF32VortexOrder, X0_W)];
-  let AltOrderSelect = [{ return RISCV::useVortexWindowHints(MF.getSubtarget()) ? 1 : 0; }];
-}
+def GPRF32NoX0 : RISCVRegisterClass<[f32], 32, (sub GPRF32, X0_W)>;
 def GPRF32LoNoX0 : RISCVRegisterClass<[f32], 32, (sub GPRF32NoX0, (sequence "X%u_W", 32, 255))>;
 
 //===----------------------------------------------------------------------===//

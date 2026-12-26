@@ -81,16 +81,6 @@ using namespace llvm::RISCVVortexWindows;
 STATISTIC(NumRwin, "Number of vx_rwin instructions inserted");
 STATISTIC(NumMoveKept, "Moves kept at 32 bits for the rs2 window");
 
-// The plain reorder is off by default: a vx_rwin or vx_rpfx fuses with the
-// next instruction in the fetched line, so fewer switches save little, while
-// reordering can pull apart the independent instructions that hide a
-// dependency chain's latency. The reorder with the latency rule
-// (-riscv-vortex-rwin-reorder-latency, on by default) only breaks the ties
-// among the instructions the scheduling model lets issue soonest.
-static cl::opt<bool> EnableReorder(
-    "riscv-vortex-rwin-reorder", cl::Hidden, cl::init(false),
-    cl::desc("Reorder independent instructions so consecutive ones share "
-             "register windows"));
 static cl::opt<bool> FetchParity(
     "riscv-vortex-rwin-parity", cl::Hidden, cl::init(true),
     cl::desc("Align functions to 8 bytes and place window writes where they "
@@ -99,8 +89,7 @@ static cl::opt<bool> ReorderLatency(
     "riscv-vortex-rwin-reorder-latency", cl::Hidden, cl::init(true),
     cl::desc("Reorder independent instructions so consecutive ones share "
              "register windows, choosing only among those the scheduling "
-             "model lets issue with the shortest stall (implies "
-             "-riscv-vortex-rwin-reorder)"));
+             "model lets issue with the shortest stall"));
 static cl::opt<unsigned> ReorderReach(
     "riscv-vortex-rwin-reorder-reach", cl::Hidden, cl::init(8),
     cl::desc("How far ahead of the earliest unscheduled instruction the "
@@ -268,8 +257,7 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
       for (unsigned K = 0; K < Ready.size(); ++K) {
         if (ReorderReach && Ready[K] > First + ReorderReach)
           continue;
-        unsigned Stall =
-            ReorderLatency ? std::max(ReadyCycle(Ready[K]), Cycle) - Cycle : 0;
+        unsigned Stall = std::max(ReadyCycle(Ready[K]), Cycle) - Cycle;
         const Req &Q = R[Ready[K]];
         bool Fits = true;
         for (unsigned F = 0; F < NumFields; ++F)
@@ -326,44 +314,12 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
   Model = std::make_unique<WindowModel>(MF, MaxRegs / 32);
 
   if (CheckOnly) {
-    // The study modes leave the sticky windows zero and are not replayed.
-    if (RISCV::getVortexRwinMode() == 0)
-      checkPlacement(MF);
+    checkPlacement(MF);
     Model.reset();
     return false;
   }
 
-  // Study modes modelling 64-bit encodings: a one-instruction prefix carries
-  // the windows of the instruction after it (mode 1: only where needed; mode
-  // 2: on every instruction), and the sticky windows stay zero.
-  if (unsigned Mode = RISCV::getVortexRwinMode()) {
-    bool Modified = false;
-    for (auto &MBB : MF) {
-      for (auto &MI : make_early_inc_range(MBB)) {
-        if (MI.isMetaInstruction() || MI.getOpcode() == RISCV::VX_RPFX)
-          continue;
-        // nothing may split a block's terminators (a later jump has no
-        // register operand to window)
-        if (MI.isTerminator() && MI.getIterator() != MBB.getFirstTerminator())
-          continue;
-        Req R = Model->requirement(MI);
-        bool Needed = false;
-        for (auto W : R.W)
-          Needed |= W > 0;
-        if (!Needed && Mode == 1)
-          continue;
-        auto B = BuildMI(MBB, MI, MI.getDebugLoc(), TII->get(RISCV::VX_RPFX));
-        for (auto W : R.W)
-          B.addImm(W > 0 ? W : 0);
-        ++NumRwin;
-        Modified = true;
-      }
-    }
-    Model.reset();
-    return Modified;
-  }
-
-  if (EnableReorder || ReorderLatency) {
+  if (ReorderLatency) {
     WindowDAG DAG(MF);
     for (auto &MBB : MF)
       reorderBlock(MBB, DAG);

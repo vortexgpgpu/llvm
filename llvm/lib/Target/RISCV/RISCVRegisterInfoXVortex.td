@@ -270,14 +270,7 @@ def GPRTuples32 : RegisterTuples<VortexTupleLanes<32>.Idx,
 // own (as the AMDGPU tuple classes): their units are GPR units, and sets
 // synthesized from them would move the GPR pressure limits the schedulers use.
 //
-// A group class lists window 0 first, then x32 up, as GPR and GPRF32 do. With
-// the window hints, GPRF32 puts FP values in the windows above x31 first, and
-// the groups follow them there, so a group and the FP values its lanes meet
-// share windows.
-class VortexTupleOrder<dag Lo, dag Hi> {
-  list<dag> Alt = [(add Hi, Lo)];
-  code Select = [{ return RISCV::useVortexWindowHints(MF.getSubtarget()) ? 1 : 0; }];
-}
+// A group class lists window 0 first, then x32 up, as GPR and GPRF32 do.
 
 // The group classes take the f32 vectors too, which Zfinx keeps in them (the
 // lanes are the registers' sub_32); the XLen vector comes first, the type of
@@ -287,8 +280,6 @@ class VortexTupleOrder<dag Lo, dag Hi> {
 // Carries v2i32 on RV32 (2 × 32b) and v2i64 on RV64 (2 × 64b).
 let RegInfos = XLenPairRI in {
 def GPRG2 : RISCVRegisterClass<[XLenG2VT, v2f32], 64, (add GPRPair, GPRHiPairs)> {
-  let AltOrders = VortexTupleOrder<(add GPRPair), (add GPRHiPairs)>.Alt;
-  let AltOrderSelect = VortexTupleOrder<(add GPRPair), (add GPRHiPairs)>.Select;
   let GeneratePressureSet = 0;
 }
 // Window 0 only: inline-asm operands, which run in window 0.
@@ -310,8 +301,6 @@ defvar GPRLoQuads = (add
 // Allocation order: caller-save groups first, then callee-save.
 let RegInfos = XLenG4RI in {
 def GPRG4 : RISCVRegisterClass<[XLenG4VT, v4f32], 128, (add GPRLoQuads, GPRHiQuads)> {
-  let AltOrders = VortexTupleOrder<GPRLoQuads, (add GPRHiQuads)>.Alt;
-  let AltOrderSelect = VortexTupleOrder<GPRLoQuads, (add GPRHiQuads)>.Select;
   let GeneratePressureSet = 0;
 }
 def GPRG4Lo : RISCVRegisterClass<[XLenG4VT, v4f32], 128, GPRLoQuads>;
@@ -329,14 +318,10 @@ defvar GPRLoOcts = (add
 // name a group at any even register of a window (a TCU fragment).
 let RegInfos = XLenG8RI in {
 def GPRG8 : RISCVRegisterClass<[XLenG8VT, v8f32], 256, (add GPRLoOcts, GPRHiOctsAligned)> {
-  let AltOrders = VortexTupleOrder<GPRLoOcts, GPRHiOctsAligned>.Alt;
-  let AltOrderSelect = VortexTupleOrder<GPRLoOcts, GPRHiOctsAligned>.Select;
   let GeneratePressureSet = 0;
 }
 def GPRG8Lo : RISCVRegisterClass<[XLenG8VT, v8f32], 256, GPRLoOcts>;
 def GPRG8A2 : RISCVRegisterClass<[XLenG8VT, v8f32], 256, (add GPRLoOcts, GPRHiOctsAll)> {
-  let AltOrders = VortexTupleOrder<GPRLoOcts, GPRHiOctsAll>.Alt;
-  let AltOrderSelect = VortexTupleOrder<GPRLoOcts, GPRHiOctsAll>.Select;
   let GeneratePressureSet = 0;
 }
 }

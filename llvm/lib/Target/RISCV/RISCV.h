@@ -134,9 +134,7 @@ unsigned getVortexMaxRegs();
 // Registers per thread code for STI may use: the option on an XVortex
 // subtarget, 32 on any other.
 unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
-// 0 = sticky windows; 1, 2 = per-instruction prefixes (64-bit models).
-unsigned getVortexRwinMode();
-// Allocation and scheduling heuristics that serve sticky windows.
+// Allocation and scheduling heuristics that serve register windows.
 bool useVortexWindowHeuristics(const MCSubtargetInfo &STI);
 // Whether F is a Vortex kernel entry (the "vortex-kernel" attribute or the
 // `vortex.kernel` annotation of the `__kernel` macro): the device runs it once
@@ -150,7 +148,6 @@ bool useVortexLaunchCounts();
 // either.
 std::optional<double> getVortexFunctionRuns(const Function &F);
 bool useVortexWindowSched(const MCSubtargetInfo &STI);
-bool useVortexWindowHints(const MCSubtargetInfo &STI);
 // A subtarget with register windows: vector values take the register tuples
 // (GPRG2/4/8) of every window; without windows integer vectors keep to
 // window 0 (GPRG*Lo) and Zfinx f32 vectors are scalarized.

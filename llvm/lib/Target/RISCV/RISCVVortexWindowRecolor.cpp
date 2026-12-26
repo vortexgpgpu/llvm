@@ -973,7 +973,7 @@ void RISCVVortexWindowRecolor::undo(const MoveList &Undo) {
 bool RISCVVortexWindowRecolor::runOnMachineFunction(MachineFunction &Fn) {
   const auto &ST = Fn.getSubtarget<RISCVSubtarget>();
   if (!EnableRecolor || skipFunction(Fn.getFunction()) ||
-      RISCV::getVortexMaxRegs(ST) <= 32 || RISCV::getVortexRwinMode() != 0)
+      RISCV::getVortexMaxRegs(ST) <= 32)
     return false;
 
   MF = &Fn;
