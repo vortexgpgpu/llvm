@@ -238,6 +238,39 @@ static DecodeStatus DecodeFPRG4RegisterClass(MCInst &Inst, uint32_t RegNo,
       Inst, RegNo, Decoder);
 }
 
+// XVortex aligned x-register groups (Zfinx wide accesses): the field names the
+// group's first register, a multiple of the group size.
+template <unsigned RCID, unsigned SubReg0, unsigned N>
+static DecodeStatus decodeGPRGroup(MCInst &Inst, uint32_t RegNo,
+                                   const MCDisassembler *Decoder) {
+  if (RegNo >= 32 || RegNo % N)
+    return MCDisassembler::Fail;
+
+  const RISCVDisassembler *Dis =
+      static_cast<const RISCVDisassembler *>(Decoder);
+  const MCRegisterInfo *RI = Dis->getContext().getRegisterInfo();
+  MCRegister Reg = RI->getMatchingSuperReg(RISCV::X0 + RegNo, SubReg0,
+                                           &RISCVMCRegisterClasses[RCID]);
+  if (!Reg)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createReg(Reg));
+  return MCDisassembler::Success;
+}
+
+static DecodeStatus DecodeGPRG2RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                             uint64_t Address,
+                                             const MCDisassembler *Decoder) {
+  return decodeGPRGroup<RISCV::GPRG2RegClassID, RISCV::sub_gpr_even, 2>(
+      Inst, RegNo, Decoder);
+}
+
+static DecodeStatus DecodeGPRG4RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                             uint64_t Address,
+                                             const MCDisassembler *Decoder) {
+  return decodeGPRGroup<RISCV::GPRG4RegClassID, RISCV::sub_gpr_g4_0, 4>(
+      Inst, RegNo, Decoder);
+}
+
 static DecodeStatus DecodeGPRPairRegisterClass(MCInst &Inst, uint32_t RegNo,
                                                uint64_t Address,
                                                const MCDisassembler *Decoder) {

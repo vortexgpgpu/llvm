@@ -23,11 +23,12 @@ vx_fsw.d ft1, 0(a0)
 vx_fsw.q fa0, 16(a0)
 # CHECK: :[[@LINE-1]]:10: error: invalid operand for instruction
 
-# The register is an FP register group.
+# The register is an FP register group (an x-register group is the Zfinx
+# form).
 vx_flw.q a0, 0(a1)
 # CHECK: :[[@LINE-1]]:10: error: invalid operand for instruction
 vx_fsw.d a0, 0(a1)
-# CHECK: :[[@LINE-1]]:10: error: invalid operand for instruction
+# CHECK: :[[@LINE-1]]:1: error: instruction requires the following: 'Zfinx' (Float in Integer), FP in x registers ('F' disabled)
 
 # The offset is a multiple of 8 (.d) or 16 (.q) in the signed 12-bit range.
 vx_flw.d ft0, 4(a0)

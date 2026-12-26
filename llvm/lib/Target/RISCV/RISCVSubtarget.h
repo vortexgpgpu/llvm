@@ -189,6 +189,12 @@ public:
     return hasVendorXVortexLdstWide() && !is64Bit() && hasStdExtF() &&
            !hasStdExtD() && !useRVVForFixedLengthVectors();
   }
+  // The Zfinx forms of the wide accesses, to aligned x-register groups (the
+  // v2f32 / v4f32 types live there with register windows).
+  bool hasVortexWideMemInX() const {
+    return hasVendorXVortexLdstWide() && !is64Bit() && hasStdExtZfinx() &&
+           !hasStdExtF();
+  }
   // Whether the compiler may merge scalar float accesses into the wide ones
   // (-riscv-vortex-wide-lsv).
   bool useVortexWideMerging() const;

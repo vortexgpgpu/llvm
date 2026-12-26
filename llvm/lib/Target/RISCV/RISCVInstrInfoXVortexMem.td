@@ -97,6 +97,31 @@ def NoStdExtF : Predicate<"!Subtarget->hasStdExtF()">,
                 AssemblerPredicate<(all_of (not FeatureStdExtF)),
                                    "FP in x registers ('F' disabled)">;
 
+// Zfinx: the same accesses to aligned x-register groups (GPRG2 / GPRG4). With
+// register windows the instruction field names the group's first register in
+// its window, so a group above x31 is one window requirement of its field.
+let Predicates = [HasVendorXVortexLdstWide, HasStdExtZfinx, NoStdExtF, IsRV32] in {
+let DecoderNamespace = "XVortexZfinx" in {
+def VX_FLW_D_INX : VXFlwWide<0b011, "vx_flw.d", GPRG2, simm12_lsb000>;
+def VX_FLW_Q_INX : VXFlwWide<0b100, "vx_flw.q", GPRG4, simm12_lsb0000>;
+def VX_FSW_D_INX : VXFswWide<0b101, "vx_fsw.d", GPRG2, simm12_lsb000>;
+def VX_FSW_Q_INX : VXFswWide<0b110, "vx_fsw.q", GPRG4, simm12_lsb0000>;
+}
+
+def : Pat<(v2f32 (riscv_vx_flw
+                     (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12))),
+          (VX_FLW_D_INX GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(v4f32 (riscv_vx_flw
+                     (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12))),
+          (VX_FLW_Q_INX GPR:$rs1, simm12_lsb0000:$imm12)>;
+def : Pat<(riscv_vx_fsw (v2f32 GPRG2:$rs2),
+                        (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12)),
+          (VX_FSW_D_INX GPRG2:$rs2, GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(riscv_vx_fsw (v4f32 GPRG4:$rs2),
+                        (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12)),
+          (VX_FSW_Q_INX GPRG4:$rs2, GPR:$rs1, simm12_lsb0000:$imm12)>;
+} // Predicates = [HasVendorXVortexLdstWide, HasStdExtZfinx, NoStdExtF, IsRV32]
+
 // Zfinx keeps an f32 vector in the GPR group class of the XLen vector of its
 // size (with the register tuples), so a bitcast between them is no
 // instruction.

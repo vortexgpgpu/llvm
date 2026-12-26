@@ -7043,7 +7043,8 @@ static bool getXVortexGroupLanes(const TargetLowering &TLI, MVT VT,
 static bool isXVortexWideAccess(MVT VT, const MemSDNode *N,
                                 const RISCVSubtarget &Subtarget) {
   return (VT == MVT::v2f32 || VT == MVT::v4f32) &&
-         Subtarget.hasVortexWideMem() && !N->isAtomic() &&
+         (Subtarget.hasVortexWideMem() || Subtarget.hasVortexWideMemInX()) &&
+         !N->isAtomic() &&
          N->getAlign() >= Align(4);
 }
 

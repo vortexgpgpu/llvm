@@ -686,9 +686,13 @@ unsigned RISCV::getVXWideOffsetAlign(unsigned Opcode) {
   switch (Opcode) {
   case RISCV::VX_FLW_D:
   case RISCV::VX_FSW_D:
+  case RISCV::VX_FLW_D_INX:
+  case RISCV::VX_FSW_D_INX:
     return 8;
   case RISCV::VX_FLW_Q:
   case RISCV::VX_FSW_Q:
+  case RISCV::VX_FLW_Q_INX:
+  case RISCV::VX_FSW_Q_INX:
     return 16;
   default:
     return 0;
@@ -3039,6 +3043,10 @@ bool RISCVInstrInfo::canFoldIntoAddrMode(const MachineInstr &MemI, Register Reg,
   case RISCV::VX_FLW_Q:
   case RISCV::VX_FSW_D:
   case RISCV::VX_FSW_Q:
+  case RISCV::VX_FLW_D_INX:
+  case RISCV::VX_FLW_Q_INX:
+  case RISCV::VX_FSW_D_INX:
+  case RISCV::VX_FSW_Q_INX:
     break;
   }
 
