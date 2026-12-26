@@ -156,7 +156,14 @@ bool RegUsageInfoPropagation::run(MachineFunction &MF) {
       };
 
       if (const Function *F = findCalledFunction(M, MI)) {
-        if (F->isDefinitionExact()) {
+        // A function that returns twice (setjmp) comes back a second time
+        // from a later call to another function (longjmp), with the registers
+        // as that path left them: only the callee-saved ones are restored.
+        // The clobbers of its own body say nothing about that return, so the
+        // call keeps the calling convention's mask.
+        if (F->hasFnAttribute(Attribute::ReturnsTwice)) {
+          LLVM_DEBUG(dbgs() << "Callee returns twice\n");
+        } else if (F->isDefinitionExact()) {
           UpdateRegMask(*F);
         } else {
           LLVM_DEBUG(dbgs() << "Function definition is not exact\n");
