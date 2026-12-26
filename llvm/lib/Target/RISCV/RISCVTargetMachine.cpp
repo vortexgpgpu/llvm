@@ -256,21 +256,30 @@ static Reloc::Model getEffectiveRelocModel(const Triple &TT,
   return RM.value_or(Reloc::Static);
 }
 
-static bool hasVortex(StringRef FS) {
-  bool XVortex = false;
-  SmallVector<StringRef, 32> Features;
-  FS.split(Features, ',', -1, /*KeepEmpty=*/false);
-  for (StringRef F : Features)
-    if (F.drop_front() == "xvortex")
-      XVortex = F.front() == '+';
-  return XVortex;
+// Whether CPU and FS make an XVortex subtarget, with the features they imply
+// (+xvortextcu implies +xvortex).
+static bool hasXVortex(const Target &T, const Triple &TT, StringRef CPU,
+                       StringRef FS) {
+  std::unique_ptr<MCSubtargetInfo> STI(
+      T.createMCSubtargetInfo(TT.str(), CPU, FS));
+  return STI && STI->hasFeature(RISCV::FeatureVendorXVortex);
+}
+
+bool RISCVTargetMachine::hasXVortex(StringRef CPU, StringRef FS) const {
+  auto [It, New] = XVortexMap.try_emplace((CPU + "," + FS).str());
+  if (New)
+    It->second = ::hasXVortex(getTarget(), getTargetTriple(), CPU, FS);
+  return It->second;
 }
 
 // Register windows are placed by the compiler, so the linker must not rewrite
 // window code: a relaxed sequence can move gp or ra into a field whose window is
-// nonzero, and deleted instructions break vx_rwin fusion pairs.
-static std::string vortexFeatures(StringRef FS) {
-  if (!hasVortex(FS) || RISCV::getVortexMaxRegs() <= 32)
+// nonzero, and deleted instructions break vx_rwin fusion pairs. The features of
+// each function are handled by its subtarget (RISCVSubtarget drops the relax
+// feature there); the TargetMachine's own features drop it too, for what is
+// emitted outside functions.
+static std::string vortexFeatures(bool XVortex, StringRef FS) {
+  if (!XVortex || RISCV::getVortexMaxRegs() <= 32)
     return FS.str();
   return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
 }
@@ -287,8 +296,7 @@ static cl::opt<bool> VortexIPRA(
 // gives its calls that clobber mask, so the caller keeps such values in the
 // registers above.
 bool RISCVTargetMachine::useIPRA() const {
-  return VortexIPRA && hasVortex(getTargetFeatureString()) &&
-         RISCV::getVortexMaxRegs() > 32;
+  return VortexIPRA && XVortex && RISCV::getVortexMaxRegs() > 32;
 }
 
 // A Vortex kernel with register windows, built without a named CPU or tuning,
@@ -297,8 +305,8 @@ bool RISCVTargetMachine::useIPRA() const {
 // in-order model still costs spills on some kernels (sgemmx +31% on SimX),
 // so 32-register code keeps generic tuning unless it names the Vortex core.
 static std::string vortexTuneCPU(const Triple &TT, StringRef TuneCPU,
-                                 bool Named, StringRef FS) {
-  if (Named || !VortexDefaultTune || !hasVortex(FS) ||
+                                 bool Named, bool XVortex) {
+  if (Named || !VortexDefaultTune || !XVortex ||
       RISCV::getVortexMaxRegs() <= 32)
     return TuneCPU.str();
   if (!TuneCPU.empty() && TuneCPU != "generic" && TuneCPU != "generic-rv32" &&
@@ -314,11 +322,12 @@ RISCVTargetMachine::RISCVTargetMachine(const Target &T, const Triple &TT,
                                        std::optional<CodeModel::Model> CM,
                                        CodeGenOptLevel OL, bool JIT)
     : CodeGenTargetMachineImpl(T, computeDataLayout(TT, Options), TT, CPU,
-                               vortexFeatures(FS),
+                               vortexFeatures(::hasXVortex(T, TT, CPU, FS), FS),
                                Options, getEffectiveRelocModel(TT, RM),
                                getEffectiveCodeModel(CM, CodeModel::Small), OL),
       TLOF(std::make_unique<RISCVELFTargetObjectFile>()) {
   initAsmInfo();
+  XVortex = hasXVortex(CPU, FS);
 
   // RISC-V supports the MachineOutliner.
   setMachineOutliner(true);
@@ -345,11 +354,11 @@ RISCVTargetMachine::getSubtargetImpl(const Function &F) const {
 
   std::string CPU =
       CPUAttr.isValid() ? CPUAttr.getValueAsString().str() : TargetCPU;
-  std::string FS = vortexFeatures(
-      FSAttr.isValid() ? FSAttr.getValueAsString() : StringRef(TargetFS));
+  std::string FS =
+      FSAttr.isValid() ? FSAttr.getValueAsString().str() : TargetFS;
   std::string TuneCPU = vortexTuneCPU(
       TargetTriple, TuneAttr.isValid() ? TuneAttr.getValueAsString() : CPU,
-      TuneAttr.isValid(), FS);
+      TuneAttr.isValid(), hasXVortex(CPU, FS));
 
   unsigned RVVBitsMin = RVVVectorBitsMinOpt;
   unsigned RVVBitsMax = RVVVectorBitsMaxOpt;

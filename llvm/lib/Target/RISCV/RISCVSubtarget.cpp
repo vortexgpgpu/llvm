@@ -103,6 +103,15 @@ RISCVSubtarget::initializeSubtargetDependencies(const Triple &TT, StringRef CPU,
   assert(TuneInfo && "TuneInfo shouldn't be nullptr!");
 
   ParseSubtargetFeatures(CPU, TuneCPU, FS);
+  // The linker must not rewrite code with Vortex register windows (see
+  // vortexFeatures in RISCVTargetMachine.cpp): without the relax feature the
+  // code carries no R_RISCV_RELAX, whichever of the features that imply
+  // XVortex the function names.
+  if (hasVendorXVortex() && RISCV::getVortexMaxRegs() > 32 &&
+      EnableLinkerRelax) {
+    ToggleFeature(RISCV::FeatureRelax);
+    EnableLinkerRelax = false;
+  }
   TargetABI = RISCVABI::computeTargetABI(TT, getFeatureBits(), ABIName);
   RISCVFeatures::validate(TT, getFeatureBits());
   return *this;
