@@ -2487,6 +2487,10 @@ bool RISCVTTIImpl::isLSRChainVarIncrementRegisterNeutral() const {
   return VortexLSRChainReuse && RISCV::getVortexMaxRegs(*ST) > 32;
 }
 
+bool RISCVTTIImpl::shouldAnnotateAllocaSlots() const {
+  return RISCV::getVortexMaxRegs(*ST) >= 96;
+}
+
 bool RISCVTTIImpl::isLSRCostLess(const TargetTransformInfo::LSRCost &C1,
                                  const TargetTransformInfo::LSRCost &C2) {
   // RISC-V specific here are "instruction number 1st priority".

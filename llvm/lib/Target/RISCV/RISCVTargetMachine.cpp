@@ -212,6 +212,7 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   initializeRISCVVortexRegWindowPass(*PR);
   initializeRISCVVortexBankReassignPass(*PR);
   initializeRISCVVortexWindowRecolorPass(*PR);
+  initializeRISCVVortexRegGroupsPass(*PR);
   initializeRISCVVortexRVCAlignPass(*PR);
   initializeRISCVGatherScatterLoweringPass(*PR);
   initializeRISCVCodeGenPreparePass(*PR);
@@ -829,6 +830,7 @@ void RISCVPassConfig::addPreEmitPass2() {
 }
 
 void RISCVPassConfig::addMachineSSAOptimization() {
+  addPass(createRISCVVortexRegGroupsPass());
   addPass(createRISCVVectorPeepholePass());
 
   TargetPassConfig::addMachineSSAOptimization();

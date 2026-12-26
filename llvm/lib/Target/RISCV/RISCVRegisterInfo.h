@@ -145,6 +145,17 @@ struct RISCVRegisterInfo : public RISCVGenRegisterInfo {
   /// more in a block that loops on itself (an innermost loop).
   static unsigned vortexBlockWeight(const MachineBasicBlock &MBB);
 
+  /// Whether Reg is a callee-saved register nothing in MF uses yet.
+  bool isUnusedCalleeSaved(MCPhysReg Reg, const MachineFunction &MF,
+                           const LiveRegMatrix *Matrix) const;
+
+  /// The bank conflicts VirtReg would have in each Vortex register-file bank
+  /// with the already assigned operands of the instructions reading it, or
+  /// nothing when every bank costs the same.
+  SmallVector<unsigned, 8> getVortexBankCosts(Register VirtReg,
+                                              const MachineFunction &MF,
+                                              const VirtRegMap *VRM) const;
+
   void addVortexBankHints(Register VirtReg, ArrayRef<MCPhysReg> Order,
                           SmallVectorImpl<MCPhysReg> &Hints,
                           const MachineFunction &MF, const VirtRegMap *VRM,

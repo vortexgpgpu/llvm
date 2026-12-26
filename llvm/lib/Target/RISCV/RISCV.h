@@ -107,6 +107,9 @@ FunctionPass *createRISCVVortexRegWindowPass(bool CheckOnly = false);
 
 FunctionPass *createRISCVVortexBankReassignPass();
 void initializeRISCVVortexBankReassignPass(PassRegistry &);
+// Register window groups for arrays held in registers.
+FunctionPass *createRISCVVortexRegGroupsPass();
+void initializeRISCVVortexRegGroupsPass(PassRegistry &);
 // Changes the assignment before the rewrite to need fewer window writes.
 FunctionPass *createRISCVVortexWindowRecolorPass();
 void initializeRISCVVortexWindowRecolorPass(PassRegistry &);

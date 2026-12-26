@@ -466,6 +466,10 @@ public:
   /// its user, so it costs no register.
   bool isLSRChainVarIncrementRegisterNeutral() const;
 
+  /// With at least two Vortex register windows above window zero, for the
+  /// register window groups (RISCVVortexRegGroups).
+  bool shouldAnnotateAllocaSlots() const;
+
   bool
   shouldConsiderAddressTypePromotion(const Instruction &I,
                                      bool &AllowPromotionWithoutCommonHeader);

@@ -79,6 +79,12 @@ private:
 
   int64_t StackProbeSize = 0;
 
+  /// Vortex register window groups (RISCVVortexRegGroups.cpp): the chunk of
+  /// each virtual register holding an element of an array kept in registers,
+  /// and the register window each chunk prefers.
+  DenseMap<Register, unsigned> VortexGroupChunk;
+  DenseMap<unsigned, unsigned> VortexChunkWindow;
+
   /// Does it probe the stack for a dynamic allocation?
   bool HasDynamicAllocation = false;
 
@@ -92,6 +98,19 @@ private:
   SmallPtrSet<const MachineInstr *, 8> KeptUncompressed;
 
 public:
+  /// The window the group chunk of VReg prefers, if VReg is in a group.
+  std::optional<unsigned> getVortexGroupWindow(Register VReg) const {
+    auto It = VortexGroupChunk.find(VReg);
+    if (It == VortexGroupChunk.end())
+      return std::nullopt;
+    return VortexChunkWindow.lookup(It->second);
+  }
+  void setVortexGroups(DenseMap<Register, unsigned> Chunks,
+                       DenseMap<unsigned, unsigned> Windows) {
+    VortexGroupChunk = std::move(Chunks);
+    VortexChunkWindow = std::move(Windows);
+  }
+
   RISCVMachineFunctionInfo(const Function &F, const RISCVSubtarget *STI);
 
   MachineFunctionInfo *
