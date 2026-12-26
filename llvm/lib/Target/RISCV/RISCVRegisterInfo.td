@@ -363,6 +363,9 @@ let RegAltNameIndices = [ABIRegAltName] in {
   }
 }
 
+// The pairs stay in x0..x31: with Vortex register windows, Zdinx f64 values
+// on RV32 (and every other GPRPair operand) keep to window 0. The pairs above
+// x31 are only in the register group class GPRG2 (RISCVRegisterInfoXVortex.td).
 let RegInfos = XLenPairRI,
     DecoderMethod = "DecodeGPRPairRegisterClass" in {
 def GPRPair : RISCVRegisterClass<[XLenPairVT, XLenPairFVT], 64, (add

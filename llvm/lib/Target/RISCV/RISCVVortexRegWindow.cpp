@@ -516,7 +516,16 @@ void RISCVVortexRegWindow::checkPlacement(MachineFunction &MF) {
       S = NS;
     const MachineInstr *Pfx = nullptr;
     for (MachineInstr &MI : *MBB) {
-      if (MI.getOpcode() == RISCV::VX_RWIN) {
+      // Meta instructions emit nothing: a prefix applies past them.
+      if (MI.isMetaInstruction())
+        continue;
+      bool IsRwin = MI.getOpcode() == RISCV::VX_RWIN;
+      // The hardware spends a prefix on the next instruction, whatever it
+      // is, so a window write right after one loses the prefix.
+      if (Pfx && (IsRwin || MI.getOpcode() == RISCV::VX_RPFX))
+        report_fatal_error("vortex register windows: a window write follows "
+                           "a prefix in " + MF.getName());
+      if (IsRwin) {
         S = apply(MI, S);
         continue;
       }
