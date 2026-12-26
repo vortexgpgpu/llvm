@@ -120,6 +120,40 @@ def : Pat<(int_riscv_vx_mov_i64 GPR:$src), (VX_MOV GPR:$src)>;
 def : Pat<(int_riscv_vx_bar_i32 GPR:$rs1, GPR:$rs2), (VX_BAR GPR:$rs1, GPR:$rs2)>;
 def : Pat<(int_riscv_vx_bar_i64 GPR:$rs1, GPR:$rs2), (VX_BAR GPR:$rs1, GPR:$rs2)>;
 
+// vx_tex: the texture sample (custom-1, R4-type, funct3 5). funct2 names the
+// TEX stage (0, 1) or the warp's descriptor (2). The texel returns after the
+// TEX unit's latency, which RISCVInstrInfo::isHighLatencyDef reports.
+let hasSideEffects = 1, mayLoad = 0, mayStore = 0,
+    DecoderNamespace = "XVortex" in
+class VXTexInst<bits<2> funct2, string opcodestr>
+    : RVInstR4<funct2, 0b101, RISCV_CUSTOM1, (outs GPR:$rd),
+               (ins GPR:$rs1, GPR:$rs2, GPR:$rs3), opcodestr,
+               "$rd, $rs1, $rs2, $rs3">, Sched<[]>;
+
+let Predicates = [HasVendorXVortex] in {
+def VX_TEX_S0 : VXTexInst<0, "vx_tex.s0">;
+def VX_TEX_S1 : VXTexInst<1, "vx_tex.s1">;
+def VX_TEX_D  : VXTexInst<2, "vx_tex.d">;
+}
+
+def VXTexStage0 : TImmLeaf<XLenVT, [{ return Imm == 0; }]>;
+def VXTexStage1 : TImmLeaf<XLenVT, [{ return Imm == 1; }]>;
+def VXTexDesc   : TImmLeaf<XLenVT, [{ return Imm == 2; }]>;
+
+multiclass VXTexPat<ValueType vt, Intrinsic intr> {
+  def : Pat<(vt (intr VXTexStage0, GPR:$rs1, GPR:$rs2, GPR:$rs3)),
+            (VX_TEX_S0 GPR:$rs1, GPR:$rs2, GPR:$rs3)>;
+  def : Pat<(vt (intr VXTexStage1, GPR:$rs1, GPR:$rs2, GPR:$rs3)),
+            (VX_TEX_S1 GPR:$rs1, GPR:$rs2, GPR:$rs3)>;
+  def : Pat<(vt (intr VXTexDesc, GPR:$rs1, GPR:$rs2, GPR:$rs3)),
+            (VX_TEX_D GPR:$rs1, GPR:$rs2, GPR:$rs3)>;
+}
+
+let Predicates = [HasVendorXVortex, IsRV32] in
+defm : VXTexPat<i32, int_riscv_vx_tex_i32>;
+let Predicates = [HasVendorXVortex, IsRV64] in
+defm : VXTexPat<i64, int_riscv_vx_tex_i64>;
+
 //===----------------------------------------------------------------------===//
 // XVortexAMOD: 64-bit atomics on RV32
 //===----------------------------------------------------------------------===//
