@@ -192,12 +192,14 @@ bool RISCVExpandPseudo::expandVXGroupSpill(
          "group spill offset out of range");
 
   // A reload into a group that holds the base register loads that register
-  // last.
+  // last. The lane that overlaps the base is looked for, not one equal to
+  // it: a lane of a group class may be a view of a GPR (an f32 sub_32) that
+  // holds the base without being the same register.
   SmallVector<unsigned, 8> Order;
   int BaseLane = -1;
   for (unsigned I = 0; I < NumRegs; ++I) {
     Register Lane = TRI->getSubReg(RegOp.getReg(), Group.SubRegs[I]);
-    if (Group.IsLoad && Lane == Base)
+    if (Group.IsLoad && TRI->regsOverlap(Lane, Base))
       BaseLane = I;
     else
       Order.push_back(I);
