@@ -125,6 +125,21 @@ let TargetPrefix = "riscv" in {
   defm int_riscv_vx_mov   : VortexD1S1Intrinsics;
   defm int_riscv_vx_bar  : VortexD0S2Intrinsics;
 
+  // vx_tex: the texel sampled at (u, v) with the lod word, on the TEX stage or
+  // descriptor that the immediate (funct2) names.
+  // @llvm.riscv.vx.tex.{i32,i64}(ixlen funct2, ixlen u, ixlen v, ixlen lod)
+  class VortexTexIntrinsicImpl<LLVMType itype>
+      : Intrinsic<[itype], [itype, itype, itype, itype],
+                  [IntrNoMem, IntrHasSideEffects, IntrWillReturn,
+                   ImmArg<ArgIndex<0>>]>;
+
+  multiclass VortexTexIntrinsics {
+    def _i32 : VortexTexIntrinsicImpl<llvm_i32_ty>;
+    def _i64 : VortexTexIntrinsicImpl<llvm_i64_ty>;
+  }
+
+  defm int_riscv_vx_tex : VortexTexIntrinsics;
+
   // TFU (xvortextfu): approximate FP32 functions, f32 -> f32.
   class VortexTFUIntrinsic
       : DefaultAttrsIntrinsic<[llvm_float_ty], [llvm_float_ty],

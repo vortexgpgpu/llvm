@@ -19832,6 +19832,13 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
       // By default we do not combine any intrinsic.
     default:
       return SDValue();
+    case Intrinsic::riscv_vx_tex_i64:
+      // The TEX unit reads the low 32 bits of u, v and lod.
+      if (SimplifyDemandedLowBitsHelper(3, 32) ||
+          SimplifyDemandedLowBitsHelper(4, 32) ||
+          SimplifyDemandedLowBitsHelper(5, 32))
+        return SDValue(N, 0);
+      return SDValue();
     case Intrinsic::riscv_vcpop:
     case Intrinsic::riscv_vcpop_mask:
     case Intrinsic::riscv_vfirst:

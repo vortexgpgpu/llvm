@@ -1796,6 +1796,19 @@ unsigned RISCVInstrInfo::getInstBundleLength(const MachineInstr &MI) const {
   return Size;
 }
 
+// A texel returns after the TEX unit's pipeline and its cache, far later than
+// any core result: the scheduler should fill the gap before the first use.
+bool RISCVInstrInfo::isHighLatencyDef(int Opc) const {
+  switch (Opc) {
+  case RISCV::VX_TEX_S0:
+  case RISCV::VX_TEX_S1:
+  case RISCV::VX_TEX_D:
+    return true;
+  default:
+    return false;
+  }
+}
+
 bool RISCVInstrInfo::isAsCheapAsAMove(const MachineInstr &MI) const {
   const unsigned Opcode = MI.getOpcode();
   switch (Opcode) {
