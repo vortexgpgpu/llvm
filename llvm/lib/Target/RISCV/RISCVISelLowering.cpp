@@ -24474,27 +24474,37 @@ void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
   // calls and indirect jumps, so their operands must come from x0..x31.
   if (RISCV::getVortexMaxRegs(Subtarget) > 32) {
     MachineRegisterInfo &MRI = MF.getRegInfo();
+    const TargetRegisterInfo &TRI = *Subtarget.getRegisterInfo();
+    // Whether a register of RC is above x31 (encoded with a nonzero window).
+    auto HasWindowRegs = [&](const TargetRegisterClass *RC) {
+      return any_of(RC->getRegisters(), [&](MCPhysReg R) {
+        return TRI.getEncodingValue(R) >= 32;
+      });
+    };
+    auto KeepLo = [&](MachineInstr &MI, Register Reg) {
+      if (!HasWindowRegs(MRI.getRegClass(Reg)) ||
+          MRI.constrainRegClass(Reg, &RISCV::GPRLoRegClass))
+        return;
+      report_fatal_error(
+          "vortex register windows: cannot keep an operand of " +
+          (MI.isInlineAsm()
+               ? StringRef("inline asm")
+               : getTargetMachine().getMCInstrInfo()->getName(MI.getOpcode())) +
+          " in x0..x31");
+    };
     for (MachineBasicBlock &MBB : MF)
       for (MachineInstr &MI : MBB) {
         // Inline asm text is assembled in window zero: keep the integer
         // operands it may print (a memory operand's base, say) in x0..x31.
-        // Registers bound by name stay where they are.
-        if (MI.isInlineAsm()) {
-          for (MachineOperand &MO : MI.explicit_operands())
-            if (MO.isReg() && MO.getReg().isVirtual())
-              MRI.constrainRegClass(MO.getReg(), &RISCV::GPRLoRegClass);
-          continue;
-        }
-        if (!(isWarpParkingPoint(MI) || MI.isCall() || MI.isIndirectBranch()))
+        // Registers bound by name stay where they are. The constraints give
+        // classes of x0..x31 already (getRegForInlineAsmConstraint); an
+        // operand of another class above x31 fails here.
+        if (!(MI.isInlineAsm() || isWarpParkingPoint(MI) || MI.isCall() ||
+              MI.isIndirectBranch()))
           continue;
         for (MachineOperand &MO : MI.explicit_operands())
-          if (MO.isReg() && MO.getReg().isVirtual() &&
-              !MRI.constrainRegClass(MO.getReg(), &RISCV::GPRLoRegClass))
-            report_fatal_error("vortex register windows: cannot keep an "
-                               "operand of " + getTargetMachine()
-                                                   .getMCInstrInfo()
-                                                   ->getName(MI.getOpcode()) +
-                               " in x0..x31");
+          if (MO.isReg() && MO.getReg().isVirtual())
+            KeepLo(MI, MO.getReg());
       }
   }
 
