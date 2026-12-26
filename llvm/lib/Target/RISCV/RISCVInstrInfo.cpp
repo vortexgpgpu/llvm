@@ -477,6 +477,79 @@ void RISCVInstrInfo::copyPhysRegVector(
   }
 }
 
+// The lane sub-registers of the XVortex register groups of Reg's class, and
+// whether they are FP registers; none for a register of no group class.
+static std::pair<ArrayRef<unsigned>, bool> getXVortexGroupLanes(MCRegister Reg) {
+  static const unsigned GPRG2Subs[] = {RISCV::sub_gpr_even,
+                                       RISCV::sub_gpr_odd};
+  static const unsigned GPRG4Subs[] = {
+      RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1, RISCV::sub_gpr_g4_2,
+      RISCV::sub_gpr_g4_3};
+  static const unsigned GPRG8Subs[] = {
+      RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
+      RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
+      RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
+  static const unsigned FPRG2Subs[] = {RISCV::sub_fpr32_g2_0,
+                                       RISCV::sub_fpr32_g2_1};
+  static const unsigned FPRG4Subs[] = {
+      RISCV::sub_fpr32_g4_0, RISCV::sub_fpr32_g4_1, RISCV::sub_fpr32_g4_2,
+      RISCV::sub_fpr32_g4_3};
+  static const unsigned FPRG8Subs[] = {
+      RISCV::sub_fpr32_g8_0, RISCV::sub_fpr32_g8_1, RISCV::sub_fpr32_g8_2,
+      RISCV::sub_fpr32_g8_3, RISCV::sub_fpr32_g8_4, RISCV::sub_fpr32_g8_5,
+      RISCV::sub_fpr32_g8_6, RISCV::sub_fpr32_g8_7};
+  if (RISCV::GPRG2RegClass.contains(Reg))
+    return {GPRG2Subs, false};
+  if (RISCV::GPRG4RegClass.contains(Reg))
+    return {GPRG4Subs, false};
+  if (RISCV::GPRG8A2RegClass.contains(Reg))
+    return {GPRG8Subs, false};
+  if (RISCV::FPRG2RegClass.contains(Reg))
+    return {FPRG2Subs, true};
+  if (RISCV::FPRG4RegClass.contains(Reg))
+    return {FPRG4Subs, true};
+  if (RISCV::FPRG8RegClass.contains(Reg))
+    return {FPRG8Subs, true};
+  return {{}, false};
+}
+
+// XVortex register groups copy register by register (a pair of window 0 is a
+// GPRPair, copied above). Pairs and quads are aligned, so two of a size
+// coincide or are disjoint; octets start at any even register of a window
+// (GPRG8A2), and where two overlap the registers are copied in the order that
+// reads each before it is overwritten, as for the RVV register tuples. Each
+// copy names one window per field, the same for every register of the group,
+// so the window placement serves the whole copy with one window state.
+bool RISCVInstrInfo::copyXVortexGroup(MachineBasicBlock &MBB,
+                                      MachineBasicBlock::iterator MBBI,
+                                      const DebugLoc &DL, MCRegister DstReg,
+                                      MCRegister SrcReg, bool KillSrc) const {
+  auto [Subs, IsFP] = getXVortexGroupLanes(DstReg);
+  if (Subs.empty() || getXVortexGroupLanes(SrcReg).first != Subs)
+    return false;
+  const TargetRegisterInfo *TRI = STI.getRegisterInfo();
+  unsigned NumRegs = Subs.size();
+  bool Reversed =
+      forwardCopyWillClobberTuple(TRI->getEncodingValue(DstReg),
+                                  TRI->getEncodingValue(SrcReg), NumRegs);
+  // A source register an earlier copy of an overlapping group overwrote is
+  // not killed by its own copy: the kill flags are left out.
+  bool Overlap = TRI->regsOverlap(DstReg, SrcReg);
+  for (unsigned I = 0; I < NumRegs; ++I) {
+    unsigned Sub = Subs[Reversed ? NumRegs - 1 - I : I];
+    MCRegister D = TRI->getSubReg(DstReg, Sub);
+    MCRegister S = TRI->getSubReg(SrcReg, Sub);
+    unsigned Kill = getKillRegState(KillSrc && !Overlap);
+    if (IsFP)
+      BuildMI(MBB, MBBI, DL, get(RISCV::FSGNJ_S), D)
+          .addReg(S, Kill)
+          .addReg(S, Kill);
+    else
+      BuildMI(MBB, MBBI, DL, get(RISCV::ADDI), D).addReg(S, Kill).addImm(0);
+  }
+  return true;
+}
+
 void RISCVInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
                                  MachineBasicBlock::iterator MBBI,
                                  const DebugLoc &DL, MCRegister DstReg,
@@ -521,58 +594,8 @@ void RISCVInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
     return;
   }
 
-  // XVortex register groups copy element by element. Groups are aligned, so
-  // two registers of one group class either coincide or are disjoint and the
-  // element order does not matter.
-  {
-    static const unsigned GPRG4Subs[] = {
-        RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1, RISCV::sub_gpr_g4_2,
-        RISCV::sub_gpr_g4_3};
-    static const unsigned GPRG8Subs[] = {
-        RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
-        RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
-        RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
-    static const unsigned FPRG2Subs[] = {RISCV::sub_fpr32_g2_0,
-                                         RISCV::sub_fpr32_g2_1};
-    static const unsigned FPRG4Subs[] = {
-        RISCV::sub_fpr32_g4_0, RISCV::sub_fpr32_g4_1, RISCV::sub_fpr32_g4_2,
-        RISCV::sub_fpr32_g4_3};
-    static const unsigned FPRG8Subs[] = {
-        RISCV::sub_fpr32_g8_0, RISCV::sub_fpr32_g8_1, RISCV::sub_fpr32_g8_2,
-        RISCV::sub_fpr32_g8_3, RISCV::sub_fpr32_g8_4, RISCV::sub_fpr32_g8_5,
-        RISCV::sub_fpr32_g8_6, RISCV::sub_fpr32_g8_7};
-    ArrayRef<unsigned> Subs;
-    bool IsFP = false;
-    if (RISCV::GPRG4RegClass.contains(DstReg, SrcReg)) {
-      Subs = GPRG4Subs;
-    } else if (RISCV::GPRG8RegClass.contains(DstReg, SrcReg)) {
-      Subs = GPRG8Subs;
-    } else if (RISCV::FPRG2RegClass.contains(DstReg, SrcReg)) {
-      Subs = FPRG2Subs;
-      IsFP = true;
-    } else if (RISCV::FPRG4RegClass.contains(DstReg, SrcReg)) {
-      Subs = FPRG4Subs;
-      IsFP = true;
-    } else if (RISCV::FPRG8RegClass.contains(DstReg, SrcReg)) {
-      Subs = FPRG8Subs;
-      IsFP = true;
-    }
-    if (!Subs.empty()) {
-      for (unsigned Sub : Subs) {
-        MCRegister D = TRI->getSubReg(DstReg, Sub);
-        MCRegister S = TRI->getSubReg(SrcReg, Sub);
-        if (IsFP)
-          BuildMI(MBB, MBBI, DL, get(RISCV::FSGNJ_S), D)
-              .addReg(S, getKillRegState(KillSrc))
-              .addReg(S, getKillRegState(KillSrc));
-        else
-          BuildMI(MBB, MBBI, DL, get(RISCV::ADDI), D)
-              .addReg(S, getKillRegState(KillSrc))
-              .addImm(0);
-      }
-      return;
-    }
-  }
+  if (copyXVortexGroup(MBB, MBBI, DL, DstReg, SrcReg, KillSrc))
+    return;
 
   // Handle copy from csr
   if (RISCV::VCSRRegClass.contains(SrcReg) &&
@@ -784,14 +807,17 @@ void RISCVInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
   } else if (RISCV::FPR64RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::FSD;
     IsScalableVector = false;
-  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG2RegClass.hasSubClassEq(RC)) {
     // XVortex register groups spill through one pseudo each, expanded after
     // register allocation. They are tested before the VRN* classes, whose
-    // generated sub-class relation also covers GPRG4/G8. GPRG2 has the
-    // registers of GPRPair and takes its case above.
+    // generated sub-class relation also covers GPRG4/G8. The pairs of window
+    // 0 alone are a GPRPair and take its case above.
+    Opcode = RISCV::PseudoVX_GPRG2_SPILL;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG4_SPILL;
     IsScalableVector = false;
-  } else if (RISCV::GPRG8RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG8_SPILL;
     IsScalableVector = false;
   } else if (RISCV::FPRG2RegClass.hasSubClassEq(RC)) {
@@ -895,14 +921,17 @@ void RISCVInstrInfo::loadRegFromStackSlot(
   } else if (RISCV::FPR64RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::FLD;
     IsScalableVector = false;
-  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG2RegClass.hasSubClassEq(RC)) {
     // XVortex register groups reload through one pseudo each, expanded after
     // register allocation. They are tested before the VRN* classes, whose
-    // generated sub-class relation also covers GPRG4/G8. GPRG2 has the
-    // registers of GPRPair and takes its case above.
+    // generated sub-class relation also covers GPRG4/G8. The pairs of window
+    // 0 alone are a GPRPair and take its case above.
+    Opcode = RISCV::PseudoVX_GPRG2_RELOAD;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG4_RELOAD;
     IsScalableVector = false;
-  } else if (RISCV::GPRG8RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG8_RELOAD;
     IsScalableVector = false;
   } else if (RISCV::FPRG2RegClass.hasSubClassEq(RC)) {

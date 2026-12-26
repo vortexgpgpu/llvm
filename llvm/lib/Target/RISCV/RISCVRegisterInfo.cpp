@@ -263,6 +263,15 @@ bool RISCV::useVortexWindowHints(const MCSubtargetInfo &STI) {
   return useVortexWindowHeuristics(STI) && VortexWindowHints;
 }
 
+// With register windows, vector values take the GPR register tuples of every
+// window: integer vectors, and Zfinx f32 vectors, which are then legal in the
+// groups (that is what selects group values and the group forms of the wide
+// accesses). Without windows the tuples above x31 are reserved with their
+// registers.
+bool RISCV::useVortexRegTuples(const MCSubtargetInfo &STI) {
+  return getVortexMaxRegs(STI) > 32;
+}
+
 unsigned RISCV::getVortexMaxRegs() {
   unsigned N = VortexMaxRegs;
   if (N != 32 && N != 64 && N != 128 && N != 256)

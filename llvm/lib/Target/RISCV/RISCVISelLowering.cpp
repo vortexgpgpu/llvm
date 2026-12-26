@@ -202,17 +202,25 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     // A constant lane of a group is one of its sub-registers, and a vector
     // built from scalars or from the lanes of a wider group is a REG_SEQUENCE
     // of them; any other lane goes through the stack.
+    // Without register windows, the integer groups keep to window 0.
+    bool RegTuples = RISCV::useVortexRegTuples(Subtarget);
+    const TargetRegisterClass *G2RC =
+        RegTuples ? &RISCV::GPRG2RegClass : &RISCV::GPRG2LoRegClass;
+    const TargetRegisterClass *G4RC =
+        RegTuples ? &RISCV::GPRG4RegClass : &RISCV::GPRG4LoRegClass;
+    const TargetRegisterClass *G8RC =
+        RegTuples ? &RISCV::GPRG8RegClass : &RISCV::GPRG8LoRegClass;
     if (Subtarget.is64Bit()) {
-      SetupXVortexVT(MVT::v2i64, &RISCV::GPRG2RegClass);
-      SetupXVortexVT(MVT::v4i64, &RISCV::GPRG4RegClass);
-      SetupXVortexVT(MVT::v8i64, &RISCV::GPRG8RegClass);
+      SetupXVortexVT(MVT::v2i64, G2RC);
+      SetupXVortexVT(MVT::v4i64, G4RC);
+      SetupXVortexVT(MVT::v8i64, G8RC);
       setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
                           ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
                          {MVT::v2i64, MVT::v4i64, MVT::v8i64}, Custom);
     } else {
-      SetupXVortexVT(MVT::v2i32, &RISCV::GPRG2RegClass);
-      SetupXVortexVT(MVT::v4i32, &RISCV::GPRG4RegClass);
-      SetupXVortexVT(MVT::v8i32, &RISCV::GPRG8RegClass);
+      SetupXVortexVT(MVT::v2i32, G2RC);
+      SetupXVortexVT(MVT::v4i32, G4RC);
+      SetupXVortexVT(MVT::v8i32, G8RC);
       setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
                           ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
                          {MVT::v2i32, MVT::v4i32, MVT::v8i32}, Custom);
@@ -221,6 +229,16 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
       SetupXVortexVT(MVT::v2f32, &RISCV::FPRG2RegClass);
       SetupXVortexVT(MVT::v4f32, &RISCV::FPRG4RegClass);
       SetupXVortexVT(MVT::v8f32, &RISCV::FPRG8RegClass);
+      setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
+                          ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
+                         {MVT::v2f32, MVT::v4f32, MVT::v8f32}, Custom);
+    } else if (Subtarget.hasStdExtZfinx() && !Subtarget.is64Bit() &&
+               RegTuples) {
+      // Zfinx keeps f32 vectors in the GPR groups, a lane in each register's
+      // sub_32, so a group of FP values lives in one register window.
+      SetupXVortexVT(MVT::v2f32, &RISCV::GPRG2RegClass);
+      SetupXVortexVT(MVT::v4f32, &RISCV::GPRG4RegClass);
+      SetupXVortexVT(MVT::v8f32, &RISCV::GPRG8RegClass);
       setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
                           ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
                          {MVT::v2f32, MVT::v4f32, MVT::v8f32}, Custom);
@@ -2388,6 +2406,9 @@ static bool isXVortexGroupCCType(const RISCVSubtarget &Subtarget,
   case RISCV::GPRG2RegClassID:
   case RISCV::GPRG4RegClassID:
   case RISCV::GPRG8RegClassID:
+  case RISCV::GPRG2LoRegClassID:
+  case RISCV::GPRG4LoRegClassID:
+  case RISCV::GPRG8LoRegClassID:
   case RISCV::FPRG2RegClassID:
   case RISCV::FPRG4RegClassID:
   case RISCV::FPRG8RegClassID:
@@ -6923,9 +6944,11 @@ static SDValue SplitStrictFPVectorOp(SDValue Op, SelectionDAG &DAG) {
 
 // XVortex grouped vector lowering helpers. Map a v*i32 / v*f32 MVT to its
 // (register class id, sub-register indices) pair used by REG_SEQUENCE /
-// EXTRACT_SUBREG when splitting a vector load/store into N scalar lanes.
-static bool getXVortexLanesInfo(MVT VT, unsigned &RCID, MVT &ElemVT,
-                                ArrayRef<unsigned> &SubRegs) {
+// EXTRACT_SUBREG when splitting a vector load/store into N scalar lanes. With
+// FPInGPR (Zfinx), an f32 vector lives in a GPR group and each lane in the
+// sub_32 of a register of it.
+static bool getXVortexLanesInfo(MVT VT, bool FPInGPR, unsigned &RCID,
+                                MVT &ElemVT, ArrayRef<unsigned> &SubRegs) {
   static const unsigned GPRG2[] = {RISCV::sub_gpr_even, RISCV::sub_gpr_odd};
   static const unsigned GPRG4[] = {RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1,
                                    RISCV::sub_gpr_g4_2, RISCV::sub_gpr_g4_3};
@@ -6942,6 +6965,17 @@ static bool getXVortexLanesInfo(MVT VT, unsigned &RCID, MVT &ElemVT,
       RISCV::sub_fpr32_g8_0, RISCV::sub_fpr32_g8_1, RISCV::sub_fpr32_g8_2,
       RISCV::sub_fpr32_g8_3, RISCV::sub_fpr32_g8_4, RISCV::sub_fpr32_g8_5,
       RISCV::sub_fpr32_g8_6, RISCV::sub_fpr32_g8_7};
+  // The sub_32 of each lane register (lane 0's composes to sub_32 itself).
+  static const unsigned GPRG2F[] = {RISCV::sub_32,
+                                    RISCV::sub_gpr_odd_then_sub_32};
+  static const unsigned GPRG4F[] = {
+      RISCV::sub_32, RISCV::sub_gpr_g4_1_then_sub_32,
+      RISCV::sub_gpr_g4_2_then_sub_32, RISCV::sub_gpr_g4_3_then_sub_32};
+  static const unsigned GPRG8F[] = {
+      RISCV::sub_32,                   RISCV::sub_gpr_g8_1_then_sub_32,
+      RISCV::sub_gpr_g8_2_then_sub_32, RISCV::sub_gpr_g8_3_then_sub_32,
+      RISCV::sub_gpr_g8_4_then_sub_32, RISCV::sub_gpr_g8_5_then_sub_32,
+      RISCV::sub_gpr_g8_6_then_sub_32, RISCV::sub_gpr_g8_7_then_sub_32};
   switch (VT.SimpleTy) {
   case MVT::v2i32: RCID = RISCV::GPRG2RegClassID; ElemVT = MVT::i32; SubRegs = GPRG2; return true;
   case MVT::v4i32: RCID = RISCV::GPRG4RegClassID; ElemVT = MVT::i32; SubRegs = GPRG4; return true;
@@ -6949,20 +6983,59 @@ static bool getXVortexLanesInfo(MVT VT, unsigned &RCID, MVT &ElemVT,
   case MVT::v2i64: RCID = RISCV::GPRG2RegClassID; ElemVT = MVT::i64; SubRegs = GPRG2; return true;
   case MVT::v4i64: RCID = RISCV::GPRG4RegClassID; ElemVT = MVT::i64; SubRegs = GPRG4; return true;
   case MVT::v8i64: RCID = RISCV::GPRG8RegClassID; ElemVT = MVT::i64; SubRegs = GPRG8; return true;
-  case MVT::v2f32: RCID = RISCV::FPRG2RegClassID; ElemVT = MVT::f32; SubRegs = FPRG2; return true;
-  case MVT::v4f32: RCID = RISCV::FPRG4RegClassID; ElemVT = MVT::f32; SubRegs = FPRG4; return true;
-  case MVT::v8f32: RCID = RISCV::FPRG8RegClassID; ElemVT = MVT::f32; SubRegs = FPRG8; return true;
-  default: return false;
+  default: break;
+  }
+  ElemVT = MVT::f32;
+  switch (VT.SimpleTy) {
+  case MVT::v2f32:
+    RCID = FPInGPR ? RISCV::GPRG2RegClassID : RISCV::FPRG2RegClassID;
+    SubRegs = FPInGPR ? ArrayRef<unsigned>(GPRG2F) : ArrayRef<unsigned>(FPRG2);
+    return true;
+  case MVT::v4f32:
+    RCID = FPInGPR ? RISCV::GPRG4RegClassID : RISCV::FPRG4RegClassID;
+    SubRegs = FPInGPR ? ArrayRef<unsigned>(GPRG4F) : ArrayRef<unsigned>(FPRG4);
+    return true;
+  case MVT::v8f32:
+    RCID = FPInGPR ? RISCV::GPRG8RegClassID : RISCV::FPRG8RegClassID;
+    SubRegs = FPInGPR ? ArrayRef<unsigned>(GPRG8F) : ArrayRef<unsigned>(FPRG8);
+    return true;
+  default:
+    return false;
   }
 }
 
-// getXVortexLanesInfo for a VT that lives in its XVortex group register class.
-// With V, the fixed-length vectors live in RVV registers instead.
+// The window-0 subclass of a GPR group class.
+static unsigned getXVortexGroupLoRCID(unsigned RCID) {
+  switch (RCID) {
+  case RISCV::GPRG2RegClassID:
+    return RISCV::GPRG2LoRegClassID;
+  case RISCV::GPRG4RegClassID:
+    return RISCV::GPRG4LoRegClassID;
+  case RISCV::GPRG8RegClassID:
+    return RISCV::GPRG8LoRegClassID;
+  default:
+    return RCID;
+  }
+}
+
+// getXVortexLanesInfo for a VT that lives in its XVortex group register class,
+// or in that class's window-0 subclass, which RCID then names. With V, the
+// fixed-length vectors live in RVV registers instead.
 static bool getXVortexGroupLanes(const TargetLowering &TLI, MVT VT,
                                  unsigned &RCID, MVT &ElemVT,
                                  ArrayRef<unsigned> &SubRegs) {
-  return getXVortexLanesInfo(VT, RCID, ElemVT, SubRegs) &&
-         TLI.isTypeLegal(VT) && TLI.getRegClassFor(VT)->getID() == RCID;
+  if (!VT.isFixedLengthVector() || !TLI.isTypeLegal(VT))
+    return false;
+  unsigned LegalRCID = TLI.getRegClassFor(VT)->getID();
+  bool FPInGPR = VT.getVectorElementType() == MVT::f32 &&
+                 (LegalRCID == RISCV::GPRG2RegClassID ||
+                  LegalRCID == RISCV::GPRG4RegClassID ||
+                  LegalRCID == RISCV::GPRG8RegClassID);
+  if (!getXVortexLanesInfo(VT, FPInGPR, RCID, ElemVT, SubRegs) ||
+      (LegalRCID != RCID && LegalRCID != getXVortexGroupLoRCID(RCID)))
+    return false;
+  RCID = LegalRCID;
+  return true;
 }
 
 // A v2f32/v4f32 load or store that is one vx_flw.d/.q or vx_fsw.d/.q: each
@@ -22787,13 +22860,22 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
     if (VT.isFixedLengthVector() && VT.isInteger() &&
         VT.getVectorElementType() != Subtarget.getXLenVT())
       return std::make_pair(0U, nullptr);
+    // An asm runs in window 0, so its groups are the ones below x32. An f32
+    // group bound where Zfinx keeps f32 vectors in GPR groups is a GPR group.
+    bool FPInGPR = !Subtarget.hasStdExtF() && isTypeLegal(VT);
     switch (VT.SimpleTy) {
-    case MVT::v2f32: return std::make_pair(0U, &RISCV::FPRG2RegClass);
-    case MVT::v4f32: return std::make_pair(0U, &RISCV::FPRG4RegClass);
-    case MVT::v8f32: return std::make_pair(0U, &RISCV::FPRG8RegClass);
-    case MVT::v2i32: case MVT::v2i64: return std::make_pair(0U, &RISCV::GPRG2RegClass);
-    case MVT::v4i32: case MVT::v4i64: return std::make_pair(0U, &RISCV::GPRG4RegClass);
-    case MVT::v8i32: case MVT::v8i64: return std::make_pair(0U, &RISCV::GPRG8RegClass);
+    case MVT::v2f32:
+      return std::make_pair(0U, FPInGPR ? &RISCV::GPRG2LoRegClass
+                                        : &RISCV::FPRG2RegClass);
+    case MVT::v4f32:
+      return std::make_pair(0U, FPInGPR ? &RISCV::GPRG4LoRegClass
+                                        : &RISCV::FPRG4RegClass);
+    case MVT::v8f32:
+      return std::make_pair(0U, FPInGPR ? &RISCV::GPRG8LoRegClass
+                                        : &RISCV::FPRG8RegClass);
+    case MVT::v2i32: case MVT::v2i64: return std::make_pair(0U, &RISCV::GPRG2LoRegClass);
+    case MVT::v4i32: case MVT::v4i64: return std::make_pair(0U, &RISCV::GPRG4LoRegClass);
+    case MVT::v8i32: case MVT::v8i64: return std::make_pair(0U, &RISCV::GPRG8LoRegClass);
     default: break;
     }
   }

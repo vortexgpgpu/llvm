@@ -87,6 +87,13 @@ public:
                          MachineBasicBlock::iterator MBBI, const DebugLoc &DL,
                          MCRegister DstReg, MCRegister SrcReg, bool KillSrc,
                          const TargetRegisterClass *RegClass) const;
+  /// Copies an XVortex register group register by register; false if
+  /// DstReg and SrcReg are not groups of one class.
+  bool copyXVortexGroup(MachineBasicBlock &MBB,
+                        MachineBasicBlock::iterator MBBI, const DebugLoc &DL,
+                        MCRegister DstReg, MCRegister SrcReg,
+                        bool KillSrc) const;
+
   void copyPhysReg(MachineBasicBlock &MBB, MachineBasicBlock::iterator MBBI,
                    const DebugLoc &DL, MCRegister DstReg, MCRegister SrcReg,
                    bool KillSrc, bool RenamableDest = false,

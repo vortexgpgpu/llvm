@@ -92,6 +92,24 @@ def : Pat<(riscv_vx_fsw (v4f32 FPRG4:$rs2),
           (VX_FSW_Q FPRG4:$rs2, GPR:$rs1, simm12_lsb0000:$imm12)>;
 } // Predicates = [HasVendorXVortexLdstWide, HasStdExtF, NoStdExtD, IsRV32]
 
+// FP in x registers ('F' disabled): Zfinx keeps f32 values in GPRs.
+def NoStdExtF : Predicate<"!Subtarget->hasStdExtF()">,
+                AssemblerPredicate<(all_of (not FeatureStdExtF)),
+                                   "FP in x registers ('F' disabled)">;
+
+// Zfinx keeps an f32 vector in the GPR group class of the XLen vector of its
+// size (with the register tuples), so a bitcast between them is no
+// instruction.
+multiclass VXGroupBitcast<ValueType IntVT, ValueType FPVT, RegisterClass RC> {
+  def : Pat<(FPVT (bitconvert (IntVT RC:$rs))), (FPVT RC:$rs)>;
+  def : Pat<(IntVT (bitconvert (FPVT RC:$rs))), (IntVT RC:$rs)>;
+}
+let Predicates = [HasVendorXVortex, HasStdExtZfinx, NoStdExtF, IsRV32] in {
+defm : VXGroupBitcast<v2i32, v2f32, GPRG2>;
+defm : VXGroupBitcast<v4i32, v4f32, GPRG4>;
+defm : VXGroupBitcast<v8i32, v8f32, GPRG8>;
+}
+
 // Spill and reload of the XVortex register groups. Each stays one instruction
 // through register allocation, so the group's live interval is one def or
 // use, and RISCVExpandPseudo splits it into one scalar access per register.
@@ -105,7 +123,7 @@ multiclass VXGroupSpill<RegisterClass RC, int NumRegs> {
 let hasSideEffects = 0 in {
 defm PseudoVX_GPRG2 : VXGroupSpill<GPRG2, 2>;
 defm PseudoVX_GPRG4 : VXGroupSpill<GPRG4, 4>;
-defm PseudoVX_GPRG8 : VXGroupSpill<GPRG8, 8>;
+defm PseudoVX_GPRG8 : VXGroupSpill<GPRG8A2, 8>;
 defm PseudoVX_FPRG2 : VXGroupSpill<FPRG2, 2>;
 defm PseudoVX_FPRG4 : VXGroupSpill<FPRG4, 4>;
 defm PseudoVX_FPRG8 : VXGroupSpill<FPRG8, 8>;

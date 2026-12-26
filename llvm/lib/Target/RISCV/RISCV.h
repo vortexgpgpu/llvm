@@ -148,6 +148,10 @@ bool useVortexLaunchCounts();
 std::optional<double> getVortexFunctionRuns(const Function &F);
 bool useVortexWindowSched(const MCSubtargetInfo &STI);
 bool useVortexWindowHints(const MCSubtargetInfo &STI);
+// A subtarget with register windows: vector values take the register tuples
+// (GPRG2/4/8) of every window; without windows integer vectors keep to
+// window 0 (GPRG*Lo) and Zfinx f32 vectors are scalarized.
+bool useVortexRegTuples(const MCSubtargetInfo &STI);
 // The -riscv-vortex-align-insts option: the pipeline may need the alignment
 // pass; and whether it applies to code for ST (compressed Vortex code, by
 // default with register windows).

@@ -1,0 +1,116 @@
+# RUN: llc -mtriple=riscv32 -mattr=+zfinx,+xvortex -riscv-vortex-max-regs=256 \
+# RUN:   -run-pass=postrapseudos,riscv-expand-pseudo \
+# RUN:   -verify-machineinstrs -o - %s | FileCheck %s
+
+# Register tuples above x31: copies and spills go register by register, and
+# every register of a group sits in the window of its first.
+
+---
+# Disjoint quads in two windows: one move per register, in order.
+name: copy_quad_across_windows
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x40_x41_x42_x43
+
+    ; CHECK-LABEL: name: copy_quad_across_windows
+    ; CHECK: $x96 = ADDI killed $x40, 0
+    ; CHECK-NEXT: $x97 = ADDI killed $x41, 0
+    ; CHECK-NEXT: $x98 = ADDI killed $x42, 0
+    ; CHECK-NEXT: $x99 = ADDI killed $x43, 0
+    $x96_x97_x98_x99 = COPY killed $x40_x41_x42_x43
+    PseudoRET implicit $x96_x97_x98_x99
+...
+---
+# A pair above x31 is not a GPRPair: it is copied as a group.
+name: copy_pair_high
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10_x11
+
+    ; CHECK-LABEL: name: copy_pair_high
+    ; CHECK: $x34 = ADDI killed $x10, 0
+    ; CHECK-NEXT: $x35 = ADDI killed $x11, 0
+    $x34_x35 = COPY killed $x10_x11
+    PseudoRET implicit $x34_x35
+...
+---
+# Octets at even bases overlap: copied up, the last register goes first so
+# each is read before it is overwritten, and no source is killed.
+name: copy_octet_overlap_up
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x40_x41_x42_x43_x44_x45_x46_x47
+
+    ; CHECK-LABEL: name: copy_octet_overlap_up
+    ; CHECK: $x49 = ADDI $x47, 0
+    ; CHECK-NEXT: $x48 = ADDI $x46, 0
+    ; CHECK-NEXT: $x47 = ADDI $x45, 0
+    ; CHECK-NEXT: $x46 = ADDI $x44, 0
+    ; CHECK-NEXT: $x45 = ADDI $x43, 0
+    ; CHECK-NEXT: $x44 = ADDI $x42, 0
+    ; CHECK-NEXT: $x43 = ADDI $x41, 0
+    ; CHECK-NEXT: $x42 = ADDI $x40, 0
+    $x42_x43_x44_x45_x46_x47_x48_x49 = COPY killed $x40_x41_x42_x43_x44_x45_x46_x47
+    PseudoRET implicit $x42_x43_x44_x45_x46_x47_x48_x49
+...
+---
+# Copied down, in order.
+name: copy_octet_overlap_down
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x44_x45_x46_x47_x48_x49_x50_x51
+
+    ; CHECK-LABEL: name: copy_octet_overlap_down
+    ; CHECK: $x40 = ADDI $x44, 0
+    ; CHECK-NEXT: $x41 = ADDI $x45, 0
+    ; CHECK-NEXT: $x42 = ADDI $x46, 0
+    ; CHECK-NEXT: $x43 = ADDI $x47, 0
+    ; CHECK-NEXT: $x44 = ADDI $x48, 0
+    ; CHECK-NEXT: $x45 = ADDI $x49, 0
+    ; CHECK-NEXT: $x46 = ADDI $x50, 0
+    ; CHECK-NEXT: $x47 = ADDI $x51, 0
+    $x40_x41_x42_x43_x44_x45_x46_x47 = COPY killed $x44_x45_x46_x47_x48_x49_x50_x51
+    PseudoRET implicit $x40_x41_x42_x43_x44_x45_x46_x47
+...
+---
+# Spill and reload of a group above x31: one access per register.
+name: spill_reload_high
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x2, $x64_x65_x66_x67, $x226_x227
+
+    ; CHECK-LABEL: name: spill_reload_high
+    ; CHECK: SW $x64, $x2, 16
+    ; CHECK-NEXT: SW $x65, $x2, 20
+    ; CHECK-NEXT: SW $x66, $x2, 24
+    ; CHECK-NEXT: SW $x67, $x2, 28
+    ; CHECK-NEXT: SW $x226, $x2, 32
+    ; CHECK-NEXT: SW $x227, $x2, 36
+    ; CHECK-NEXT: $x88 = LW $x2, 16
+    ; CHECK-NEXT: $x89 = LW $x2, 20
+    ; CHECK-NEXT: $x90 = LW $x2, 24
+    ; CHECK-NEXT: $x91 = LW $x2, 28
+    PseudoVX_GPRG4_SPILL killed $x64_x65_x66_x67, $x2, 16
+    PseudoVX_GPRG2_SPILL killed $x226_x227, $x2, 32
+    $x88_x89_x90_x91 = PseudoVX_GPRG4_RELOAD $x2, 16
+    PseudoRET implicit $x88_x89_x90_x91
+...
+---
+# An octet at an even base that is not a multiple of 8.
+name: spill_octet_a2
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x2, $x42_x43_x44_x45_x46_x47_x48_x49
+
+    ; CHECK-LABEL: name: spill_octet_a2
+    ; CHECK: SW $x42, $x2, 0
+    ; CHECK: SW $x49, $x2, 28
+    PseudoVX_GPRG8_SPILL killed $x42_x43_x44_x45_x46_x47_x48_x49, $x2, 0
+    PseudoRET
+...
