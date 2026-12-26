@@ -20,7 +20,10 @@
 #include "llvm/MC/MCCodeEmitter.h"
 #include "llvm/MC/MCContext.h"
 #include "llvm/MC/MCELFObjectWriter.h"
+#include "llvm/MC/MCRegisterInfo.h"
+#include "llvm/MC/MCSectionELF.h"
 #include "llvm/MC/MCSubtargetInfo.h"
+#include "llvm/Support/Endian.h"
 
 using namespace llvm;
 
@@ -41,6 +44,8 @@ RISCVTargetELFStreamer::RISCVTargetELFStreamer(MCStreamer &S,
   // its ParseInstruction may call setForceRelocs as well.
   if (STI.hasFeature(RISCV::FeatureRelax))
     static_cast<RISCVAsmBackend &>(MAB).setForceRelocs();
+  if (STI.hasFeature(RISCV::FeatureVendorXVortex))
+    getStreamer().setVortexCode();
 }
 
 RISCVELFStreamer &RISCVTargetELFStreamer::getStreamer() {
@@ -82,6 +87,7 @@ void RISCVTargetELFStreamer::finishAttributeSection() {
 }
 
 void RISCVTargetELFStreamer::finish() {
+  getStreamer().emitVortexRegsNote();
   RISCVTargetStreamer::finish();
   ELFObjectWriter &W = getStreamer().getWriter();
   RISCVABI::ABI ABI = getTargetABI();
@@ -120,6 +126,10 @@ void RISCVTargetELFStreamer::reset() {
   AttributeSection = nullptr;
 }
 
+void RISCVTargetELFStreamer::emitDirectiveVortexMaxRegs(unsigned MaxRegs) {
+  getStreamer().setVortexMaxRegs(MaxRegs);
+}
+
 void RISCVTargetELFStreamer::emitDirectiveVariantCC(MCSymbol &Symbol) {
   getStreamer().getAssembler().registerSymbol(Symbol);
   cast<MCSymbolELF>(Symbol).setOther(ELF::STO_RISCV_VARIANT_CC);
@@ -130,6 +140,9 @@ void RISCVELFStreamer::reset() {
   MCELFStreamer::reset();
   LastMappingSymbols.clear();
   LastEMS = EMS_None;
+  VortexCode = false;
+  VortexMaxWindow = -1;
+  VortexDataTail.clear();
 }
 
 void RISCVELFStreamer::emitDataMappingSymbol() {
@@ -166,24 +179,182 @@ void RISCVELFStreamer::changeSection(MCSection *Section, uint32_t Subsection) {
 void RISCVELFStreamer::emitInstruction(const MCInst &Inst,
                                        const MCSubtargetInfo &STI) {
   emitInstructionsMappingSymbol();
+  noteVortexInstruction(Inst, STI);
   MCELFStreamer::emitInstruction(Inst, STI);
 }
 
 void RISCVELFStreamer::emitBytes(StringRef Data) {
   emitDataMappingSymbol();
+  noteVortexData(Data);
   MCELFStreamer::emitBytes(Data);
 }
 
 void RISCVELFStreamer::emitFill(const MCExpr &NumBytes, uint64_t FillValue,
                                 SMLoc Loc) {
   emitDataMappingSymbol();
+  noteVortexFill(FillValue & 0xff, 1);
   MCELFStreamer::emitFill(NumBytes, FillValue, Loc);
 }
 
 void RISCVELFStreamer::emitValueImpl(const MCExpr *Value, unsigned Size,
                                      SMLoc Loc) {
   emitDataMappingSymbol();
+  // A value known now reaches emitBytes; one the linker resolves could be
+  // any word, a window write included.
+  int64_t Abs;
+  if (inExecutableSection() &&
+      !Value->evaluateAsAbsolute(Abs, getAssemblerPtr()))
+    noteVortexWindow(7);
   MCELFStreamer::emitValueImpl(Value, Size, Loc);
+}
+
+void RISCVELFStreamer::emitFill(const MCExpr &NumValues, int64_t Size,
+                                int64_t Expr, SMLoc Loc) {
+  // A count known now emits each value through emitBytes.
+  int64_t Count;
+  if (!NumValues.evaluateAsAbsolute(Count, getAssemblerPtr()) && Size > 0)
+    noteVortexFill(Expr, std::min<int64_t>(Size, 8));
+  MCELFStreamer::emitFill(NumValues, Size, Expr, Loc);
+}
+
+void RISCVELFStreamer::emitValueToAlignment(Align Alignment, int64_t Value,
+                                            unsigned ValueSize,
+                                            unsigned MaxBytesToEmit) {
+  noteVortexFill(Value, ValueSize);
+  MCELFStreamer::emitValueToAlignment(Alignment, Value, ValueSize,
+                                      MaxBytesToEmit);
+}
+
+void RISCVELFStreamer::emitValueToOffset(const MCExpr *Offset,
+                                         unsigned char Value, SMLoc Loc) {
+  noteVortexFill(Value, 1);
+  MCELFStreamer::emitValueToOffset(Offset, Value, Loc);
+}
+
+// .note.vortex: how many registers per thread the object's code needs. Only
+// a window write (vx_rwin or vx_rpfx) reaches a register above x31, so the
+// count is the highest window any of them sets, found from the encoding of
+// every instruction that can be one: the mnemonics, `.insn` and raw `.insn`
+// words, whether from the compiler, inline asm, module asm or an assembler
+// source. Register operands above x31 count too. Data in an executable
+// section is scanned at every byte offset for a window write; a value only
+// the linker knows counts as the highest window. The linker takes the most
+// any input needs and checks the linked code again (lld).
+bool RISCVELFStreamer::inExecutableSection() const {
+  const MCSection *Sec = getCurrentSectionOnly();
+  return Sec && (cast<MCSectionELF>(Sec)->getFlags() & ELF::SHF_EXECINSTR);
+}
+
+void RISCVELFStreamer::noteVortexWindow(unsigned Win) {
+  VortexMaxWindow = std::max<int>(VortexMaxWindow, Win);
+}
+
+void RISCVELFStreamer::noteVortexInstruction(const MCInst &Inst,
+                                             const MCSubtargetInfo &STI) {
+  if (STI.hasFeature(RISCV::FeatureVendorXVortex))
+    VortexCode = true;
+  if (const MCSection *Sec = getCurrentSectionOnly())
+    VortexDataTail.erase(Sec);
+
+  switch (Inst.getOpcode()) {
+  case RISCV::VX_RWIN:
+  case RISCV::VX_RPFX:
+  case RISCV::InsnR:
+  case RISCV::InsnR4:
+  case RISCV::InsnI:
+  case RISCV::InsnI_Mem:
+  case RISCV::InsnS:
+  case RISCV::InsnB:
+  case RISCV::InsnU:
+  case RISCV::InsnJ:
+  case RISCV::Insn32: {
+    SmallVector<char, 8> Code;
+    SmallVector<MCFixup, 2> Fixups;
+    getAssembler().getEmitter().encodeInstruction(Inst, Code, Fixups, STI);
+    if (Code.size() != 4)
+      break;
+    uint32_t Word = support::endian::read32le(Code.data());
+    if (auto Win = RISCV::getVortexWindowWrite(Word))
+      noteVortexWindow(*Win);
+    // A custom-2 word with a field the linker fills (`.insn i 0x5b, 3, x7,
+    // x7, %lo(sym)`) may become a window write to any window.
+    else if ((Word & 0x7f) == 0x5b && !Fixups.empty())
+      noteVortexWindow(7);
+    break;
+  }
+  default:
+    break;
+  }
+
+  const MCRegisterInfo &MRI = *getContext().getRegisterInfo();
+  const MCRegisterClass &GPR = MRI.getRegClass(RISCV::GPRRegClassID);
+  const MCRegisterClass &GPRF16 = MRI.getRegClass(RISCV::GPRF16RegClassID);
+  const MCRegisterClass &GPRF32 = MRI.getRegClass(RISCV::GPRF32RegClassID);
+  for (const MCOperand &MO : Inst) {
+    if (!MO.isReg() || !MO.getReg())
+      continue;
+    // A register group (tuple) counts by each of its registers.
+    for (MCRegister R : MRI.subregs_inclusive(MO.getReg()))
+      if (GPR.contains(R) || GPRF16.contains(R) || GPRF32.contains(R))
+        noteVortexWindow(MRI.getEncodingValue(R) >> 5);
+  }
+}
+
+void RISCVELFStreamer::noteVortexData(StringRef Bytes) {
+  if (!inExecutableSection() || Bytes.empty())
+    return;
+  SmallString<4> &Tail = VortexDataTail[getCurrentSectionOnly()];
+  SmallString<64> Buf(Tail);
+  Buf.append(Bytes);
+  for (size_t I = 0; I + 4 <= Buf.size(); ++I)
+    if (auto Win = RISCV::getVortexWindowWrite(
+            support::endian::read32le(Buf.data() + I)))
+      noteVortexWindow(*Win);
+  Tail = StringRef(Buf).take_back(3);
+}
+
+// Fill and alignment bytes: two copies of the value hold every word the fill
+// can form, with the data before it.
+void RISCVELFStreamer::noteVortexFill(uint64_t Value, unsigned ValueSize) {
+  if (!inExecutableSection() || ValueSize == 0 || ValueSize > 8)
+    return;
+  SmallString<16> Bytes;
+  for (unsigned Copy = 0; Copy < 2; ++Copy)
+    for (unsigned I = 0; I < ValueSize; ++I)
+      Bytes.push_back(char(Value >> (8 * I)));
+  noteVortexData(Bytes);
+}
+
+// The note the Vortex loader reads (sw/kernel/scripts/vxbin.py):
+//   namesz = 7, descsz = 12, type = NT_VORTEX_REGS (1), name = "Vortex"
+//   desc = { version (1), registers named (32 x windows),
+//            registers the code was built for (-riscv-vortex-max-regs) }
+// so that a device with fewer registers per thread refuses the kernel instead
+// of running it with the wrong registers. Non-allocated, so the device image
+// does not change. An object with XVortex code that names only x0..x31 and
+// was built for 32 registers carries none: no note means 32.
+void RISCVELFStreamer::emitVortexRegsNote() {
+  if (!VortexCode)
+    return;
+  unsigned Named = 32 * (std::max(VortexMaxWindow, 0) + 1);
+  unsigned BuiltFor =
+      std::max({RISCV::getVortexMaxRegs(), VortexMaxRegs, Named});
+  if (BuiltFor <= 32)
+    return;
+  MCSection *Note =
+      getContext().getELFSection(".note.vortex", ELF::SHT_NOTE, /*Flags=*/0);
+  pushSection();
+  switchSection(Note);
+  emitValueToAlignment(Align(4), 0, 1, 0);
+  emitInt32(7);  // namesz
+  emitInt32(12); // descsz
+  emitInt32(1);  // NT_VORTEX_REGS
+  emitBytes(StringRef("Vortex\0", 7));
+  emitValueToAlignment(Align(4), 0, 1, 0);
+  emitInt32(1); // version
+  emitInt32(Named);
+  emitInt32(BuiltFor);
+  popSection();
 }
 
 namespace llvm {

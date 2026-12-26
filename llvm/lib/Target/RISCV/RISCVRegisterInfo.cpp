@@ -228,11 +228,6 @@ RISCVRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   }
 }
 
-static cl::opt<unsigned> VortexMaxRegs(
-    "riscv-vortex-max-regs", cl::Hidden, cl::init(32),
-    cl::desc("Registers per thread reachable through Vortex register "
-             "windows (32, 64, 128 or 256)"));
-
 static cl::opt<bool> VortexWindowSched(
     "riscv-vortex-window-sched", cl::Hidden, cl::init(true),
     cl::desc("Window-friendly pre-RA scheduling for register windows"));
@@ -240,8 +235,7 @@ static cl::opt<bool> VortexWindowSched(
 bool RISCV::useVortexWindowHeuristics(const MCSubtargetInfo &STI) {
   return getVortexMaxRegs(STI) > 32;
 }
-// The level-order scheduler also cuts spills in register-rich code, so it
-// serves every encoding, not only sticky windows.
+// The level-order scheduler also cuts spills in register-rich code.
 bool RISCV::useVortexWindowSched(const MCSubtargetInfo &STI) {
   return getVortexMaxRegs(STI) > 32 && VortexWindowSched;
 }
@@ -253,18 +247,6 @@ bool RISCV::useVortexWindowSched(const MCSubtargetInfo &STI) {
 // registers.
 bool RISCV::useVortexRegTuples(const MCSubtargetInfo &STI) {
   return getVortexMaxRegs(STI) > 32;
-}
-
-unsigned RISCV::getVortexMaxRegs() {
-  unsigned N = VortexMaxRegs;
-  if (N != 32 && N != 64 && N != 128 && N != 256)
-    report_fatal_error("-riscv-vortex-max-regs must be 32, 64, 128 or 256");
-  return N;
-}
-
-// The windows are a Vortex extension: other RISC-V targets keep x0..x31.
-unsigned RISCV::getVortexMaxRegs(const MCSubtargetInfo &STI) {
-  return STI.hasFeature(RISCV::FeatureVendorXVortex) ? getVortexMaxRegs() : 32;
 }
 
 BitVector RISCVRegisterInfo::getReservedRegs(const MachineFunction &MF) const {

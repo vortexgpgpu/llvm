@@ -15,6 +15,8 @@
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCRegisterInfo.h"
 #include "llvm/MC/MCSubtargetInfo.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/TargetParser.h"
 #include "llvm/TargetParser/Triple.h"
@@ -104,6 +106,31 @@ MCRegister getBPReg() { return RISCV::X9; }
 MCRegister getSCSPReg() { return RISCV::X3; }
 
 } // namespace RISCVABI
+
+static cl::opt<unsigned> VortexMaxRegs(
+    "riscv-vortex-max-regs", cl::Hidden, cl::init(32),
+    cl::desc("Registers per thread reachable through Vortex register "
+             "windows (32, 64, 128 or 256)"));
+
+unsigned RISCV::getVortexMaxRegs() {
+  unsigned N = VortexMaxRegs;
+  if (N != 32 && N != 64 && N != 128 && N != 256)
+    report_fatal_error("-riscv-vortex-max-regs must be 32, 64, 128 or 256");
+  return N;
+}
+
+// The windows are a Vortex extension: other RISC-V targets keep x0..x31.
+unsigned RISCV::getVortexMaxRegs(const MCSubtargetInfo &STI) {
+  return STI.hasFeature(RISCV::FeatureVendorXVortex) ? getVortexMaxRegs() : 32;
+}
+
+std::optional<unsigned> RISCV::getVortexWindowWrite(uint32_t Insn) {
+  unsigned Funct7 = Insn >> 25;
+  if ((Insn & 0x7f) != 0x5b || (Funct7 != 1 && Funct7 != 2))
+    return std::nullopt;
+  return std::max({(Insn >> 7) & 7, (Insn >> 15) & 7, (Insn >> 20) & 7,
+                   (Insn >> 12) & 7});
+}
 
 namespace RISCVFeatures {
 

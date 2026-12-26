@@ -235,6 +235,7 @@ class RISCVAsmParser : public MCTargetAsmParser {
   bool parseDirectiveAttribute();
   bool parseDirectiveInsn(SMLoc L);
   bool parseDirectiveVariantCC();
+  bool parseDirectiveVortexMaxRegs();
 
   /// Helper to reset target features for a new arch string. It
   /// also records the new arch string that is expanded by RISCVISAInfo
@@ -3058,6 +3059,8 @@ ParseStatus RISCVAsmParser::parseDirective(AsmToken DirectiveID) {
     return parseDirectiveInsn(DirectiveID.getLoc());
   if (IDVal == ".variant_cc")
     return parseDirectiveVariantCC();
+  if (IDVal == ".vortex_max_regs")
+    return parseDirectiveVortexMaxRegs();
 
   return ParseStatus::NoMatch;
 }
@@ -3490,6 +3493,23 @@ bool RISCVAsmParser::parseDirectiveVariantCC() {
     return true;
   getTargetStreamer().emitDirectiveVariantCC(
       *getContext().getOrCreateSymbol(Name));
+  return false;
+}
+
+/// parseDirectiveVortexMaxRegs
+///  ::= .vortex_max_regs (32 | 64 | 128 | 256)
+/// The registers per thread the code is built for (-riscv-vortex-max-regs of
+/// the compile), recorded in .note.vortex.
+bool RISCVAsmParser::parseDirectiveVortexMaxRegs() {
+  SMLoc Loc = getLoc();
+  int64_t N;
+  if (getParser().parseAbsoluteExpression(N))
+    return true;
+  if (N != 32 && N != 64 && N != 128 && N != 256)
+    return Error(Loc, "expected 32, 64, 128 or 256");
+  if (parseEOL())
+    return true;
+  getTargetStreamer().emitDirectiveVortexMaxRegs(N);
   return false;
 }
 

@@ -58,15 +58,9 @@ extern const SubtargetFeatureKV RISCVFeatureKV[RISCV::NumSubtargetFeatures];
 namespace {
 class RISCVAsmPrinter : public AsmPrinter {
   const RISCVSubtarget *STI;
-  // Vortex register windows: the highest window the module's XVortex code
-  // names, -1 without XVortex code (see emitVortexRegsNote).
-  int VortexMaxWindow = -1;
   // The instruction being emitted keeps its 32-bit encoding (see
   // RISCVMachineFunctionInfo::isKeptUncompressed).
   bool KeepUncompressed = false;
-
-  void noteVortexWindows(const MachineFunction &MF);
-  void emitVortexRegsNote();
 
 public:
   explicit RISCVAsmPrinter(TargetMachine &TM,
@@ -547,7 +541,6 @@ bool RISCVAsmPrinter::runOnMachineFunction(MachineFunction &MF) {
 
   SetupMachineFunction(MF);
   emitFunctionBody();
-  noteVortexWindows(MF);
 
   // Emit the XRay table
   emitXRayTable();
@@ -651,103 +644,15 @@ void RISCVAsmPrinter::emitStartOfAsmFile(Module &M) {
   // the relax feature); keep it off when this assembly is assembled again.
   if (RISCV::getVortexMaxRegs(SubtargetInfo) > 32)
     RTS.emitDirectiveOptionNoRelax();
-}
-
-// Highest window of an inline-asm vx_rwin or vx_rpfx with literal windows; a
-// window given by an operand counts as the highest the code may name.
-static unsigned inlineAsmWindow(StringRef Asm, unsigned MaxWin) {
-  unsigned Win = 0;
-  for (StringRef Op : {"vx_rwin", "vx_rpfx"}) {
-    for (size_t Pos = Asm.find(Op); Pos != StringRef::npos;
-         Pos = Asm.find(Op, Pos + Op.size())) {
-      StringRef Args = Asm.substr(Pos + Op.size());
-      Args = Args.take_until([](char C) { return C == '\n' || C == ';'; });
-      SmallVector<StringRef, 4> Fields;
-      Args.split(Fields, ',');
-      for (StringRef F : Fields) {
-        unsigned V;
-        if (F.trim().getAsInteger(0, V))
-          return MaxWin;
-        Win = std::max(Win, V);
-      }
-    }
-  }
-  return std::min(Win, MaxWin);
-}
-
-// Records the highest window an XVortex function names: through its
-// registers (x32 and up are windows 1-7), its vx_rwin and vx_rpfx, and the
-// window instructions its inline asm spells out.
-void RISCVAsmPrinter::noteVortexWindows(const MachineFunction &MF) {
-  if (!STI->hasVendorXVortex())
-    return;
-  const RISCVRegisterInfo *TRI = STI->getRegisterInfo();
-  constexpr unsigned MaxWin = 7; // x224..x255
-  unsigned Win = 0;
-  for (const MachineBasicBlock &MBB : MF) {
-    for (const MachineInstr &MI : MBB) {
-      if (MI.getOpcode() == RISCV::VX_RWIN || MI.getOpcode() == RISCV::VX_RPFX) {
-        for (const MachineOperand &MO : MI.operands())
-          if (MO.isImm())
-            Win = std::max<unsigned>(Win, MO.getImm());
-        continue;
-      }
-      if (MI.isInlineAsm())
-        Win = std::max(Win, inlineAsmWindow(MI.getOperand(0).getSymbolName(),
-                                            MaxWin));
-      for (const MachineOperand &MO : MI.operands()) {
-        if (!MO.isReg() || !MO.getReg().isPhysical())
-          continue;
-        MCRegister Reg = MO.getReg();
-        if (RISCV::GPRRegClass.contains(Reg) ||
-            RISCV::GPRF16RegClass.contains(Reg) ||
-            RISCV::GPRF32RegClass.contains(Reg) ||
-            RISCV::GPRPairRegClass.contains(Reg))
-          Win = std::max<unsigned>(Win, TRI->getEncodingValue(Reg) >> 5);
-      }
-    }
-  }
-  VortexMaxWindow = std::max<int>(VortexMaxWindow, Win);
-}
-
-// A note that tells the Vortex loader how many registers per thread the code
-// needs, so that a device with fewer can refuse it instead of running it with
-// the wrong registers:
-//   namesz = 7, descsz = 12, type = NT_VORTEX_REGS (1), name = "Vortex"
-//   desc = { version (1), registers named (32 x windows),
-//            registers the code was built for (-riscv-vortex-max-regs) }
-// Non-allocated, so the device image does not change. A linked kernel holds
-// one per object; the loader takes the largest. Code that needs only x0..x31
-// and was built for 32 registers carries none: no note means 32.
-void RISCVAsmPrinter::emitVortexRegsNote() {
-  if (VortexMaxWindow < 0)
-    return;
-  unsigned Named = 32 * (VortexMaxWindow + 1);
-  unsigned BuiltFor = RISCV::getVortexMaxRegs();
-  if (Named <= 32 && BuiltFor <= 32)
-    return;
-  MCSection *Note =
-      OutContext.getELFSection(".note.vortex", ELF::SHT_NOTE, /*Flags=*/0);
-  OutStreamer->pushSection();
-  OutStreamer->switchSection(Note);
-  OutStreamer->emitValueToAlignment(Align(4));
-  OutStreamer->emitInt32(7);  // namesz
-  OutStreamer->emitInt32(12); // descsz
-  OutStreamer->emitInt32(1);  // NT_VORTEX_REGS
-  OutStreamer->emitBytes(StringRef("Vortex\0", 7));
-  OutStreamer->emitValueToAlignment(Align(4));
-  OutStreamer->emitInt32(1); // version
-  OutStreamer->emitInt32(Named);
-  OutStreamer->emitInt32(BuiltFor);
-  OutStreamer->popSection();
+  // The registers the code is built for, for .note.vortex when this assembly
+  // is assembled again.
+  if (RISCV::getVortexMaxRegs() > 32)
+    RTS.emitDirectiveVortexMaxRegs(RISCV::getVortexMaxRegs());
 }
 
 void RISCVAsmPrinter::emitEndOfAsmFile(Module &M) {
   RISCVTargetStreamer &RTS =
       static_cast<RISCVTargetStreamer &>(*OutStreamer->getTargetStreamer());
-
-  if (TM.getTargetTriple().isOSBinFormatELF())
-    emitVortexRegsNote();
 
   if (TM.getTargetTriple().isOSBinFormatELF())
     RTS.finishAttributeSection();

@@ -128,12 +128,7 @@ FunctionPass *createRISCVVortexRVCAlignPass();
 void initializeRISCVVortexRVCAlignPass(PassRegistry &);
 
 namespace RISCV {
-// The -riscv-vortex-max-regs option: registers per thread the Vortex register
-// windows expose (32 = none).
-unsigned getVortexMaxRegs();
-// Registers per thread code for STI may use: the option on an XVortex
-// subtarget, 32 on any other.
-unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
+// getVortexMaxRegs is in MCTargetDesc/RISCVBaseInfo.h.
 // Allocation and scheduling heuristics that serve register windows.
 bool useVortexWindowHeuristics(const MCSubtargetInfo &STI);
 // Whether F is a Vortex kernel entry (the "vortex-kernel" attribute or the

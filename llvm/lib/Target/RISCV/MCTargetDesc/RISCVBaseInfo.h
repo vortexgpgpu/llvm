@@ -22,6 +22,7 @@
 #include "llvm/TargetParser/RISCVISAInfo.h"
 #include "llvm/TargetParser/RISCVTargetParser.h"
 #include "llvm/TargetParser/SubtargetFeature.h"
+#include <optional>
 
 namespace llvm {
 
@@ -544,6 +545,20 @@ llvm::Expected<std::unique_ptr<RISCVISAInfo>>
 parseFeatureBits(bool IsRV64, const FeatureBitset &FeatureBits);
 
 } // namespace RISCVFeatures
+
+namespace RISCV {
+// The -riscv-vortex-max-regs option: registers per thread the Vortex register
+// windows expose (32 = none).
+unsigned getVortexMaxRegs();
+// Registers per thread code for STI may use: the option on an XVortex
+// subtarget, 32 on any other.
+unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
+// The highest window the Vortex window write Insn sets: a vx_rwin or vx_rpfx
+// (custom-2 opcode 0x5b, funct7 1 or 2), which the hardware decodes by opcode
+// and funct7 alone, with a 3-bit window in the low bits of each of the rd,
+// rs1, rs2 and funct3 (rs3) fields. None for any other 32-bit instruction.
+std::optional<unsigned> getVortexWindowWrite(uint32_t Insn);
+} // namespace RISCV
 
 namespace RISCVRVC {
 // x32..x255 (and their f16/f32 views): Vortex window registers.
