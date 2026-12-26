@@ -274,6 +274,22 @@ static std::string vortexFeatures(StringRef FS) {
   return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
 }
 
+static cl::opt<bool> VortexIPRA(
+    "riscv-vortex-ipra", cl::Hidden, cl::init(false),
+    cl::desc("With Vortex register windows, allocate registers across calls "
+             "within the module (interprocedural register allocation)"));
+
+// x32 and up are caller-saved, so with windows every value live across a call
+// to a device function is spilled or squeezed into s0-s11, however many
+// registers the callee leaves alone. A callee compiled earlier in the module
+// clobbers only the registers it uses; interprocedural register allocation
+// gives its calls that clobber mask, so the caller keeps such values in the
+// registers above.
+bool RISCVTargetMachine::useIPRA() const {
+  return VortexIPRA && hasVortex(getTargetFeatureString()) &&
+         RISCV::getVortexMaxRegs() > 32;
+}
+
 // A Vortex kernel with register windows, built without a named CPU or tuning,
 // is tuned for the Vortex core of its XLEN, so the scheduler sees its
 // latencies; generic tuning has no scheduling model. Without windows the
