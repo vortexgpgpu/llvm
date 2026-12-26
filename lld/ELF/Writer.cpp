@@ -375,6 +375,9 @@ template <class ELFT> void Writer<ELFT>::run() {
         writeTrapInstr();
       writeHeader();
       writeSections();
+      // The Vortex register note counts the windows of the written code.
+      if (ctx.arg.emachine == EM_RISCV && !ctx.arg.relocatable)
+        writeVortexRegsNote(ctx);
     } else {
       writeSectionsBinary();
     }
