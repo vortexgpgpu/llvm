@@ -1008,6 +1008,12 @@ public:
   /// Should the Select Optimization pass be enabled and ran.
   bool enableSelectOptimize() const;
 
+  /// Should SROA annotate each value it stores into a promoted slice of an
+  /// aggregate alloca with !alloca.slot, so that code generation can keep
+  /// the values of neighbouring slices together (e.g. in one register
+  /// window).
+  bool shouldAnnotateAllocaSlots() const;
+
   /// Should the Select Optimization pass treat the given instruction like a
   /// select, potentially converting it to a conditional branch. This can
   /// include select-like instructions like or(zext(c), x) that can be converted
@@ -2068,6 +2074,7 @@ public:
   virtual MemCmpExpansionOptions
   enableMemCmpExpansion(bool OptSize, bool IsZeroCmp) const = 0;
   virtual bool enableSelectOptimize() = 0;
+  virtual bool shouldAnnotateAllocaSlots() const = 0;
   virtual bool shouldTreatInstructionLikeSelect(const Instruction *I) = 0;
   virtual bool enableInterleavedAccessVectorization() = 0;
   virtual bool enableMaskedInterleavedAccessVectorization() = 0;
@@ -2691,6 +2698,9 @@ public:
   }
   bool enableSelectOptimize() override {
     return Impl.enableSelectOptimize();
+  }
+  bool shouldAnnotateAllocaSlots() const override {
+    return Impl.shouldAnnotateAllocaSlots();
   }
   bool shouldTreatInstructionLikeSelect(const Instruction *I) override {
     return Impl.shouldTreatInstructionLikeSelect(I);

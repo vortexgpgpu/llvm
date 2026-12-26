@@ -520,6 +520,10 @@ private:
   /// calls, if applicable.
   CalledGlobalsMap CalledGlobalsInfo;
 
+  /// The !alloca.slot of the value each virtual register holds, noted by
+  /// instruction selection (TargetTransformInfo::shouldAnnotateAllocaSlots).
+  DenseMap<Register, MDNode *> VRegAllocaSlots;
+
   // Callbacks for insertion and removal.
   void handleInsertion(MachineInstr &MI);
   void handleRemoval(MachineInstr &MI);
@@ -1218,6 +1222,19 @@ public:
   auto getCalledGlobals() const {
     return llvm::make_range(CalledGlobalsInfo.begin(), CalledGlobalsInfo.end());
   }
+
+  /// Notes that virtual register Reg holds a value with !alloca.slot Slot.
+  void setVRegAllocaSlot(Register Reg, MDNode *Slot) {
+    VRegAllocaSlots[Reg] = Slot;
+  }
+
+  /// The !alloca.slot noted for each virtual register. Instruction selection
+  /// fills it; it is not kept up to date afterwards, so a consumer reads it
+  /// right after selection and may clear it.
+  const DenseMap<Register, MDNode *> &getVRegAllocaSlots() const {
+    return VRegAllocaSlots;
+  }
+  void clearVRegAllocaSlots() { VRegAllocaSlots.clear(); }
 
   /// \name Exception Handling
   /// \{

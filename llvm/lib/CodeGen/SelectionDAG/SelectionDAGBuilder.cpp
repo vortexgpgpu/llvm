@@ -1333,6 +1333,7 @@ void SelectionDAGBuilder::visit(const Instruction &I) {
   std::unique_ptr<SelectionDAG::DAGNodeInsertedListener> InsertedListener;
   MDNode *PCSectionsMD = I.getMetadata(LLVMContext::MD_pcsections);
   MDNode *MMRA = I.getMetadata(LLVMContext::MD_mmra);
+  MDNode *AllocaSlot = I.getMetadata(LLVMContext::MD_alloca_slot);
   if (PCSectionsMD || MMRA) {
     InsertedListener = std::make_unique<SelectionDAG::DAGNodeInsertedListener>(
         DAG, [&](SDNode *) { NodeInserted = true; });
@@ -1345,6 +1346,12 @@ void SelectionDAGBuilder::visit(const Instruction &I) {
     CopyToExportRegsIfNeeded(&I);
 
   // Handle metadata.
+  if (AllocaSlot) {
+    // Dropping it is correct: no warning when the value has no node.
+    auto It = NodeMap.find(&I);
+    if (It != NodeMap.end())
+      DAG.addAllocaSlot(It->second.getNode(), AllocaSlot);
+  }
   if (PCSectionsMD || MMRA) {
     auto It = NodeMap.find(&I);
     if (It != NodeMap.end()) {

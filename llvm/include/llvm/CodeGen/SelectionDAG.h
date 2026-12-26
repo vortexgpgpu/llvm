@@ -294,6 +294,7 @@ class SelectionDAG {
     MDNode *HeapAllocSite = nullptr;
     MDNode *PCSections = nullptr;
     MDNode *MMRA = nullptr;
+    MDNode *AllocaSlot = nullptr;
     CalledGlobalInfo CalledGlobal{};
     bool NoMerge = false;
   };
@@ -2366,6 +2367,15 @@ public:
   /// Set MMRAMetadata to be associated with Node.
   void addMMRAMetadata(const SDNode *Node, MDNode *MMRA) {
     SDEI[Node].MMRA = MMRA;
+  }
+  /// Set the !alloca.slot of the value Node computes.
+  void addAllocaSlot(const SDNode *Node, MDNode *Slot) {
+    SDEI[Node].AllocaSlot = Slot;
+  }
+  /// Return the !alloca.slot of Node, or nullptr if none exists.
+  MDNode *getAllocaSlot(const SDNode *Node) const {
+    auto It = SDEI.find(Node);
+    return It != SDEI.end() ? It->second.AllocaSlot : nullptr;
   }
   /// Return PCSections associated with Node, or nullptr if none exists.
   MDNode *getPCSections(const SDNode *Node) const {

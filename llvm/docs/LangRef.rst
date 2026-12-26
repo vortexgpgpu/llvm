@@ -8275,6 +8275,31 @@ spaces. The interpretation of the address space values is target
 specific. The behavior is undefined if the runtime memory address does
 resolve to an object defined in one of the indicated address spaces.
 
+'``alloca.slot``' Metadata
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``alloca.slot`` metadata may be attached to an instruction whose
+value was stored into a slice of an aggregate ``alloca`` that SROA
+promoted to SSA values. It has two ``i32`` operands: a number that
+identifies the aggregate within the function and the byte offset of the
+slice. Instructions with the same first operand produced values of one
+aggregate; nearby offsets are nearby elements. Code generation may use it
+to keep such values together, for instance to allocate neighbouring
+elements of an array kept in registers into registers that one
+instruction encoding can name together. SROA attaches it only when
+``TargetTransformInfo::shouldAnnotateAllocaSlots`` returns true. It does
+not change semantics; dropping it is always correct.
+
+Example:
+
+.. code-block:: llvm
+
+    %k0 = add i32 %x, %y, !alloca.slot !0  ; element 0 of the first aggregate
+    %k1 = sub i32 %x, %y, !alloca.slot !1  ; element 1
+
+    !0 = !{i32 0, i32 0}
+    !1 = !{i32 0, i32 4}
+
 
 Module Flags Metadata
 =====================

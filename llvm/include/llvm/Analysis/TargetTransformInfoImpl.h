@@ -438,6 +438,8 @@ public:
 
   bool enableSelectOptimize() const { return true; }
 
+  bool shouldAnnotateAllocaSlots() const { return false; }
+
   bool shouldTreatInstructionLikeSelect(const Instruction *I) {
     // A select with two constant operands will usually be better left as a
     // select.

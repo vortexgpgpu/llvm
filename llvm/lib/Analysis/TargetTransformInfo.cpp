@@ -668,6 +668,10 @@ bool TargetTransformInfo::enableSelectOptimize() const {
   return TTIImpl->enableSelectOptimize();
 }
 
+bool TargetTransformInfo::shouldAnnotateAllocaSlots() const {
+  return TTIImpl->shouldAnnotateAllocaSlots();
+}
+
 bool TargetTransformInfo::shouldTreatInstructionLikeSelect(
     const Instruction *I) const {
   return TTIImpl->shouldTreatInstructionLikeSelect(I);

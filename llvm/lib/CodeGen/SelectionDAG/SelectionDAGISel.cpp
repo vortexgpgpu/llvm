@@ -1197,6 +1197,8 @@ public:
       DAG.addPCSections(N, MD);
     if (MDNode *MMRA = DAG.getMMRAMetadata(CurNode))
       DAG.addMMRAMetadata(N, MMRA);
+    if (MDNode *Slot = DAG.getAllocaSlot(CurNode))
+      DAG.addAllocaSlot(N, Slot);
   }
 };
 
