@@ -182,6 +182,7 @@
 // CHECK-NEXT:     xvortex              1.0       'XVortex' (Vortex ISA Extension)
 // CHECK-NEXT:     xvortexamod          1.0       'XVortexAMOD' (Vortex 64-bit Atomics on RV32)
 // CHECK-NEXT:     xvortexldstwide      1.0       'XVortexLdstWide' (Vortex Wide Loads and Stores)
+// CHECK-NEXT:     xvortextcu           1.0       'XVortexTCU' (Vortex Tensor Core Unit)
 // CHECK-NEXT:     xvortextfu           1.0       'XVortexTFU' (Vortex Transcendental Function Unit)
 // CHECK-NEXT:     xwchc                2.2       'Xwchc' (WCH/QingKe additional compressed opcodes)
 // CHECK-EMPTY:

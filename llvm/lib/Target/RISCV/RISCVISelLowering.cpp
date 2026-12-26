@@ -19005,6 +19005,109 @@ static SDValue combineScalarCTPOPToVCPOP(SDNode *N, SelectionDAG &DAG,
   return DAG.getZExtOrTrunc(Pop, DL, VT);
 }
 
+// The lanes of a Vortex tensor-core register group (an f32 vector).
+static void appendVortexGroupLanes(SDValue Group, const SDLoc &DL,
+                                   SelectionDAG &DAG,
+                                   SmallVectorImpl<SDValue> &Ops) {
+  EVT VT = Group.getValueType();
+  for (unsigned I = 0, E = VT.getVectorNumElements(); I < E; ++I)
+    Ops.push_back(DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, MVT::f32, Group,
+                              DAG.getVectorIdxConstant(I, DL)));
+}
+
+// Rewrites a Vortex tensor-core intrinsic on register groups (f32 vectors of
+// 4 to 32 lanes, not legal types) into its RISCVISD node on the groups'
+// lanes, before type legalization: the vectors then only feed or come from
+// lane extracts and BUILD_VECTORs, which legalize lane by lane, and
+// instruction selection gathers the lanes into one register group.
+static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
+                                       TargetLowering::DAGCombinerInfo &DCI) {
+  SelectionDAG &DAG = DCI.DAG;
+  SDLoc DL(N);
+  SmallVector<SDValue, 40> Ops = {N->getOperand(0)};
+  // A register operand (a descriptor, a TMEM address) is an XLen value; on
+  // RV64 the intrinsic's i32 is widened here, as the RISCVISD node's operands
+  // are not legalized.
+  MVT XLenVT = DAG.getSubtarget<RISCVSubtarget>().getXLenVT();
+  auto XLenOperand = [&](SDValue V) {
+    return DAG.getAnyExtOrTrunc(V, DL, XLenVT);
+  };
+  if (!DAG.getSubtarget<RISCVSubtarget>().hasVendorXVortexTCU())
+    report_fatal_error(Twine(Intrinsic::getBaseName(IntNo)) +
+                           " needs the XVortexTCU extension (+xvortextcu)",
+                       /*gen_crash_diag=*/false);
+  unsigned Opc;
+  EVT GroupVT = MVT::Other; // the vector type of the result, if a group
+  switch (IntNo) {
+  case Intrinsic::riscv_vx_wgmma_ss:
+  case Intrinsic::riscv_vx_wgmma_rs: {
+    bool RS = IntNo == Intrinsic::riscv_vx_wgmma_rs;
+    Opc = RS ? RISCVISD::VX_WGMMA_RS : RISCVISD::VX_WGMMA_SS;
+    GroupVT = N->getValueType(0);
+    appendVortexGroupLanes(N->getOperand(2), DL, DAG, Ops); // C
+    if (RS)
+      appendVortexGroupLanes(N->getOperand(3), DL, DAG, Ops); // A fragment
+    else
+      Ops.push_back(XLenOperand(N->getOperand(3))); // A descriptor
+    Ops.push_back(XLenOperand(N->getOperand(4)));   // B descriptor
+    Ops.append(N->op_begin() + 5, N->op_end());     // fmt_s, fmt_d, sparse
+    break;
+  }
+  case Intrinsic::riscv_vx_tmem_ld:
+    Opc = RISCVISD::VX_TMEM_LD;
+    GroupVT = N->getValueType(0);
+    Ops.push_back(XLenOperand(N->getOperand(2))); // address
+    Ops.push_back(N->getOperand(3));              // shape
+    break;
+  case Intrinsic::riscv_vx_tmem_st:
+    Opc = RISCVISD::VX_TMEM_ST;
+    Ops.push_back(XLenOperand(N->getOperand(2)));           // address
+    appendVortexGroupLanes(N->getOperand(3), DL, DAG, Ops); // lanes
+    Ops.push_back(N->getOperand(4));                        // shape
+    break;
+  default:
+    llvm_unreachable("not a Vortex tensor-core group intrinsic");
+  }
+
+  // A group of 32 registers other than x0's, and the register A fragment at
+  // x56..x59, exist only with register windows.
+  unsigned MaxRegs =
+      RISCV::getVortexMaxRegs(DAG.getSubtarget<RISCVSubtarget>());
+  if (MaxRegs < 64) {
+    unsigned GroupSize =
+        GroupVT.isVector()
+            ? GroupVT.getVectorNumElements()
+            : (IntNo == Intrinsic::riscv_vx_tmem_st ? Ops.size() - 3 : 0);
+    StringRef Name = IntNo == Intrinsic::riscv_vx_tmem_ld   ? "vx_tmem_ld"
+                     : IntNo == Intrinsic::riscv_vx_tmem_st ? "vx_tmem_st"
+                                                            : "vx_wgmma";
+    if (IntNo == Intrinsic::riscv_vx_wgmma_rs)
+      report_fatal_error("vx_wgmma with its A fragment in registers needs at "
+                         "least 64 registers per thread "
+                         "(-riscv-vortex-max-regs=" +
+                             Twine(MaxRegs) + ")",
+                         /*gen_crash_diag=*/false);
+    if (GroupSize == 32)
+      report_fatal_error(Name + " on a group of 32 registers needs at least "
+                                "64 registers per thread "
+                                "(-riscv-vortex-max-regs=" +
+                             Twine(MaxRegs) + ")",
+                         /*gen_crash_diag=*/false);
+  }
+
+  if (!GroupVT.isVector())
+    return DCI.CombineTo(N, DAG.getNode(Opc, DL, MVT::Other, Ops));
+  unsigned NumLanes = GroupVT.getVectorNumElements();
+  SmallVector<EVT, 33> VTs(NumLanes, MVT::f32);
+  VTs.push_back(MVT::Other);
+  SDValue Node = DAG.getNode(Opc, DL, DAG.getVTList(VTs), Ops);
+  SmallVector<SDValue, 32> Lanes;
+  for (unsigned I = 0; I < NumLanes; ++I)
+    Lanes.push_back(Node.getValue(I));
+  return DCI.CombineTo(N, DAG.getBuildVector(GroupVT, DL, Lanes),
+                       Node.getValue(NumLanes));
+}
+
 SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
                                                DAGCombinerInfo &DCI) const {
   SelectionDAG &DAG = DCI.DAG;
@@ -19952,6 +20055,11 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
           SimplifyDemandedLowBitsHelper(5, 32))
         return SDValue(N, 0);
       return SDValue();
+    case Intrinsic::riscv_vx_wgmma_ss:
+    case Intrinsic::riscv_vx_wgmma_rs:
+    case Intrinsic::riscv_vx_tmem_ld:
+    case Intrinsic::riscv_vx_tmem_st:
+      return performVortexTCUCombine(N, IntNo, DCI);
     case Intrinsic::riscv_vcpop:
     case Intrinsic::riscv_vcpop_mask:
     case Intrinsic::riscv_vfirst:
@@ -22539,6 +22647,10 @@ const char *RISCVTargetLowering::getTargetNodeName(unsigned Opcode) const {
   NODE_NAME_CASE(TH_LDD)
   NODE_NAME_CASE(TH_SWD)
   NODE_NAME_CASE(TH_SDD)
+  NODE_NAME_CASE(VX_WGMMA_SS)
+  NODE_NAME_CASE(VX_WGMMA_RS)
+  NODE_NAME_CASE(VX_TMEM_LD)
+  NODE_NAME_CASE(VX_TMEM_ST)
   NODE_NAME_CASE(VX_FLW)
   NODE_NAME_CASE(VX_FSW)
   NODE_NAME_CASE(VMV_V_V_VL)

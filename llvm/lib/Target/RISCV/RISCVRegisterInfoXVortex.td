@@ -380,3 +380,14 @@ def FPRG8 : RISCVRegisterClass<[v8f32], 32, (add
     F24_F25_F26_F27_F28_F29_F30_F31_FOct,
     F0_F1_F2_F3_F4_F5_F6_F7_FOct
 )>;
+
+//===----------------------------------------------------------------------===//
+// The tensor-core group at fixed registers
+//===----------------------------------------------------------------------===//
+//
+// The group the tensor core names itself: the WGMMA register A fragment at
+// x56..x59. One tuple, so the operand pins that group; RISCVRegisterInfo
+// inflates a value away from the instruction to the whole class (GPRG4).
+let GeneratePressureSet = 0, RegInfos = XLenG4RI in
+def GPRG4X56 : RISCVRegisterClass<[XLenG4VT, v4f32], 128,
+                                  (trunc (shl GPRHiQuads, 6), 1)>;

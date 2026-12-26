@@ -737,6 +737,287 @@ bool RISCVDAGToDAGISel::tryIndexedLoad(SDNode *Node) {
   return true;
 }
 
+static unsigned vortexGroupF32Lane(unsigned I);
+
+/// The sub-register of the 32-bit lane I of an N-register fragment (N = 4,
+/// 8): the lane register's sub_32, as Zfinx keeps f32 values.
+static unsigned getVXFragmentLane(unsigned N, unsigned I) {
+  assert((N == 8 || N == 4) && I < N && "a fragment has 4 or 8 lanes");
+  return vortexGroupF32Lane(I);
+}
+
+/// The type of an N-register fragment: one its register classes carry, so a
+/// physical group copy finds its class.
+static MVT getVXFragmentVT(unsigned N) {
+  return N == 8 ? MVT::v8f32 : MVT::v4f32;
+}
+
+/// The value of a lane taken from a register group that a REG_SEQUENCE
+/// assembled lane by lane (a grouped load, a vector built from scalars): the
+/// scalar put into that lane. Any other lane as it is.
+static SDValue getVXAssembledLane(SDValue Lane) {
+  if (!Lane.isMachineOpcode() ||
+      Lane.getMachineOpcode() != TargetOpcode::EXTRACT_SUBREG)
+    return Lane;
+  SDValue Group = Lane.getOperand(0);
+  if (!Group.isMachineOpcode() ||
+      Group.getMachineOpcode() != TargetOpcode::REG_SEQUENCE)
+    return Lane;
+  uint64_t SubIdx = Lane.getConstantOperandVal(1);
+  for (unsigned I = 1, E = Group.getNumOperands(); I + 1 < E; I += 2)
+    if (Group.getConstantOperandVal(I + 1) == SubIdx &&
+        Group.getOperand(I).getValueType() == Lane.getValueType())
+      return Group.getOperand(I);
+  return Lane;
+}
+
+/// A register group of class RCID holding the f32 Lanes, one per register. A
+/// lane read from another group assembled lane by lane goes into this one
+/// directly: the coalescer would otherwise join the two groups into one value
+/// of the intersection of their classes (an 8-aligned octet and an A fragment
+/// at 2 mod 4 have none in common), and the fragment would be copied.
+SDValue RISCVDAGToDAGISel::buildVXFragment(ArrayRef<SDValue> Lanes,
+                                           unsigned RCID, const SDLoc &DL) {
+  SmallVector<SDValue, 17> Ops;
+  Ops.push_back(CurDAG->getTargetConstant(RCID, DL, MVT::i32));
+  for (unsigned I = 0, N = Lanes.size(); I < N; ++I) {
+    Ops.push_back(getVXAssembledLane(Lanes[I]));
+    Ops.push_back(
+        CurDAG->getTargetConstant(getVXFragmentLane(N, I), DL, MVT::i32));
+  }
+  return SDValue(
+      CurDAG->getMachineNode(TargetOpcode::REG_SEQUENCE, DL,
+                             getVXFragmentVT(Lanes.size()), Ops),
+      0);
+}
+
+/// llvm.riscv.vx.wmma8/4 with NB lanes of B: one vx_wmma on three groups the
+/// register allocator places. fmt_d is not encoded: the hardware derives it
+/// from fmt_s.
+void RISCVDAGToDAGISel::selectVXWmma(SDNode *Node, unsigned NB) {
+  SDLoc DL(Node);
+  MVT XLenVT = Subtarget->getXLenVT();
+  SDValue Chain = Node->getOperand(0);
+  // Operand 1 is the intrinsic id; the lanes of C, A and B follow.
+  auto Lanes = [&](unsigned First, unsigned N) {
+    SmallVector<SDValue, 8> V;
+    for (unsigned I = 0; I < N; ++I)
+      V.push_back(Node->getOperand(2 + First + I));
+    return V;
+  };
+  auto Imm = [&](unsigned Idx, uint64_t Mask) {
+    return CurDAG->getTargetConstant(
+        Node->getConstantOperandVal(2 + Idx) & Mask, DL, XLenVT);
+  };
+  unsigned FmtS = 17 + NB, Flags = 18 + NB;
+  SDValue C = buildVXFragment(Lanes(0, 8), RISCV::VXTcuCB8RegClassID, DL);
+  SDValue A = buildVXFragment(Lanes(8, 8), RISCV::VXTcuA8RegClassID, DL);
+  SDValue B = buildVXFragment(
+      Lanes(16, NB),
+      NB == 8 ? RISCV::VXTcuCB8RegClassID : RISCV::VXTcuB4RegClassID, DL);
+  MachineSDNode *MMA = CurDAG->getMachineNode(
+      NB == 8 ? RISCV::VX_WMMA : RISCV::VX_WMMA_B4, DL, MVT::v8f32, MVT::Other,
+      {C, A, B, Imm(FmtS, 0x1f), Imm(Flags, 1), Chain});
+  SDValue Group = SDValue(MMA, 0);
+  Chain = SDValue(MMA, 1);
+
+  for (unsigned I = 0; I < 8; ++I)
+    ReplaceUses(SDValue(Node, I),
+                CurDAG->getTargetExtractSubreg(getVXFragmentLane(8, I), DL,
+                                               MVT::f32, Group));
+  ReplaceUses(SDValue(Node, 8), Chain);
+  CurDAG->RemoveDeadNode(Node);
+}
+
+/// llvm.riscv.vx.tcu.ld(addr, slot, fmt): one vx_tcu_ld.
+void RISCVDAGToDAGISel::selectVXTcuLd(SDNode *Node) {
+  SDLoc DL(Node);
+  MVT XLenVT = Subtarget->getXLenVT();
+  SDValue Slot = CurDAG->getTargetConstant(
+      Node->getConstantOperandVal(3) & 0x1f, DL, XLenVT);
+  SDValue Fmt = CurDAG->getTargetConstant(
+      Node->getConstantOperandVal(4) & 0x1f, DL, XLenVT);
+  MachineSDNode *Ld = CurDAG->getMachineNode(
+      RISCV::VX_TCU_LD, DL, MVT::Other,
+      {Slot, Node->getOperand(2), Fmt, Node->getOperand(0)});
+  ReplaceNode(Node, Ld);
+}
+
+// The register class ID of an N-register group the instruction names (any
+// aligned group).
+static unsigned vortexGroupClass(unsigned N) {
+  switch (N) {
+  case 4:
+    return RISCV::GPRG4RegClassID;
+  case 8:
+    return RISCV::GPRG8RegClassID;
+  case 16:
+    return RISCV::GPRG16RegClassID;
+  case 32:
+    return RISCV::GPRG32RegClassID;
+  default:
+    llvm_unreachable("register groups have 4, 8, 16 or 32 registers");
+  }
+}
+
+// The sub-register index of the f32 view (Zfinx: sub_32) of lane I of a
+// register group.
+static unsigned vortexGroupF32Lane(unsigned I) {
+  static const unsigned Lanes[] = {RISCV::sub_32,
+                                   RISCV::sub_gpr_lane1_then_sub_32,
+                                   RISCV::sub_gpr_lane2_then_sub_32,
+                                   RISCV::sub_gpr_lane3_then_sub_32,
+                                   RISCV::sub_gpr_lane4_then_sub_32,
+                                   RISCV::sub_gpr_lane5_then_sub_32,
+                                   RISCV::sub_gpr_lane6_then_sub_32,
+                                   RISCV::sub_gpr_lane7_then_sub_32,
+                                   RISCV::sub_gpr_lane8_then_sub_32,
+                                   RISCV::sub_gpr_lane9_then_sub_32,
+                                   RISCV::sub_gpr_lane10_then_sub_32,
+                                   RISCV::sub_gpr_lane11_then_sub_32,
+                                   RISCV::sub_gpr_lane12_then_sub_32,
+                                   RISCV::sub_gpr_lane13_then_sub_32,
+                                   RISCV::sub_gpr_lane14_then_sub_32,
+                                   RISCV::sub_gpr_lane15_then_sub_32,
+                                   RISCV::sub_gpr_lane16_then_sub_32,
+                                   RISCV::sub_gpr_lane17_then_sub_32,
+                                   RISCV::sub_gpr_lane18_then_sub_32,
+                                   RISCV::sub_gpr_lane19_then_sub_32,
+                                   RISCV::sub_gpr_lane20_then_sub_32,
+                                   RISCV::sub_gpr_lane21_then_sub_32,
+                                   RISCV::sub_gpr_lane22_then_sub_32,
+                                   RISCV::sub_gpr_lane23_then_sub_32,
+                                   RISCV::sub_gpr_lane24_then_sub_32,
+                                   RISCV::sub_gpr_lane25_then_sub_32,
+                                   RISCV::sub_gpr_lane26_then_sub_32,
+                                   RISCV::sub_gpr_lane27_then_sub_32,
+                                   RISCV::sub_gpr_lane28_then_sub_32,
+                                   RISCV::sub_gpr_lane29_then_sub_32,
+                                   RISCV::sub_gpr_lane30_then_sub_32,
+                                   RISCV::sub_gpr_lane31_then_sub_32};
+  assert(I < std::size(Lanes) && "register groups have at most 32 lanes");
+  return Lanes[I];
+}
+
+// A REG_SEQUENCE gathering f32 lanes into a group of class RCID.
+SDValue RISCVDAGToDAGISel::buildVortexGroup(unsigned RCID,
+                                            ArrayRef<SDValue> Lanes,
+                                            const SDLoc &DL) {
+  SmallVector<SDValue, 65> Ops = {
+      CurDAG->getTargetConstant(RCID, DL, MVT::i32)};
+  for (auto [I, Lane] : enumerate(Lanes)) {
+    Ops.push_back(Lane);
+    Ops.push_back(
+        CurDAG->getTargetConstant(vortexGroupF32Lane(I), DL, MVT::i32));
+  }
+  return SDValue(
+      CurDAG->getMachineNode(TargetOpcode::REG_SEQUENCE, DL, MVT::Untyped, Ops),
+      0);
+}
+
+// Replaces Node's f32 lane results by the lanes of Group, and its chain
+// (its last result) by Chain.
+void RISCVDAGToDAGISel::replaceVortexGroupLanes(SDNode *Node, SDValue Group,
+                                                SDValue Chain,
+                                                const SDLoc &DL) {
+  unsigned NumLanes = Node->getNumValues() - 1;
+  for (unsigned I = 0; I < NumLanes; ++I)
+    ReplaceUses(SDValue(Node, I),
+                CurDAG->getTargetExtractSubreg(vortexGroupF32Lane(I), DL,
+                                               MVT::f32, Group));
+  ReplaceUses(SDValue(Node, NumLanes), Chain);
+  CurDAG->RemoveDeadNode(Node);
+}
+
+// A WGMMA: the accumulator (C in, D out) is one register group, any aligned
+// group named by rd; a register A fragment is the group at x56.
+void RISCVDAGToDAGISel::selectVortexWGMMA(SDNode *Node) {
+  SDLoc DL(Node);
+  const bool RS = Node->getOpcode() == RISCVISD::VX_WGMMA_RS;
+  const unsigned NRC = Node->getNumValues() - 1;
+  ArrayRef<SDUse> Ops = Node->ops();
+  SmallVector<SDValue, 32> Lanes(Ops.begin() + 1, Ops.begin() + 1 + NRC);
+  SDValue Acc = buildVortexGroup(vortexGroupClass(NRC), Lanes, DL);
+  unsigned Next = 1 + NRC;
+  SDValue A;
+  if (RS) {
+    SmallVector<SDValue, 4> ALanes(Ops.begin() + Next, Ops.begin() + Next + 4);
+    A = buildVortexGroup(RISCV::GPRG4X56RegClassID, ALanes, DL);
+    Next += 4;
+  } else {
+    A = Node->getOperand(Next++);
+  }
+  SDValue B = Node->getOperand(Next++);
+  unsigned FmtS = Node->getConstantOperandVal(Next++);
+  Next++; // fmt_d: the hardware derives it from fmt_s.
+  bool Sparse = Node->getConstantOperandVal(Next++);
+
+  // The flags: bit 0 sparse (encoded in funct7), bits 2:1 NRC, bit 3 A from
+  // shared memory.
+  const unsigned NRCCode = NRC == 8 ? 0 : NRC == 16 ? 1 : 2;
+  const unsigned Flags = unsigned(Sparse) | (NRCCode << 1) | (RS ? 0 : 8);
+  static const unsigned Opcodes[2][3] = {
+      {RISCV::VX_WGMMA_SS8, RISCV::VX_WGMMA_SS16, RISCV::VX_WGMMA_SS32},
+      {RISCV::VX_WGMMA_RS8, RISCV::VX_WGMMA_RS16, 0}};
+  unsigned Opc = Opcodes[RS][NRCCode];
+  if (!Opc)
+    report_fatal_error("WGMMA: a register A fragment needs NRC <= 16");
+
+  // The descriptors go to a0 (SS) and a1 through copies glued to the WGMMA,
+  // which reads them as implicit uses.
+  SDValue Chain = Node->getOperand(0), Glue;
+  if (!RS) {
+    Chain = CurDAG->getCopyToReg(Chain, DL, RISCV::X10, A, Glue);
+    Glue = Chain.getValue(1);
+  }
+  Chain = CurDAG->getCopyToReg(Chain, DL, RISCV::X11, B, Glue);
+  Glue = Chain.getValue(1);
+
+  SmallVector<SDValue, 8> MOps = {Acc};
+  if (RS)
+    MOps.push_back(A);
+  MOps.push_back(CurDAG->getTargetConstant(FmtS, DL, MVT::i32));
+  MOps.push_back(CurDAG->getTargetConstant(Flags, DL, MVT::i32));
+  MOps.push_back(Chain);
+  MOps.push_back(Glue);
+  MachineSDNode *MN = CurDAG->getMachineNode(
+      Opc, DL, CurDAG->getVTList(MVT::Untyped, MVT::Other), MOps);
+  replaceVortexGroupLanes(Node, SDValue(MN, 0), SDValue(MN, 1), DL);
+}
+
+// A TMEM transfer of an aligned group of 8, 16 or 32 registers.
+void RISCVDAGToDAGISel::selectVortexTMEM(SDNode *Node) {
+  SDLoc DL(Node);
+  const bool Load = Node->getOpcode() == RISCVISD::VX_TMEM_LD;
+  SDValue Chain = Node->getOperand(0);
+  SDValue Addr = Node->getOperand(1);
+  const unsigned N =
+      Load ? Node->getNumValues() - 1 : Node->getNumOperands() - 3;
+  const bool Fragment = Node->getConstantOperandVal(Node->getNumOperands() - 1);
+  const unsigned Idx = N == 8 ? 0 : N == 16 ? 1 : 2;
+  static const unsigned LdOpc[2][3] = {
+      {RISCV::VX_TMEM_LD8, RISCV::VX_TMEM_LD16, RISCV::VX_TMEM_LD32},
+      {RISCV::VX_TMEM_LDF8, RISCV::VX_TMEM_LDF16, RISCV::VX_TMEM_LDF32}};
+  static const unsigned StOpc[2][3] = {
+      {RISCV::VX_TMEM_ST8, RISCV::VX_TMEM_ST16, RISCV::VX_TMEM_ST32},
+      {RISCV::VX_TMEM_STF8, RISCV::VX_TMEM_STF16, RISCV::VX_TMEM_STF32}};
+  if (N != 8 && N != 16 && N != 32)
+    report_fatal_error("TMEM transfers move 8, 16 or 32 registers");
+  if (Load) {
+    MachineSDNode *MN = CurDAG->getMachineNode(
+        LdOpc[Fragment][Idx], DL, CurDAG->getVTList(MVT::Untyped, MVT::Other),
+        {Addr, Chain});
+    replaceVortexGroupLanes(Node, SDValue(MN, 0), SDValue(MN, 1), DL);
+    return;
+  }
+  ArrayRef<SDUse> Ops = Node->ops();
+  SmallVector<SDValue, 32> Lanes(Ops.begin() + 2, Ops.begin() + 2 + N);
+  SDValue Group = buildVortexGroup(vortexGroupClass(N), Lanes, DL);
+  MachineSDNode *MN = CurDAG->getMachineNode(StOpc[Fragment][Idx], DL,
+                                             MVT::Other, {Group, Addr, Chain});
+  ReplaceNode(Node, MN);
+}
+
 void RISCVDAGToDAGISel::selectSF_VC_X_SE(SDNode *Node) {
   if (!Subtarget->hasVInstructions())
     return;
@@ -856,6 +1137,14 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
   bool HasBitTest = Subtarget->hasStdExtZbs() || Subtarget->hasVendorXTHeadBs();
 
   switch (Opcode) {
+  case RISCVISD::VX_WGMMA_SS:
+  case RISCVISD::VX_WGMMA_RS:
+    selectVortexWGMMA(Node);
+    return;
+  case RISCVISD::VX_TMEM_LD:
+  case RISCVISD::VX_TMEM_ST:
+    selectVortexTMEM(Node);
+    return;
   case ISD::Constant: {
     assert((VT == Subtarget->getXLenVT() || VT == MVT::i32) && "Unexpected VT");
     auto *ConstNode = cast<ConstantSDNode>(Node);
@@ -1873,6 +2162,12 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
       // By default we do not custom select any intrinsic.
     default:
       break;
+    case Intrinsic::riscv_vx_wmma8:
+    case Intrinsic::riscv_vx_wmma4:
+      if (!Subtarget->hasVendorXVortexTCU())
+        break;
+      selectVXWmma(Node, IntNo == Intrinsic::riscv_vx_wmma8 ? 8 : 4);
+      return;
     case Intrinsic::riscv_vlseg2:
     case Intrinsic::riscv_vlseg3:
     case Intrinsic::riscv_vlseg4:
@@ -2099,6 +2394,11 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
   case ISD::INTRINSIC_VOID: {
     unsigned IntNo = Node->getConstantOperandVal(1);
     switch (IntNo) {
+    case Intrinsic::riscv_vx_tcu_ld:
+      if (!Subtarget->hasVendorXVortexTCU())
+        break;
+      selectVXTcuLd(Node);
+      return;
     case Intrinsic::riscv_vsseg2:
     case Intrinsic::riscv_vsseg3:
     case Intrinsic::riscv_vsseg4:

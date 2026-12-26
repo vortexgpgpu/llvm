@@ -43,6 +43,9 @@ namespace RISCVVortexWindows {
 
 constexpr unsigned NumFields = 4; // rd, rs1, rs2, rs3
 constexpr int8_t AnyWin = -1;
+/// operandFields() of an operand the hardware names itself: no field
+/// encodes it, so it needs no window.
+constexpr int8_t HWNamed = -3;
 
 /// The windows one instruction needs, field by field.
 struct Req {
@@ -197,8 +200,9 @@ public:
   }
 
   /// Field (0..3 for rd, rs1, rs2, rs3, -1 for none, -2 for an encoding that
-  /// keeps every operand in window zero) of each operand of MI's opcode. A
-  /// frame index takes the field of the register frame lowering puts there.
+  /// keeps every operand in window zero, HWNamed for a register the hardware
+  /// names itself) of each operand of MI's opcode. A frame index takes the
+  /// field of the register frame lowering puts there.
   /// Cached per opcode; the array stays valid as long as the model.
   ArrayRef<int8_t> operandFields(const MachineInstr &MI);
 

@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "RISCVVortexWindowModel.h"
+#include "MCTargetDesc/RISCVBaseInfo.h"
 #include "RISCVInstrInfo.h"
 #include "RISCVSubtarget.h"
 #include "llvm/ADT/PostOrderIterator.h"
@@ -139,6 +140,14 @@ ArrayRef<int8_t> WindowModel::operandFields(const MachineInstr &MI) {
     // Not a plain 32-bit encoding: its operands must stay in window 0.
     Fields.assign(MI.getNumOperands(), -2);
   }
+  // A register the hardware names itself (a tensor-core operand at its fixed
+  // register) is in no field, whatever its window.
+  const MCInstrDesc &Desc = MI.getDesc();
+  for (unsigned I = 0, E = std::min<unsigned>(MI.getNumOperands(),
+                                              Desc.getNumOperands());
+       I < E; ++I)
+    if (Desc.operands()[I].OperandType == RISCVOp::OPERAND_VX_HWREG)
+      Fields[I] = HWNamed;
   FieldIndex[MI.getOpcode()] = FieldStore.size();
   FieldStore.push_back(std::move(Fields));
   return FieldStore.back();
@@ -352,6 +361,8 @@ Req WindowModel::requirement(const MachineInstr &MI, RegOfFn RegOf,
       Win = *W;
     }
     int F = Fields[I];
+    if (F == HWNamed)
+      continue;
     if (F == -2 || F == -1) {
       if (Win != 0)
         return unusable(TII->getName(MI.getOpcode()) +

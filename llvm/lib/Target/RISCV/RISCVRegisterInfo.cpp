@@ -982,6 +982,12 @@ RISCVRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
     return &RISCV::VRM4RegClass;
   if (RC == &RISCV::VRM8NoV0RegClass)
     return &RISCV::VRM8RegClass;
+  // The tensor-core group the hardware names itself (the WGMMA register A
+  // fragment at x56) may live in any aligned group away from the
+  // instruction, so a split or reloaded value need not wait for that one
+  // group.
+  if (RC == &RISCV::GPRG4X56RegClass)
+    return &RISCV::GPRG4RegClass;
   return RC;
 }
 

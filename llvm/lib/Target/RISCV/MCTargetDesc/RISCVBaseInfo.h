@@ -343,6 +343,8 @@ enum OperandType : unsigned {
   OPERAND_RVKRNUM_0_7,
   OPERAND_RVKRNUM_1_10,
   OPERAND_RVKRNUM_2_14,
+  // The register group size of a Vortex TMEM transfer: 8, 16 or 32.
+  OPERAND_VX_TMEM_LEN,
   OPERAND_SPIMM,
   // Operand is a 3-bit rounding mode, '111' indicates FRM register.
   // Represents 'frm' argument passing to floating-point operations.
@@ -364,6 +366,9 @@ enum OperandType : unsigned {
   // instructions to represent a value that be passed as AVL to either vsetvli
   // or vsetivli.
   OPERAND_AVL,
+  // A register the Vortex tensor core names itself (a WGMMA operand at its
+  // fixed register): no instruction field encodes it.
+  OPERAND_VX_HWREG,
 };
 } // namespace RISCVOp
 

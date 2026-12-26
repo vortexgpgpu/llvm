@@ -1055,6 +1055,16 @@ public:
     return IsConstantImm && (Imm == 0) && VK == RISCVMCExpr::VK_RISCV_None;
   }
 
+  bool isVXTmemLen() const {
+    if (!isImm())
+      return false;
+    RISCVMCExpr::VariantKind VK = RISCVMCExpr::VK_RISCV_None;
+    int64_t Imm;
+    bool IsConstantImm = evaluateConstantImm(getImm(), Imm, VK);
+    return IsConstantImm && (Imm == 8 || Imm == 16 || Imm == 32) &&
+           VK == RISCVMCExpr::VK_RISCV_None;
+  }
+
   bool isSImm5Plus1() const {
     if (!isImm())
       return false;
@@ -1502,6 +1512,21 @@ unsigned RISCVAsmParser::validateTargetOperandClass(MCParsedAsmOperand &AsmOp,
     return Match_Success;
   }
 
+  // XVortexTCU: a fragment or accumulator group operand names the group's
+  // first register.
+  if (Kind == MCK_VXTcuCB8 || Kind == MCK_VXTcuA8 || Kind == MCK_VXTcuB4 ||
+      Kind == MCK_VXTcuAcc8) {
+    unsigned RCID = Kind == MCK_VXTcuCB8   ? RISCV::VXTcuCB8RegClassID
+                    : Kind == MCK_VXTcuA8  ? RISCV::VXTcuA8RegClassID
+                    : Kind == MCK_VXTcuB4  ? RISCV::VXTcuB4RegClassID
+                                           : RISCV::VXTcuAcc8RegClassID;
+    Op.Reg.RegNum = getContext().getRegisterInfo()->getMatchingSuperReg(
+        Reg, RISCV::sub_gpr_lane0, &RISCVMCRegisterClasses[RCID]);
+    if (!Op.Reg.RegNum)
+      return Match_InvalidOperand;
+    return Match_Success;
+  }
+
   // XVortex: coerce a bare FPR (parsed as FPR64 by default, possibly FPR32)
   // into the matching grouped tuple class FPRG2/4/8. Mirrors the FPR64 -> FPR32
   // coercion logic above.
@@ -1815,6 +1840,10 @@ bool RISCVAsmParser::matchAndEmitInstruction(SMLoc IDLoc, unsigned &Opcode,
         ErrorLoc,
         "stack adjustment is invalid for this instruction and register list; "
         "refer to Zc spec for a detailed range of stack adjustment");
+  }
+  case Match_InvalidVXTmemLen: {
+    SMLoc ErrorLoc = ((RISCVOperand &)*Operands[ErrorInfo]).getStartLoc();
+    return Error(ErrorLoc, "operand must be 8, 16 or 32");
   }
   case Match_InvalidRnumArg: {
     return generateImmOutOfRangeError(Operands, ErrorInfo, 0, 10);
@@ -3801,6 +3830,20 @@ bool RISCVAsmParser::validateInstruction(MCInst &Inst,
     if (Rs1 == Rd1 && Rs1 == Rd2) {
       SMLoc Loc = Operands[1]->getStartLoc();
       return Error(Loc, "rs1, rd1, and rd2 cannot all be the same");
+    }
+  }
+
+  // A TMEM transfer moves an aligned group of n registers: rd, which names
+  // the first, is a multiple of n.
+  if (Opcode == RISCV::VX_TMEM_LD || Opcode == RISCV::VX_TMEM_LDF ||
+      Opcode == RISCV::VX_TMEM_ST || Opcode == RISCV::VX_TMEM_STF) {
+    unsigned Rd = getContext().getRegisterInfo()->getEncodingValue(
+        Inst.getOperand(0).getReg());
+    int64_t N = Inst.getOperand(2).getImm();
+    if (Rd % N) {
+      SMLoc Loc = Operands[1]->getStartLoc();
+      return Error(Loc, "the register group must start at a multiple of " +
+                            Twine(N));
     }
   }
 

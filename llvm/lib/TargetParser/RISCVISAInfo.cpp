@@ -770,6 +770,10 @@ Error RISCVISAInfo::checkDependency() {
   if (Exts.count("xvortextfu") && !HasF && !HasZfinx)
     return getExtensionRequiresError("xvortextfu", "f' or 'zfinx");
 
+  // The tensor core's fragment lanes are x registers.
+  if (Exts.count("xvortextcu") && !HasZfinx)
+    return getExtensionRequiresError("xvortextcu", "zfinx");
+
   if ((HasZcmt || Exts.count("zcmp")) && HasD && (HasC || Exts.count("zcd")))
     return getError(Twine("'") + (HasZcmt ? "zcmt" : "zcmp") +
                     "' extension is incompatible with '" +
