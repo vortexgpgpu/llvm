@@ -114,3 +114,38 @@ body: |
     PseudoVX_GPRG8_SPILL killed $x42_x43_x44_x45_x46_x47_x48_x49, $x2, 0
     PseudoRET
 ...
+---
+# Tuples of 16 and 32 registers share the lane indices of the smaller ones.
+name: copy_g16
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x32_x33_x34_x35_x36_x37_x38_x39_x40_x41_x42_x43_x44_x45_x46_x47
+
+    ; CHECK-LABEL: name: copy_g16
+    ; CHECK: $x64 = ADDI killed $x32, 0
+    ; CHECK-COUNT-14: ADDI killed
+    ; CHECK-NEXT: $x79 = ADDI killed $x47, 0
+    ; CHECK-NEXT: PseudoRET
+    $x64_x65_x66_x67_x68_x69_x70_x71_x72_x73_x74_x75_x76_x77_x78_x79 = COPY killed $x32_x33_x34_x35_x36_x37_x38_x39_x40_x41_x42_x43_x44_x45_x46_x47
+    PseudoRET implicit $x64_x65_x66_x67_x68_x69_x70_x71_x72_x73_x74_x75_x76_x77_x78_x79
+...
+---
+name: spill_reload_g32
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x2, $x96_x97_x98_x99_x100_x101_x102_x103_x104_x105_x106_x107_x108_x109_x110_x111_x112_x113_x114_x115_x116_x117_x118_x119_x120_x121_x122_x123_x124_x125_x126_x127
+
+    ; CHECK-LABEL: name: spill_reload_g32
+    ; CHECK: SW $x96, $x2, 0
+    ; CHECK-COUNT-30: SW
+    ; CHECK-NEXT: SW $x127, $x2, 124
+    ; CHECK-NEXT: $x160 = LW $x2, 0
+    ; CHECK-COUNT-30: LW
+    ; CHECK-NEXT: $x191 = LW $x2, 124
+    ; CHECK-NEXT: PseudoRET
+    PseudoVX_GPRG32_SPILL killed $x96_x97_x98_x99_x100_x101_x102_x103_x104_x105_x106_x107_x108_x109_x110_x111_x112_x113_x114_x115_x116_x117_x118_x119_x120_x121_x122_x123_x124_x125_x126_x127, $x2, 0
+    $x160_x161_x162_x163_x164_x165_x166_x167_x168_x169_x170_x171_x172_x173_x174_x175_x176_x177_x178_x179_x180_x181_x182_x183_x184_x185_x186_x187_x188_x189_x190_x191 = PseudoVX_GPRG32_RELOAD $x2, 0
+    PseudoRET implicit $x160_x161_x162_x163_x164_x165_x166_x167_x168_x169_x170_x171_x172_x173_x174_x175_x176_x177_x178_x179_x180_x181_x182_x183_x184_x185_x186_x187_x188_x189_x190_x191
+...

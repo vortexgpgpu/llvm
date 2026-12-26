@@ -477,18 +477,27 @@ void RISCVInstrInfo::copyPhysRegVector(
   }
 }
 
+// The lane sub-registers of the GPR tuples wider than a pair (one family for
+// every size).
+static const unsigned XVortexGPRLanes[] = {
+    RISCV::sub_gpr_lane0, RISCV::sub_gpr_lane1, RISCV::sub_gpr_lane2,
+    RISCV::sub_gpr_lane3, RISCV::sub_gpr_lane4, RISCV::sub_gpr_lane5,
+    RISCV::sub_gpr_lane6, RISCV::sub_gpr_lane7, RISCV::sub_gpr_lane8,
+    RISCV::sub_gpr_lane9, RISCV::sub_gpr_lane10, RISCV::sub_gpr_lane11,
+    RISCV::sub_gpr_lane12, RISCV::sub_gpr_lane13, RISCV::sub_gpr_lane14,
+    RISCV::sub_gpr_lane15, RISCV::sub_gpr_lane16, RISCV::sub_gpr_lane17,
+    RISCV::sub_gpr_lane18, RISCV::sub_gpr_lane19, RISCV::sub_gpr_lane20,
+    RISCV::sub_gpr_lane21, RISCV::sub_gpr_lane22, RISCV::sub_gpr_lane23,
+    RISCV::sub_gpr_lane24, RISCV::sub_gpr_lane25, RISCV::sub_gpr_lane26,
+    RISCV::sub_gpr_lane27, RISCV::sub_gpr_lane28, RISCV::sub_gpr_lane29,
+    RISCV::sub_gpr_lane30, RISCV::sub_gpr_lane31};
+
 // The lane sub-registers of the XVortex register groups of Reg's class, and
 // whether they are FP registers; none for a register of no group class.
 static std::pair<ArrayRef<unsigned>, bool> getXVortexGroupLanes(MCRegister Reg) {
   static const unsigned GPRG2Subs[] = {RISCV::sub_gpr_even,
                                        RISCV::sub_gpr_odd};
-  static const unsigned GPRG4Subs[] = {
-      RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1, RISCV::sub_gpr_g4_2,
-      RISCV::sub_gpr_g4_3};
-  static const unsigned GPRG8Subs[] = {
-      RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
-      RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
-      RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
+  ArrayRef<unsigned> GPRLanes(XVortexGPRLanes);
   static const unsigned FPRG2Subs[] = {RISCV::sub_fpr32_g2_0,
                                        RISCV::sub_fpr32_g2_1};
   static const unsigned FPRG4Subs[] = {
@@ -501,9 +510,13 @@ static std::pair<ArrayRef<unsigned>, bool> getXVortexGroupLanes(MCRegister Reg) 
   if (RISCV::GPRG2RegClass.contains(Reg))
     return {GPRG2Subs, false};
   if (RISCV::GPRG4RegClass.contains(Reg))
-    return {GPRG4Subs, false};
+    return {GPRLanes.take_front(4), false};
   if (RISCV::GPRG8A2RegClass.contains(Reg))
-    return {GPRG8Subs, false};
+    return {GPRLanes.take_front(8), false};
+  if (RISCV::GPRG16RegClass.contains(Reg))
+    return {GPRLanes.take_front(16), false};
+  if (RISCV::GPRG32RegClass.contains(Reg))
+    return {GPRLanes, false};
   if (RISCV::FPRG2RegClass.contains(Reg))
     return {FPRG2Subs, true};
   if (RISCV::FPRG4RegClass.contains(Reg))
@@ -703,13 +716,7 @@ std::optional<RISCV::VXGroupSpillInfo>
 RISCV::getVXGroupSpillInfo(unsigned Opcode, bool IsRV64) {
   static const unsigned GPRG2Subs[] = {RISCV::sub_gpr_even,
                                        RISCV::sub_gpr_odd};
-  static const unsigned GPRG4Subs[] = {
-      RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1, RISCV::sub_gpr_g4_2,
-      RISCV::sub_gpr_g4_3};
-  static const unsigned GPRG8Subs[] = {
-      RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
-      RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
-      RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
+  ArrayRef<unsigned> GPRLanes(XVortexGPRLanes);
   static const unsigned FPRG2Subs[] = {RISCV::sub_fpr32_g2_0,
                                        RISCV::sub_fpr32_g2_1};
   static const unsigned FPRG4Subs[] = {
@@ -731,15 +738,27 @@ RISCV::getVXGroupSpillInfo(unsigned Opcode, bool IsRV64) {
     break;
   case RISCV::PseudoVX_GPRG4_SPILL:
   case RISCV::PseudoVX_GPRG4_RELOAD:
-    Subs = GPRG4Subs;
+    Subs = GPRLanes.take_front(4);
     IsFP = false;
     IsLoad = Opcode == RISCV::PseudoVX_GPRG4_RELOAD;
     break;
   case RISCV::PseudoVX_GPRG8_SPILL:
   case RISCV::PseudoVX_GPRG8_RELOAD:
-    Subs = GPRG8Subs;
+    Subs = GPRLanes.take_front(8);
     IsFP = false;
     IsLoad = Opcode == RISCV::PseudoVX_GPRG8_RELOAD;
+    break;
+  case RISCV::PseudoVX_GPRG16_SPILL:
+  case RISCV::PseudoVX_GPRG16_RELOAD:
+    Subs = GPRLanes.take_front(16);
+    IsFP = false;
+    IsLoad = Opcode == RISCV::PseudoVX_GPRG16_RELOAD;
+    break;
+  case RISCV::PseudoVX_GPRG32_SPILL:
+  case RISCV::PseudoVX_GPRG32_RELOAD:
+    Subs = GPRLanes;
+    IsFP = false;
+    IsLoad = Opcode == RISCV::PseudoVX_GPRG32_RELOAD;
     break;
   case RISCV::PseudoVX_FPRG2_SPILL:
   case RISCV::PseudoVX_FPRG2_RELOAD:
@@ -823,6 +842,12 @@ void RISCVInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
     IsScalableVector = false;
   } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG8_SPILL;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG16RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG16_SPILL;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG32RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG32_SPILL;
     IsScalableVector = false;
   } else if (RISCV::FPRG2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_FPRG2_SPILL;
@@ -937,6 +962,12 @@ void RISCVInstrInfo::loadRegFromStackSlot(
     IsScalableVector = false;
   } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG8_RELOAD;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG16RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG16_RELOAD;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG32RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG32_RELOAD;
     IsScalableVector = false;
   } else if (RISCV::FPRG2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_FPRG2_RELOAD;

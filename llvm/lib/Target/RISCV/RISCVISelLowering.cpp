@@ -6950,12 +6950,12 @@ static SDValue SplitStrictFPVectorOp(SDValue Op, SelectionDAG &DAG) {
 static bool getXVortexLanesInfo(MVT VT, bool FPInGPR, unsigned &RCID,
                                 MVT &ElemVT, ArrayRef<unsigned> &SubRegs) {
   static const unsigned GPRG2[] = {RISCV::sub_gpr_even, RISCV::sub_gpr_odd};
-  static const unsigned GPRG4[] = {RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1,
-                                   RISCV::sub_gpr_g4_2, RISCV::sub_gpr_g4_3};
+  static const unsigned GPRG4[] = {RISCV::sub_gpr_lane0, RISCV::sub_gpr_lane1,
+                                   RISCV::sub_gpr_lane2, RISCV::sub_gpr_lane3};
   static const unsigned GPRG8[] = {
-      RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
-      RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
-      RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
+      RISCV::sub_gpr_lane0, RISCV::sub_gpr_lane1, RISCV::sub_gpr_lane2,
+      RISCV::sub_gpr_lane3, RISCV::sub_gpr_lane4, RISCV::sub_gpr_lane5,
+      RISCV::sub_gpr_lane6, RISCV::sub_gpr_lane7};
   static const unsigned FPRG2[] = {RISCV::sub_fpr32_g2_0,
                                    RISCV::sub_fpr32_g2_1};
   static const unsigned FPRG4[] = {RISCV::sub_fpr32_g4_0, RISCV::sub_fpr32_g4_1,
@@ -6969,13 +6969,13 @@ static bool getXVortexLanesInfo(MVT VT, bool FPInGPR, unsigned &RCID,
   static const unsigned GPRG2F[] = {RISCV::sub_32,
                                     RISCV::sub_gpr_odd_then_sub_32};
   static const unsigned GPRG4F[] = {
-      RISCV::sub_32, RISCV::sub_gpr_g4_1_then_sub_32,
-      RISCV::sub_gpr_g4_2_then_sub_32, RISCV::sub_gpr_g4_3_then_sub_32};
+      RISCV::sub_32, RISCV::sub_gpr_lane1_then_sub_32,
+      RISCV::sub_gpr_lane2_then_sub_32, RISCV::sub_gpr_lane3_then_sub_32};
   static const unsigned GPRG8F[] = {
-      RISCV::sub_32,                   RISCV::sub_gpr_g8_1_then_sub_32,
-      RISCV::sub_gpr_g8_2_then_sub_32, RISCV::sub_gpr_g8_3_then_sub_32,
-      RISCV::sub_gpr_g8_4_then_sub_32, RISCV::sub_gpr_g8_5_then_sub_32,
-      RISCV::sub_gpr_g8_6_then_sub_32, RISCV::sub_gpr_g8_7_then_sub_32};
+      RISCV::sub_32,                   RISCV::sub_gpr_lane1_then_sub_32,
+      RISCV::sub_gpr_lane2_then_sub_32, RISCV::sub_gpr_lane3_then_sub_32,
+      RISCV::sub_gpr_lane4_then_sub_32, RISCV::sub_gpr_lane5_then_sub_32,
+      RISCV::sub_gpr_lane6_then_sub_32, RISCV::sub_gpr_lane7_then_sub_32};
   switch (VT.SimpleTy) {
   case MVT::v2i32: RCID = RISCV::GPRG2RegClassID; ElemVT = MVT::i32; SubRegs = GPRG2; return true;
   case MVT::v4i32: RCID = RISCV::GPRG4RegClassID; ElemVT = MVT::i32; SubRegs = GPRG4; return true;

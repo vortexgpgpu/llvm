@@ -1406,10 +1406,10 @@ static MCRegister convertGPRToGPRGx(const MCRegisterInfo &RI, MCRegister Reg,
     SubReg = RISCV::sub_gpr_even;
   } else if (Kind == MCK_GPRG4) {
     RegClassID = RISCV::GPRG4RegClassID;
-    SubReg = RISCV::sub_gpr_g4_0;
+    SubReg = RISCV::sub_gpr_lane0;
   } else if (Kind == MCK_GPRG8) {
     RegClassID = RISCV::GPRG8RegClassID;
-    SubReg = RISCV::sub_gpr_g8_0;
+    SubReg = RISCV::sub_gpr_lane0;
   } else {
     return MCRegister();
   }

@@ -267,7 +267,7 @@ static DecodeStatus DecodeGPRG2RegisterClass(MCInst &Inst, uint32_t RegNo,
 static DecodeStatus DecodeGPRG4RegisterClass(MCInst &Inst, uint32_t RegNo,
                                              uint64_t Address,
                                              const MCDisassembler *Decoder) {
-  return decodeGPRGroup<RISCV::GPRG4RegClassID, RISCV::sub_gpr_g4_0, 4>(
+  return decodeGPRGroup<RISCV::GPRG4RegClassID, RISCV::sub_gpr_lane0, 4>(
       Inst, RegNo, Decoder);
 }
 
