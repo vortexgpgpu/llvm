@@ -4,7 +4,7 @@
 # RUN: not llvm-mc -triple=riscv64 -mattr=+d,+xvortex < %s 2>&1 \
 # RUN:     | FileCheck --check-prefixes=CHECK,CHECK-NOTFU %s \
 # RUN:         --implicit-check-not=error:
-# RUN: not llvm-mc -triple=riscv32 -mattr=+xvortextfu < %s 2>&1 \
+# RUN: not llvm-mc -triple=riscv32 -mattr=+f,+xvortextfu < %s 2>&1 \
 # RUN:     | FileCheck %s --implicit-check-not=error:
 # RUN: not llvm-mc -triple=riscv64 -mattr=+d,+xvortextfu < %s 2>&1 \
 # RUN:     | FileCheck %s --implicit-check-not=error:

@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "RISCVFrameLowering.h"
+#include "RISCV.h"
 #include "RISCVMachineFunctionInfo.h"
 #include "RISCVSubtarget.h"
 #include "llvm/BinaryFormat/Dwarf.h"
@@ -1567,9 +1568,17 @@ static bool hasRVVFrameObject(const MachineFunction &MF) {
 
 static unsigned estimateFunctionSizeInBytes(const MachineFunction &MF,
                                             const RISCVInstrInfo &TII) {
+  // After the Vortex register windows or the RVC alignment, a branch
+  // relaxation runs again (RISCV::relaxesBranchesLate): each instruction may
+  // then follow one window write (vx_rwin or vx_rpfx, 4 bytes) and keep its
+  // 32-bit encoding where it would have been compressed.
+  const bool LateGrowth =
+      RISCV::relaxesBranchesLate(MF.getSubtarget<RISCVSubtarget>());
   unsigned FnSize = 0;
   for (auto &MBB : MF) {
     for (auto &MI : MBB) {
+      if (LateGrowth && !MI.isMetaInstruction())
+        FnSize += 4 + (4 - std::min(4u, TII.getInstSizeInBytes(MI)));
       // Far branches over 20-bit offset will be relaxed in branch relaxation
       // pass. In the worst case, conditional branches will be relaxed into
       // the following instruction sequence. Unconditional branches are

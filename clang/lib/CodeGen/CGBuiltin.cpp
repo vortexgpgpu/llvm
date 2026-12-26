@@ -23189,6 +23189,40 @@ Value *CodeGenFunction::EmitRISCVCpuIs(StringRef CPUStr) {
   return Result;
 }
 
+/// A Vortex TCU builtin as its intrinsic: each vector operand is passed as
+/// its lanes, and a vector result is rebuilt from the intrinsic's lane results.
+Value *CodeGenFunction::EmitRISCVVortexTcuLanes(unsigned BuiltinID,
+                                                ArrayRef<Value *> Ops,
+                                                llvm::Type *ResultType) {
+  Intrinsic::ID ID;
+  switch (BuiltinID) {
+  default:
+    llvm_unreachable("not a Vortex TCU lane builtin");
+  case RISCV::BI__builtin_riscv_vx_wmma8:
+    ID = Intrinsic::riscv_vx_wmma8;
+    break;
+  case RISCV::BI__builtin_riscv_vx_wmma4:
+    ID = Intrinsic::riscv_vx_wmma4;
+    break;
+  }
+  SmallVector<Value *, 32> Args;
+  for (Value *Op : Ops) {
+    auto *VT = dyn_cast<llvm::FixedVectorType>(Op->getType());
+    if (!VT) {
+      Args.push_back(Op);
+      continue;
+    }
+    for (unsigned I = 0, N = VT->getNumElements(); I < N; ++I)
+      Args.push_back(Builder.CreateExtractElement(Op, I));
+  }
+  Value *Call = Builder.CreateCall(CGM.getIntrinsic(ID), Args);
+  auto *RT = cast<llvm::FixedVectorType>(ResultType);
+  Value *V = llvm::PoisonValue::get(RT);
+  for (unsigned I = 0, N = RT->getNumElements(); I < N; ++I)
+    V = Builder.CreateInsertElement(V, Builder.CreateExtractValue(Call, I), I);
+  return V;
+}
+
 Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
                                              const CallExpr *E,
                                              ReturnValueSlot ReturnValue) {
@@ -23485,6 +23519,111 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_vx_tfu_tanhf:
     ID = Intrinsic::riscv_vx_tfu_tanh;
     break;
+
+  // XVortex matrix loads and stores on register groups
+  case RISCV::BI__builtin_riscv_vx_ldm4_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm4_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm8_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm8_j4:
+    ID = Intrinsic::riscv_vx_ldm;
+    IntrinsicTypes = {ResultType, Ops[0]->getType()};
+    break;
+  case RISCV::BI__builtin_riscv_vx_stm4_j2:
+  case RISCV::BI__builtin_riscv_vx_stm4_j4:
+  case RISCV::BI__builtin_riscv_vx_stm8_j2:
+  case RISCV::BI__builtin_riscv_vx_stm8_j4:
+    ID = Intrinsic::riscv_vx_stm;
+    IntrinsicTypes = {Ops[0]->getType(), Ops[1]->getType()};
+    break;
+
+  // XVortex wide loads and stores on register groups
+  case RISCV::BI__builtin_riscv_vx_flw_d:
+  case RISCV::BI__builtin_riscv_vx_flw_q:
+    ID = Intrinsic::riscv_vx_flw_wide;
+    IntrinsicTypes = {ResultType};
+    break;
+  case RISCV::BI__builtin_riscv_vx_fsw_d:
+  case RISCV::BI__builtin_riscv_vx_fsw_q:
+    ID = Intrinsic::riscv_vx_fsw_wide;
+    IntrinsicTypes = {Ops[0]->getType()};
+    break;
+
+  // XVortexTCU: the intrinsics take and return a fragment's f32 lanes, which
+  // the builtins pass as vectors.
+  case RISCV::BI__builtin_riscv_vx_wmma8:
+  case RISCV::BI__builtin_riscv_vx_wmma4:
+    return EmitRISCVVortexTcuLanes(BuiltinID, Ops, ResultType);
+  case RISCV::BI__builtin_riscv_vx_tcu_ld:
+    ID = Intrinsic::riscv_vx_tcu_ld;
+    break;
+
+  // XVortex tensor core: the group intrinsics are overloaded on the group's
+  // vector type (the result's, or tmem.st's data operand's).
+  case RISCV::BI__builtin_riscv_vx_wgmma_ss_8:
+  case RISCV::BI__builtin_riscv_vx_wgmma_ss_16:
+  case RISCV::BI__builtin_riscv_vx_wgmma_ss_32:
+    ID = Intrinsic::riscv_vx_wgmma_ss;
+    IntrinsicTypes = {ResultType};
+    break;
+  case RISCV::BI__builtin_riscv_vx_wgmma_rs_8:
+  case RISCV::BI__builtin_riscv_vx_wgmma_rs_16:
+    ID = Intrinsic::riscv_vx_wgmma_rs;
+    IntrinsicTypes = {ResultType};
+    break;
+  case RISCV::BI__builtin_riscv_vx_tmem_ld_8:
+  case RISCV::BI__builtin_riscv_vx_tmem_ld_16:
+  case RISCV::BI__builtin_riscv_vx_tmem_ld_32:
+    ID = Intrinsic::riscv_vx_tmem_ld;
+    IntrinsicTypes = {ResultType};
+    break;
+  case RISCV::BI__builtin_riscv_vx_tmem_st_8:
+  case RISCV::BI__builtin_riscv_vx_tmem_st_16:
+  case RISCV::BI__builtin_riscv_vx_tmem_st_32:
+    ID = Intrinsic::riscv_vx_tmem_st;
+    IntrinsicTypes = {Ops[1]->getType()};
+    break;
+  // The scalar tensor-core intrinsics take XLen operands: the 32-bit builtin
+  // operands are zero-extended (an id, a count, a TMEM address or a
+  // descriptor), and tmem.alloc's XLen result is truncated back.
+  case RISCV::BI__builtin_riscv_vx_wg_commit:
+  case RISCV::BI__builtin_riscv_vx_wg_wait:
+  case RISCV::BI__builtin_riscv_vx_tmem_alloc:
+  case RISCV::BI__builtin_riscv_vx_tmem_dealloc:
+  case RISCV::BI__builtin_riscv_vx_tc_mma:
+  case RISCV::BI__builtin_riscv_vx_tc_commit:
+  case RISCV::BI__builtin_riscv_vx_tc_cp: {
+    switch (BuiltinID) {
+    case RISCV::BI__builtin_riscv_vx_wg_commit:
+      ID = Intrinsic::riscv_vx_wg_commit;
+      break;
+    case RISCV::BI__builtin_riscv_vx_wg_wait:
+      ID = Intrinsic::riscv_vx_wg_wait;
+      break;
+    case RISCV::BI__builtin_riscv_vx_tmem_alloc:
+      ID = Intrinsic::riscv_vx_tmem_alloc;
+      break;
+    case RISCV::BI__builtin_riscv_vx_tmem_dealloc:
+      ID = Intrinsic::riscv_vx_tmem_dealloc;
+      break;
+    case RISCV::BI__builtin_riscv_vx_tc_mma:
+      ID = Intrinsic::riscv_vx_tc_mma;
+      break;
+    case RISCV::BI__builtin_riscv_vx_tc_commit:
+      ID = Intrinsic::riscv_vx_tc_commit;
+      break;
+    default:
+      ID = Intrinsic::riscv_vx_tc_cp;
+      break;
+    }
+    llvm::Type *XLenTy =
+        Builder.getIntNTy(getTarget().getPointerWidth(LangAS::Default));
+    for (Value *&Op : Ops)
+      Op = Builder.CreateZExt(Op, XLenTy);
+    Value *Res = Builder.CreateCall(CGM.getIntrinsic(ID, {XLenTy}), Ops);
+    if (BuiltinID == RISCV::BI__builtin_riscv_vx_tmem_alloc)
+      return Builder.CreateTrunc(Res, ResultType);
+    return Res;
+  }
 
     // Vector builtins are handled from here.
 #include "clang/Basic/riscv_vector_builtin_cg.inc"

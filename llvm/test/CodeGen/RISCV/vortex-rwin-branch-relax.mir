@@ -1,0 +1,45 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s -o - \
+# RUN:   | FileCheck %s
+
+# Branch relaxation runs after the window placement and turns an out-of-range
+# conditional branch into an inverted branch over a `j` (jal x0). The rd field
+# of that jal must be in window 0: under rd window 1 it would write the return
+# address into x32. So a conditional branch leaves the rd window zero.
+
+# CHECK-LABEL: far:
+# CHECK:         vx_rwin 1, 0, 0, 0
+# CHECK-NEXT:    addi x40, a0, 1
+# CHECK-NEXT:    addi x41, a0, 2
+# CHECK-NEXT:    addi x42, a0, 3
+# CHECK-NEXT:    vx_rwin 0, 0, 0, 0
+# CHECK-NEXT:    bne a0, a1, .LBB0_1
+# CHECK-NEXT:    j .LBB0_2
+
+--- |
+  define void @far() { ret void }
+...
+---
+name: far
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x5
+    $x40 = ADDI $x10, 1
+    $x41 = ADDI $x10, 2
+    $x42 = ADDI $x10, 3
+    BEQ $x10, $x11, %bb.2
+
+  bb.1:
+    successors: %bb.2
+    liveins: $x5, $x40, $x41, $x42
+    INLINEASM &".space 5000", 1
+
+  bb.2:
+    liveins: $x5, $x40, $x41, $x42
+    $x10 = ADD $x40, $x41
+    $x10 = ADD $x10, $x42
+    $x10 = ADD $x10, $x5
+    PseudoRET implicit $x10
+...

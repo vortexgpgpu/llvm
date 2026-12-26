@@ -766,6 +766,13 @@ public:
   /// \returns true if LSR should not optimize a chain that includes \p I.
   bool isProfitableLSRChainElement(Instruction *I) const;
 
+  /// \returns true if a loop-invariant, non-constant increment in an IV chain
+  /// costs LSR no register: without the chain, the user at that distance from
+  /// the head needs an invariant offset or an induction variable of its own,
+  /// and the increment takes its place. LSR then charges a chain only for its
+  /// own register and credits each reused increment.
+  bool isLSRChainVarIncrementRegisterNeutral() const;
+
   /// Return true if the target can fuse a compare and branch.
   /// Loop-strength-reduction (LSR) uses that knowledge to adjust its cost
   /// calculation for the instructions in a loop.
@@ -1000,6 +1007,12 @@ public:
 
   /// Should the Select Optimization pass be enabled and ran.
   bool enableSelectOptimize() const;
+
+  /// Should SROA annotate each value it stores into a promoted slice of an
+  /// aggregate alloca with !alloca.slot, so that code generation can keep
+  /// the values of neighbouring slices together (e.g. in one register
+  /// window).
+  bool shouldAnnotateAllocaSlots() const;
 
   /// Should the Select Optimization pass treat the given instruction like a
   /// select, potentially converting it to a conditional branch. This can
@@ -1990,6 +2003,7 @@ public:
   virtual bool isNumRegsMajorCostOfLSR() = 0;
   virtual bool shouldDropLSRSolutionIfLessProfitable() const = 0;
   virtual bool isProfitableLSRChainElement(Instruction *I) = 0;
+  virtual bool isLSRChainVarIncrementRegisterNeutral() const = 0;
   virtual bool canMacroFuseCmp() = 0;
   virtual bool canSaveCmp(Loop *L, BranchInst **BI, ScalarEvolution *SE,
                           LoopInfo *LI, DominatorTree *DT, AssumptionCache *AC,
@@ -2060,6 +2074,7 @@ public:
   virtual MemCmpExpansionOptions
   enableMemCmpExpansion(bool OptSize, bool IsZeroCmp) const = 0;
   virtual bool enableSelectOptimize() = 0;
+  virtual bool shouldAnnotateAllocaSlots() const = 0;
   virtual bool shouldTreatInstructionLikeSelect(const Instruction *I) = 0;
   virtual bool enableInterleavedAccessVectorization() = 0;
   virtual bool enableMaskedInterleavedAccessVectorization() = 0;
@@ -2523,6 +2538,9 @@ public:
   bool isProfitableLSRChainElement(Instruction *I) override {
     return Impl.isProfitableLSRChainElement(I);
   }
+  bool isLSRChainVarIncrementRegisterNeutral() const override {
+    return Impl.isLSRChainVarIncrementRegisterNeutral();
+  }
   bool canMacroFuseCmp() override { return Impl.canMacroFuseCmp(); }
   bool canSaveCmp(Loop *L, BranchInst **BI, ScalarEvolution *SE, LoopInfo *LI,
                   DominatorTree *DT, AssumptionCache *AC,
@@ -2680,6 +2698,9 @@ public:
   }
   bool enableSelectOptimize() override {
     return Impl.enableSelectOptimize();
+  }
+  bool shouldAnnotateAllocaSlots() const override {
+    return Impl.shouldAnnotateAllocaSlots();
   }
   bool shouldTreatInstructionLikeSelect(const Instruction *I) override {
     return Impl.shouldTreatInstructionLikeSelect(I);

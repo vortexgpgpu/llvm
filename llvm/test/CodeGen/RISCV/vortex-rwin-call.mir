@@ -1,0 +1,26 @@
+# RUN: not --crash llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -start-before=riscv-vortex-reg-window %s -o /dev/null 2>&1 | FileCheck %s
+
+# A call runs with the windows zero, so its target register must be one of
+# x0..x31: `jalr x40` would be encoded as `jalr x8`. Instruction selection keeps
+# call operands there; the window pass rejects anything else.
+
+# CHECK: vortex register windows: PseudoCALLIndirect names a register above x31
+
+--- |
+  define void @icall() { ret void }
+...
+---
+name: icall
+tracksRegLiveness: true
+frameInfo:
+  adjustsStack: true
+  hasCalls: true
+body: |
+  bb.0:
+    liveins: $x10, $x1
+    $x40 = ADDI $x10, 0
+    $x41 = ADDI $x10, 4
+    PseudoCALLIndirect $x40, csr_ilp32_lp64, implicit-def $x1
+    PseudoRET
+...

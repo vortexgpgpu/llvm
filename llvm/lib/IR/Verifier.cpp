@@ -5337,6 +5337,12 @@ void Verifier::visitInstruction(Instruction &I) {
   if (MDNode *Annotation = I.getMetadata(LLVMContext::MD_annotation))
     visitAnnotationMetadata(Annotation);
 
+  if (MDNode *Slot = I.getMetadata(LLVMContext::MD_alloca_slot))
+    Check(Slot->getNumOperands() == 2 &&
+              mdconst::dyn_extract_or_null<ConstantInt>(Slot->getOperand(0)) &&
+              mdconst::dyn_extract_or_null<ConstantInt>(Slot->getOperand(1)),
+          "!alloca.slot must have two integer operands", &I, Slot);
+
   if (MDNode *N = I.getDebugLoc().getAsMDNode()) {
     CheckDI(isa<DILocation>(N), "invalid !dbg metadata attachment", &I, N);
     visitMDNode(*N, AreDebugLocsAllowed::Yes);

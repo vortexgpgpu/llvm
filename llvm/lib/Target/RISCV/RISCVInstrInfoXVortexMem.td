@@ -92,6 +92,64 @@ def : Pat<(riscv_vx_fsw (v4f32 FPRG4:$rs2),
           (VX_FSW_Q FPRG4:$rs2, GPR:$rs1, simm12_lsb0000:$imm12)>;
 } // Predicates = [HasVendorXVortexLdstWide, HasStdExtF, NoStdExtD, IsRV32]
 
+// FP in x registers ('F' disabled): Zfinx keeps f32 values in GPRs.
+def NoStdExtF : Predicate<"!Subtarget->hasStdExtF()">,
+                AssemblerPredicate<(all_of (not FeatureStdExtF)),
+                                   "FP in x registers ('F' disabled)">;
+
+// Zfinx: the same accesses to aligned x-register groups (GPRG2 / GPRG4). With
+// register windows the instruction field names the group's first register in
+// its window, so a group above x31 is one window requirement of its field.
+let Predicates = [HasVendorXVortexLdstWide, HasStdExtZfinx, NoStdExtF, IsRV32] in {
+let DecoderNamespace = "XVortexZfinx" in {
+def VX_FLW_D_INX : VXFlwWide<0b011, "vx_flw.d", GPRG2, simm12_lsb000>;
+def VX_FLW_Q_INX : VXFlwWide<0b100, "vx_flw.q", GPRG4, simm12_lsb0000>;
+def VX_FSW_D_INX : VXFswWide<0b101, "vx_fsw.d", GPRG2, simm12_lsb000>;
+def VX_FSW_Q_INX : VXFswWide<0b110, "vx_fsw.q", GPRG4, simm12_lsb0000>;
+}
+
+def : Pat<(v2f32 (riscv_vx_flw
+                     (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12))),
+          (VX_FLW_D_INX GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(v4f32 (riscv_vx_flw
+                     (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12))),
+          (VX_FLW_Q_INX GPR:$rs1, simm12_lsb0000:$imm12)>;
+def : Pat<(riscv_vx_fsw (v2f32 GPRG2:$rs2),
+                        (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12)),
+          (VX_FSW_D_INX GPRG2:$rs2, GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(riscv_vx_fsw (v4f32 GPRG4:$rs2),
+                        (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12)),
+          (VX_FSW_Q_INX GPRG4:$rs2, GPR:$rs1, simm12_lsb0000:$imm12)>;
+
+// The llvm.riscv.vx.flw.wide/fsw.wide intrinsics: x-register groups of XLen
+// lanes, which are legal whether or not the f32 vectors are.
+def : Pat<(v2i32 (int_riscv_vx_flw_wide
+                     (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12))),
+          (VX_FLW_D_INX GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(v4i32 (int_riscv_vx_flw_wide
+                     (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12))),
+          (VX_FLW_Q_INX GPR:$rs1, simm12_lsb0000:$imm12)>;
+def : Pat<(int_riscv_vx_fsw_wide (v2i32 GPRG2:$rs2),
+              (AddrRegImmLsb000 (XLenVT GPR:$rs1), simm12_lsb000:$imm12)),
+          (VX_FSW_D_INX GPRG2:$rs2, GPR:$rs1, simm12_lsb000:$imm12)>;
+def : Pat<(int_riscv_vx_fsw_wide (v4i32 GPRG4:$rs2),
+              (AddrRegImmLsb0000 (XLenVT GPR:$rs1), simm12_lsb0000:$imm12)),
+          (VX_FSW_Q_INX GPRG4:$rs2, GPR:$rs1, simm12_lsb0000:$imm12)>;
+} // Predicates = [HasVendorXVortexLdstWide, HasStdExtZfinx, NoStdExtF, IsRV32]
+
+// Zfinx keeps an f32 vector in the GPR group class of the XLen vector of its
+// size (with the register tuples), so a bitcast between them is no
+// instruction.
+multiclass VXGroupBitcast<ValueType IntVT, ValueType FPVT, RegisterClass RC> {
+  def : Pat<(FPVT (bitconvert (IntVT RC:$rs))), (FPVT RC:$rs)>;
+  def : Pat<(IntVT (bitconvert (FPVT RC:$rs))), (IntVT RC:$rs)>;
+}
+let Predicates = [HasVendorXVortex, HasStdExtZfinx, NoStdExtF, IsRV32] in {
+defm : VXGroupBitcast<v2i32, v2f32, GPRG2>;
+defm : VXGroupBitcast<v4i32, v4f32, GPRG4>;
+defm : VXGroupBitcast<v8i32, v8f32, GPRG8>;
+}
+
 // Spill and reload of the XVortex register groups. Each stays one instruction
 // through register allocation, so the group's live interval is one def or
 // use, and RISCVExpandPseudo splits it into one scalar access per register.
@@ -105,8 +163,85 @@ multiclass VXGroupSpill<RegisterClass RC, int NumRegs> {
 let hasSideEffects = 0 in {
 defm PseudoVX_GPRG2 : VXGroupSpill<GPRG2, 2>;
 defm PseudoVX_GPRG4 : VXGroupSpill<GPRG4, 4>;
-defm PseudoVX_GPRG8 : VXGroupSpill<GPRG8, 8>;
+defm PseudoVX_GPRG8 : VXGroupSpill<GPRG8A2, 8>;
+defm PseudoVX_GPRG16 : VXGroupSpill<GPRG16, 16>;
+defm PseudoVX_GPRG32 : VXGroupSpill<GPRG32, 32>;
 defm PseudoVX_FPRG2 : VXGroupSpill<FPRG2, 2>;
 defm PseudoVX_FPRG4 : VXGroupSpill<FPRG4, 4>;
 defm PseudoVX_FPRG8 : VXGroupSpill<FPRG8, 8>;
 }
+
+//===----------------------------------------------------------------------===//
+// Matrix loads and stores (custom-3)
+//===----------------------------------------------------------------------===//
+//
+//   vx_ldm fd, imm12(rs1)      I-type, funct3 0
+//   vx_stm fs2, imm12(rs1)     S-type, funct3 2
+//
+// move a warp's matrix fragment of NR = 4 or 8 registers from fd/fs2 on, in
+// the fragment register order of the warp MMA, between registers and the J =
+// 2 or 4 row groups whose lane addresses are the J registers from rs1 (a
+// multiple of J). imm12[2:0] is the fragment shape, imm12[11:3] a byte
+// offset. Each field names its whole group, so under register windows a group
+// is a run of consecutive registers of one window.
+//
+// The definitions with plain GPR operands are the assembler's. The
+// codegen-only ones take the groups as register tuples (GPRG2/4/8), so the
+// register allocator picks each group and the window passes see its window in
+// the tuple's encoding. They are selected for llvm.riscv.vx.ldm/stm.
+
+let Predicates = [HasVendorXVortex], DecoderNamespace = "XVortex" in {
+let hasSideEffects = 0, mayLoad = 1, mayStore = 0 in
+def VX_LDM : RVInstI<0b000, OPC_CUSTOM_3, (outs GPR:$rd),
+                     (ins GPRMem:$rs1, simm12:$imm12), "vx_ldm",
+                     "$rd, ${imm12}(${rs1})">,
+             Sched<[WriteLDW, ReadMemBase]>;
+let hasSideEffects = 0, mayLoad = 0, mayStore = 1 in
+def VX_STM : RVInstS<0b010, OPC_CUSTOM_3, (outs),
+                     (ins GPR:$rs2, GPRMem:$rs1, simm12:$imm12), "vx_stm",
+                     "$rs2, ${imm12}(${rs1})">,
+             Sched<[WriteSTW, ReadStoreData, ReadMemBase]>;
+} // Predicates = [HasVendorXVortex], DecoderNamespace = "XVortex"
+
+// vx_ldm is a macro-op of one load per fragment register, each reading its
+// row group's address register: the fragment may not overlap the addresses.
+let hasSideEffects = 0, mayLoad = 1, mayStore = 0, isCodeGenOnly = 1,
+    Constraints = "@earlyclobber $rd" in
+class VXLdmGroup<RegisterClass FragRC, RegisterClass AddrRC>
+    : RVInstI<0b000, OPC_CUSTOM_3, (outs FragRC:$rd),
+              (ins AddrRC:$rs1, simm12:$imm12), "vx_ldm",
+              "$rd, ${imm12}(${rs1})">,
+      Sched<[WriteLDW, ReadMemBase]>;
+
+let hasSideEffects = 0, mayLoad = 0, mayStore = 1, isCodeGenOnly = 1 in
+class VXStmGroup<RegisterClass FragRC, RegisterClass AddrRC>
+    : RVInstS<0b010, OPC_CUSTOM_3, (outs),
+              (ins FragRC:$rs2, AddrRC:$rs1, simm12:$imm12), "vx_stm",
+              "$rs2, ${imm12}(${rs1})">,
+      Sched<[WriteSTW, ReadStoreData, ReadMemBase]>;
+
+let Predicates = [HasVendorXVortex, IsRV32] in {
+// VX_LDM<NR>_J<J>: NR fragment registers, J address registers.
+def VX_LDM4_J2 : VXLdmGroup<GPRG4, GPRG2>;
+def VX_LDM4_J4 : VXLdmGroup<GPRG4, GPRG4>;
+def VX_LDM8_J2 : VXLdmGroup<GPRG8, GPRG2>;
+def VX_LDM8_J4 : VXLdmGroup<GPRG8, GPRG4>;
+def VX_STM4_J2 : VXStmGroup<GPRG4, GPRG2>;
+def VX_STM4_J4 : VXStmGroup<GPRG4, GPRG4>;
+def VX_STM8_J2 : VXStmGroup<GPRG8, GPRG2>;
+def VX_STM8_J4 : VXStmGroup<GPRG8, GPRG4>;
+
+multiclass VXLdmStmPat<ValueType FragVT, RegisterClass FragRC,
+                       ValueType AddrVT, RegisterClass AddrRC,
+                       Instruction Ldm, Instruction Stm> {
+  def : Pat<(FragVT (int_riscv_vx_ldm (AddrVT AddrRC:$rs1), timm:$imm)),
+            (Ldm AddrRC:$rs1, timm:$imm)>;
+  def : Pat<(int_riscv_vx_stm (FragVT FragRC:$rs2), (AddrVT AddrRC:$rs1),
+                              timm:$imm),
+            (Stm FragRC:$rs2, AddrRC:$rs1, timm:$imm)>;
+}
+defm : VXLdmStmPat<v4i32, GPRG4, v2i32, GPRG2, VX_LDM4_J2, VX_STM4_J2>;
+defm : VXLdmStmPat<v4i32, GPRG4, v4i32, GPRG4, VX_LDM4_J4, VX_STM4_J4>;
+defm : VXLdmStmPat<v8i32, GPRG8, v2i32, GPRG2, VX_LDM8_J2, VX_STM8_J2>;
+defm : VXLdmStmPat<v8i32, GPRG8, v4i32, GPRG4, VX_LDM8_J4, VX_STM8_J4>;
+} // Predicates = [HasVendorXVortex, IsRV32]

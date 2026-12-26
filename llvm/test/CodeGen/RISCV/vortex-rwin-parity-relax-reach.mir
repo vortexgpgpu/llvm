@@ -1,0 +1,56 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak=0 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s \
+# RUN:   -filetype=obj -o %t.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.o | FileCheck %s
+
+# As in vortex-rwin-parity-relax.mir, but bb.2 is 4096 bytes from the beq
+# and 4092 from the end of bb.0: the branch relaxation measures from the
+# branch, so the beq does not reach. The placement counts the inverted branch
+# over a jump, and every window write of the function stays in an even fetch
+# slot.
+
+# CHECK:         0: bne a0, a1, 0x8
+# CHECK-NEXT:    4: j 0x1008
+# CHECK-NEXT:    8: vx_rpfx 0x1, 0x1, 0x0, 0x0
+# CHECK-NEXT:    c: addi s0, s1, 0x1
+# CHECK-NEXT:   10: vx_rwin 0x0, 0x0, 0x0, 0x0
+# CHECK-NEXT:   14: add a0, a0, a0
+# CHECK-NEXT:   18: vx_rpfx 0x1, 0x1, 0x0, 0x0
+# CHECK-NEXT:   1c: addi a0, a1, 0x1
+# CHECK:      1008: vx_rwin 0x0, 0x0, 0x0, 0x0
+# CHECK-NEXT: 100c: add a0, a0, a0
+# CHECK-NEXT: 1010: vx_rpfx 0x1, 0x1, 0x0, 0x0
+# CHECK-NEXT: 1014: addi a4, a3, 0x1
+# CHECK-NEXT: 1018: vx_rpfx 0x1, 0x1, 0x0, 0x0
+# CHECK-NEXT: 101c: addi a5, a3, 0x2
+
+--- |
+  define void @reach() { ret void }
+...
+---
+name: reach
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x41, $x43, $x45
+    BEQ $x10, $x11, %bb.2
+
+  bb.1:
+    successors: %bb.2
+    liveins: $x10, $x41, $x43, $x45
+    $x40 = ADDI $x41, 1
+    $x10 = ADD $x10, $x10
+    $x42 = ADDI $x43, 1
+    INLINEASM &".space 4072", 1
+
+  bb.2:
+    liveins: $x10, $x45
+    $x10 = ADD $x10, $x10
+    $x46 = ADDI $x45, 1
+    $x47 = ADDI $x45, 2
+    $x10 = ADD $x10, $x10
+    PseudoRET implicit $x10
+...

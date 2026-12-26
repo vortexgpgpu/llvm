@@ -238,6 +238,103 @@ static DecodeStatus DecodeFPRG4RegisterClass(MCInst &Inst, uint32_t RegNo,
       Inst, RegNo, Decoder);
 }
 
+// XVortex aligned x-register groups (Zfinx wide accesses): the field names the
+// group's first register, a multiple of the group size.
+template <unsigned RCID, unsigned SubReg0, unsigned N>
+static DecodeStatus decodeGPRGroup(MCInst &Inst, uint32_t RegNo,
+                                   const MCDisassembler *Decoder) {
+  if (RegNo >= 32 || RegNo % N)
+    return MCDisassembler::Fail;
+
+  const RISCVDisassembler *Dis =
+      static_cast<const RISCVDisassembler *>(Decoder);
+  const MCRegisterInfo *RI = Dis->getContext().getRegisterInfo();
+  MCRegister Reg = RI->getMatchingSuperReg(RISCV::X0 + RegNo, SubReg0,
+                                           &RISCVMCRegisterClasses[RCID]);
+  if (!Reg)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createReg(Reg));
+  return MCDisassembler::Success;
+}
+
+static DecodeStatus DecodeGPRG2RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                             uint64_t Address,
+                                             const MCDisassembler *Decoder) {
+  return decodeGPRGroup<RISCV::GPRG2RegClassID, RISCV::sub_gpr_even, 2>(
+      Inst, RegNo, Decoder);
+}
+
+static DecodeStatus DecodeGPRG4RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                             uint64_t Address,
+                                             const MCDisassembler *Decoder) {
+  return decodeGPRGroup<RISCV::GPRG4RegClassID, RISCV::sub_gpr_lane0, 4>(
+      Inst, RegNo, Decoder);
+}
+
+// XVortex TCU fragment and accumulator groups: the field names the group's
+// first register within its window. Without the window state the
+// disassembler shows window 1 (x32..x63).
+template <unsigned RCID>
+static DecodeStatus decodeVXTcuFrag(MCInst &Inst, uint32_t RegNo,
+                                    const MCDisassembler *Decoder) {
+  const RISCVDisassembler *Dis =
+      static_cast<const RISCVDisassembler *>(Decoder);
+  const MCRegisterInfo *RI = Dis->getContext().getRegisterInfo();
+  for (MCRegister Reg : RISCVMCRegisterClasses[RCID]) {
+    if (RI->getEncodingValue(Reg) == 32 + RegNo) {
+      Inst.addOperand(MCOperand::createReg(Reg));
+      return MCDisassembler::Success;
+    }
+  }
+  return MCDisassembler::Fail;
+}
+
+static DecodeStatus DecodeVXTcuCB8RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                                uint64_t Address,
+                                                const MCDisassembler *Decoder) {
+  return decodeVXTcuFrag<RISCV::VXTcuCB8RegClassID>(Inst, RegNo, Decoder);
+}
+
+static DecodeStatus DecodeVXTcuA8RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                               uint64_t Address,
+                                               const MCDisassembler *Decoder) {
+  return decodeVXTcuFrag<RISCV::VXTcuA8RegClassID>(Inst, RegNo, Decoder);
+}
+
+static DecodeStatus DecodeVXTcuB4RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                               uint64_t Address,
+                                               const MCDisassembler *Decoder) {
+  return decodeVXTcuFrag<RISCV::VXTcuB4RegClassID>(Inst, RegNo, Decoder);
+}
+
+static DecodeStatus
+DecodeVXTcuAcc8RegisterClass(MCInst &Inst, uint32_t RegNo, uint64_t Address,
+                             const MCDisassembler *Decoder) {
+  return decodeVXTcuFrag<RISCV::VXTcuAcc8RegClassID>(Inst, RegNo, Decoder);
+}
+
+// The first register of a TMEM transfer's group: field 0 names x0 only in
+// window 0, where it holds no group, so it is shown as x32.
+static DecodeStatus decodeVXTmemGroupBase(MCInst &Inst, uint32_t RegNo,
+                                          uint64_t Address,
+                                          const MCDisassembler *Decoder) {
+  if (RegNo >= 32)
+    return MCDisassembler::Fail;
+  Inst.addOperand(
+      MCOperand::createReg(RegNo == 0 ? RISCV::X32 : RISCV::X0 + RegNo));
+  return MCDisassembler::Success;
+}
+
+// The register group size of a TMEM transfer, encoded as n - 1: 8, 16 or 32.
+static DecodeStatus decodeVXTmemLen(MCInst &Inst, uint32_t Imm,
+                                    int64_t Address,
+                                    const MCDisassembler *Decoder) {
+  if (Imm != 7 && Imm != 15 && Imm != 31)
+    return MCDisassembler::Fail;
+  Inst.addOperand(MCOperand::createImm(Imm + 1));
+  return MCDisassembler::Success;
+}
+
 static DecodeStatus DecodeGPRPairRegisterClass(MCInst &Inst, uint32_t RegNo,
                                                uint64_t Address,
                                                const MCDisassembler *Decoder) {
@@ -765,6 +862,8 @@ DecodeStatus RISCVDisassembler::getInstruction32(MCInst &MI, uint64_t &Size,
                         "Qualcomm uC Conditional Move custom opcode table");
   TRY_TO_DECODE_FEATURE(RISCV::FeatureVendorXqciint, DecoderTableXqciint32,
                         "Qualcomm uC Interrupts custom opcode table");
+  TRY_TO_DECODE_FEATURE(RISCV::FeatureStdExtZfinx, DecoderTableXVortexZfinx32,
+                        "Vortex custom opcode table (Float in Integer)");
   TRY_TO_DECODE_FEATURE(RISCV::FeatureVendorXVortex, DecoderTableXVortex32,
                         "Vortex custom opcode table");
   TRY_TO_DECODE(true, DecoderTable32, "RISCV32 table");

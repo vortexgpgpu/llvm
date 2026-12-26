@@ -263,6 +263,8 @@ public:
 
   bool isProfitableLSRChainElement(Instruction *I) const { return false; }
 
+  bool isLSRChainVarIncrementRegisterNeutral() const { return false; }
+
   bool canMacroFuseCmp() const { return false; }
 
   bool canSaveCmp(Loop *L, BranchInst **BI, ScalarEvolution *SE, LoopInfo *LI,
@@ -435,6 +437,8 @@ public:
   }
 
   bool enableSelectOptimize() const { return true; }
+
+  bool shouldAnnotateAllocaSlots() const { return false; }
 
   bool shouldTreatInstructionLikeSelect(const Instruction *I) {
     // A select with two constant operands will usually be better left as a

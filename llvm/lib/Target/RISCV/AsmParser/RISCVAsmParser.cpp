@@ -129,6 +129,10 @@ class RISCVAsmParser : public MCTargetAsmParser {
   // possible, compression of the instruction is performed.
   void emitToStreamer(MCStreamer &S, const MCInst &Inst);
 
+  // The last instruction emitted is a vx_rpfx that sets a nonzero window: the
+  // next one is compressed only to a field-preserving form.
+  bool AfterWindowPrefix = false;
+
   // Helper to emit a combination of LUI, ADDI(W), and SLLI instructions that
   // synthesize the desired immedate value into the destination register.
   void emitLoadImm(MCRegister DestReg, int64_t Value, MCStreamer &Out);
@@ -231,6 +235,7 @@ class RISCVAsmParser : public MCTargetAsmParser {
   bool parseDirectiveAttribute();
   bool parseDirectiveInsn(SMLoc L);
   bool parseDirectiveVariantCC();
+  bool parseDirectiveVortexMaxRegs();
 
   /// Helper to reset target features for a new arch string. It
   /// also records the new arch string that is expanded by RISCVISAInfo
@@ -1051,6 +1056,16 @@ public:
     return IsConstantImm && (Imm == 0) && VK == RISCVMCExpr::VK_RISCV_None;
   }
 
+  bool isVXTmemLen() const {
+    if (!isImm())
+      return false;
+    RISCVMCExpr::VariantKind VK = RISCVMCExpr::VK_RISCV_None;
+    int64_t Imm;
+    bool IsConstantImm = evaluateConstantImm(getImm(), Imm, VK);
+    return IsConstantImm && (Imm == 8 || Imm == 16 || Imm == 32) &&
+           VK == RISCVMCExpr::VK_RISCV_None;
+  }
+
   bool isSImm5Plus1() const {
     if (!isImm())
       return false;
@@ -1402,10 +1417,10 @@ static MCRegister convertGPRToGPRGx(const MCRegisterInfo &RI, MCRegister Reg,
     SubReg = RISCV::sub_gpr_even;
   } else if (Kind == MCK_GPRG4) {
     RegClassID = RISCV::GPRG4RegClassID;
-    SubReg = RISCV::sub_gpr_g4_0;
+    SubReg = RISCV::sub_gpr_lane0;
   } else if (Kind == MCK_GPRG8) {
     RegClassID = RISCV::GPRG8RegClassID;
-    SubReg = RISCV::sub_gpr_g8_0;
+    SubReg = RISCV::sub_gpr_lane0;
   } else {
     return MCRegister();
   }
@@ -1493,6 +1508,21 @@ unsigned RISCVAsmParser::validateTargetOperandClass(MCParsedAsmOperand &AsmOp,
   bool IsRegGPR = RISCVMCRegisterClasses[RISCV::GPRRegClassID].contains(Reg);
   if (IsRegGPR && (Kind == MCK_GPRG2 || Kind == MCK_GPRG4 || Kind == MCK_GPRG8)) {
     Op.Reg.RegNum = convertGPRToGPRGx(*getContext().getRegisterInfo(), Reg, Kind);
+    if (!Op.Reg.RegNum)
+      return Match_InvalidOperand;
+    return Match_Success;
+  }
+
+  // XVortexTCU: a fragment or accumulator group operand names the group's
+  // first register.
+  if (Kind == MCK_VXTcuCB8 || Kind == MCK_VXTcuA8 || Kind == MCK_VXTcuB4 ||
+      Kind == MCK_VXTcuAcc8) {
+    unsigned RCID = Kind == MCK_VXTcuCB8   ? RISCV::VXTcuCB8RegClassID
+                    : Kind == MCK_VXTcuA8  ? RISCV::VXTcuA8RegClassID
+                    : Kind == MCK_VXTcuB4  ? RISCV::VXTcuB4RegClassID
+                                           : RISCV::VXTcuAcc8RegClassID;
+    Op.Reg.RegNum = getContext().getRegisterInfo()->getMatchingSuperReg(
+        Reg, RISCV::sub_gpr_lane0, &RISCVMCRegisterClasses[RCID]);
     if (!Op.Reg.RegNum)
       return Match_InvalidOperand;
     return Match_Success;
@@ -1812,6 +1842,10 @@ bool RISCVAsmParser::matchAndEmitInstruction(SMLoc IDLoc, unsigned &Opcode,
         "stack adjustment is invalid for this instruction and register list; "
         "refer to Zc spec for a detailed range of stack adjustment");
   }
+  case Match_InvalidVXTmemLen: {
+    SMLoc ErrorLoc = ((RISCVOperand &)*Operands[ErrorInfo]).getStartLoc();
+    return Error(ErrorLoc, "operand must be 8, 16 or 32");
+  }
   case Match_InvalidRnumArg: {
     return generateImmOutOfRangeError(Operands, ErrorInfo, 0, 10);
   }
@@ -1840,6 +1874,10 @@ MCRegister RISCVAsmParser::matchRegisterNameHelper(StringRef Name) const {
   if (!Reg)
     Reg = MatchRegisterAltName(Name);
   if (isRVE() && Reg >= RISCV::X16 && Reg <= RISCV::X31)
+    Reg = MCRegister();
+  // x32..x255 are Vortex window registers; elsewhere they do not exist.
+  if (Reg && RISCVRVC::isWindowedReg(Reg) &&
+      !getSTI().hasFeature(RISCV::FeatureVendorXVortex))
     Reg = MCRegister();
   return Reg;
 }
@@ -3021,6 +3059,8 @@ ParseStatus RISCVAsmParser::parseDirective(AsmToken DirectiveID) {
     return parseDirectiveInsn(DirectiveID.getLoc());
   if (IDVal == ".variant_cc")
     return parseDirectiveVariantCC();
+  if (IDVal == ".vortex_max_regs")
+    return parseDirectiveVortexMaxRegs();
 
   return ParseStatus::NoMatch;
 }
@@ -3456,9 +3496,44 @@ bool RISCVAsmParser::parseDirectiveVariantCC() {
   return false;
 }
 
+/// parseDirectiveVortexMaxRegs
+///  ::= .vortex_max_regs (32 | 64 | 128 | 256)
+/// The registers per thread the code is built for (-riscv-vortex-max-regs of
+/// the compile), recorded in .note.vortex.
+bool RISCVAsmParser::parseDirectiveVortexMaxRegs() {
+  SMLoc Loc = getLoc();
+  int64_t N;
+  if (getParser().parseAbsoluteExpression(N))
+    return true;
+  if (N != 32 && N != 64 && N != 128 && N != 256)
+    return Error(Loc, "expected 32, 64, 128 or 256");
+  if (parseEOL())
+    return true;
+  getTargetStreamer().emitDirectiveVortexMaxRegs(N);
+  return false;
+}
+
+// Whether Inst is a vx_rpfx that sets a nonzero window for some field.
+static bool isWindowPrefix(const MCInst &Inst) {
+  if (Inst.getOpcode() != RISCV::VX_RPFX)
+    return false;
+  return any_of(Inst, [](const MCOperand &MO) {
+    return MO.isImm() && MO.getImm() != 0;
+  });
+}
+
 void RISCVAsmParser::emitToStreamer(MCStreamer &S, const MCInst &Inst) {
   MCInst CInst;
-  bool Res = RISCVRVC::compress(CInst, Inst, getSTI());
+  // A vx_rpfx windows the fields of the instruction that follows it. A
+  // compressed form can move a register to another field (c.mv expands to
+  // `add rd, x0, rs`, so the source of `mv` moves from rs1 to rs2), and the
+  // hardware applies the windows to the fields of the expansion: compress
+  // that instruction only as the compiler compresses one that names a window
+  // register, when the expansion keeps every field.
+  bool Prefixed = AfterWindowPrefix;
+  AfterWindowPrefix = isWindowPrefix(Inst);
+  bool Res = Prefixed ? RISCVRVC::compressFieldPreserving(CInst, Inst, getSTI())
+                      : RISCVRVC::compress(CInst, Inst, getSTI());
   if (Res)
     ++RISCVNumInstrsCompressed;
   S.emitInstruction((Res ? CInst : Inst), getSTI());
@@ -3775,6 +3850,20 @@ bool RISCVAsmParser::validateInstruction(MCInst &Inst,
     if (Rs1 == Rd1 && Rs1 == Rd2) {
       SMLoc Loc = Operands[1]->getStartLoc();
       return Error(Loc, "rs1, rd1, and rd2 cannot all be the same");
+    }
+  }
+
+  // A TMEM transfer moves an aligned group of n registers: rd, which names
+  // the first, is a multiple of n.
+  if (Opcode == RISCV::VX_TMEM_LD || Opcode == RISCV::VX_TMEM_LDF ||
+      Opcode == RISCV::VX_TMEM_ST || Opcode == RISCV::VX_TMEM_STF) {
+    unsigned Rd = getContext().getRegisterInfo()->getEncodingValue(
+        Inst.getOperand(0).getReg());
+    int64_t N = Inst.getOperand(2).getImm();
+    if (Rd % N) {
+      SMLoc Loc = Operands[1]->getStartLoc();
+      return Error(Loc, "the register group must start at a multiple of " +
+                            Twine(N));
     }
   }
 

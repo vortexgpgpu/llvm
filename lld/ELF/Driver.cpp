@@ -3210,9 +3210,13 @@ template <class ELFT> void LinkerDriver::link(opt::InputArgList &args) {
   if (!ctx.arg.relocatable)
     combineEhSections(ctx);
 
-  // Merge .riscv.attributes sections.
-  if (ctx.arg.emachine == EM_RISCV)
+  // Merge the .note.vortex sections (the Writer counts the windows of the
+  // written code into the merged note) and the .riscv.attributes sections.
+  if (ctx.arg.emachine == EM_RISCV) {
+    if (!ctx.arg.relocatable)
+      mergeVortexRegsNotes(ctx);
     mergeRISCVAttributesSections(ctx);
+  }
 
   {
     llvm::TimeTraceScope timeScope("Assign sections");

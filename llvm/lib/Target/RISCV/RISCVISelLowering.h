@@ -469,6 +469,18 @@ enum NodeType : unsigned {
   TUPLE_INSERT,
   TUPLE_EXTRACT,
 
+  // XVortex tensor-core register-group operations, with each group operand and
+  // result as its f32 lanes (instruction selection forms the groups):
+  //   VX_WGMMA_SS: (chain, C lanes, A desc, B desc, fmt_s, fmt_d, sparse)
+  //   VX_WGMMA_RS: (chain, C lanes, 4 A lanes, B desc, fmt_s, fmt_d, sparse)
+  //                -> D lanes, chain
+  //   VX_TMEM_LD:  (chain, address, shape) -> lanes, chain
+  //   VX_TMEM_ST:  (chain, address, lanes, shape) -> chain
+  VX_WGMMA_SS,
+  VX_WGMMA_RS,
+  VX_TMEM_LD,
+  VX_TMEM_ST,
+
   // FP to 32 bit int conversions for RV64. These are used to keep track of the
   // result being sign extended to 64 bit. These saturate out of range inputs.
   FIRST_STRICTFP_OPCODE,

@@ -87,6 +87,13 @@ public:
                          MachineBasicBlock::iterator MBBI, const DebugLoc &DL,
                          MCRegister DstReg, MCRegister SrcReg, bool KillSrc,
                          const TargetRegisterClass *RegClass) const;
+  /// Copies an XVortex register group register by register; false if
+  /// DstReg and SrcReg are not groups of one class.
+  bool copyXVortexGroup(MachineBasicBlock &MBB,
+                        MachineBasicBlock::iterator MBBI, const DebugLoc &DL,
+                        MCRegister DstReg, MCRegister SrcReg,
+                        bool KillSrc) const;
+
   void copyPhysReg(MachineBasicBlock &MBB, MachineBasicBlock::iterator MBBI,
                    const DebugLoc &DL, MCRegister DstReg, MCRegister SrcReg,
                    bool KillSrc, bool RenamableDest = false,
@@ -119,6 +126,10 @@ public:
               bool DstRenamable = false, bool DstIsDead = false) const;
 
   unsigned getInstSizeInBytes(const MachineInstr &MI) const override;
+
+  unsigned getInlineAsmLength(
+      const char *Str, const MCAsmInfo &MAI,
+      const TargetSubtargetInfo *STI = nullptr) const override;
 
   bool analyzeBranch(MachineBasicBlock &MBB, MachineBasicBlock *&TBB,
                      MachineBasicBlock *&FBB,
@@ -159,6 +170,10 @@ public:
   bool isAsCheapAsAMove(const MachineInstr &MI) const override;
 
   bool isHighLatencyDef(int Opc) const override;
+
+  bool isSchedulingBoundary(const MachineInstr &MI,
+                            const MachineBasicBlock *MBB,
+                            const MachineFunction &MF) const override;
 
   std::optional<DestSourcePair>
   isCopyInstrImpl(const MachineInstr &MI) const override;
@@ -210,6 +225,10 @@ public:
                               unsigned &Flags) const override;
 
   bool shouldOutlineFromFunctionByDefault(MachineFunction &MF) const override;
+
+  // Whether the machine outliner outlines from MF without being told to
+  // outline from every function.
+  static bool outlinesFromByDefault(const MachineFunction &MF);
 
   // Calculate target-specific information for a set of outlining candidates.
   std::optional<std::unique_ptr<outliner::OutlinedFunction>>

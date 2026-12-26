@@ -172,6 +172,19 @@ public:
 
   void selectSF_VC_X_SE(SDNode *Node);
 
+  // XVortex tensor core (RISCVInstrInfoXVortexTCU.td).
+  SDValue buildVXFragment(ArrayRef<SDValue> Lanes, unsigned RCID,
+                          const SDLoc &DL);
+  void selectVXWmma(SDNode *Node, unsigned NB);
+  void selectVXTcuLd(SDNode *Node);
+  // XVortex tensor-core register groups (RISCVISD::VX_WGMMA_*, VX_TMEM_*).
+  SDValue buildVortexGroup(unsigned RCID, ArrayRef<SDValue> Lanes,
+                           const SDLoc &DL);
+  void replaceVortexGroupLanes(SDNode *Node, SDValue Group, SDValue Chain,
+                               const SDLoc &DL);
+  void selectVortexWGMMA(SDNode *Node);
+  void selectVortexTMEM(SDNode *Node);
+
   // Return the RISC-V condition code that matches the given DAG integer
   // condition code. The CondCode must be one of those supported by the RISC-V
   // ISA (see translateSetCCForBranch).

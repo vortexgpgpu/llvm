@@ -1,0 +1,54 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s \
+# RUN:   -filetype=obj -o %t.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.o | FileCheck %s
+
+# The loop bb.1 ends in a beq that does not reach bb.3 (4100 bytes from it)
+# and a jump back to bb.1, which the beq reaches. The branch relaxation then
+# swaps the two destinations (bne to bb.1, jump to bb.3) and bb.1 keeps its
+# size, so the fetch-parity plan must not count the 4 bytes of an inverted
+# branch over a jump there: if it did, every slot of bb.3 would be off by one
+# word and its window writes would land in odd slots.
+
+# CHECK:         0: bnez a2, 0x18
+# CHECK:        10: bne a0, a1, 0x4
+# CHECK-NEXT:   14: j 0x1014
+# CHECK:      1014: add a0, a0, a0
+# CHECK-NEXT: 1018: vx_rpfx 0x1, 0x1, 0x0, 0x0
+# CHECK-NEXT: 101c: addi a4, a3, 0x1
+# CHECK-NEXT: 1020: vx_rpfx 0x1, 0x1, 0x0, 0x0
+# CHECK-NEXT: 1024: addi a5, a3, 0x2
+--- |
+  define void @swap() { ret void }
+...
+---
+name: swap
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12, $x41, $x45
+    BNE $x12, $x0, %bb.2
+
+  bb.1:
+    successors: %bb.3, %bb.1
+    liveins: $x10, $x11, $x41, $x45
+    $x40 = ADDI $x41, 1
+    $x10 = ADD $x10, $x10
+    BEQ $x10, $x11, %bb.3
+    PseudoBR %bb.1
+
+  bb.2:
+    successors: %bb.3
+    liveins: $x10, $x45
+    INLINEASM &".space 4092", 1
+
+  bb.3:
+    liveins: $x10, $x45
+    $x10 = ADD $x10, $x10
+    $x46 = ADDI $x45, 1
+    $x47 = ADDI $x45, 2
+    $x10 = ADD $x10, $x10
+    PseudoRET implicit $x10
+...

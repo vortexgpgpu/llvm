@@ -912,6 +912,17 @@ EmitSchedule(MachineBasicBlock::iterator &InsertPos) {
         It->setMMRAMetadata(MF, MMRA);
     }
 
+    // Note the !alloca.slot of every virtual register the added instructions
+    // define.
+    if (MDNode *Slot = DAG->getAllocaSlot(Node)) {
+      for (MachineBasicBlock::iterator It = MI->getIterator(),
+                                       End = std::next(After);
+           It != End; ++It)
+        for (const MachineOperand &MO : It->defs())
+          if (MO.isReg() && MO.getReg().isVirtual())
+            MF.setVRegAllocaSlot(MO.getReg(), Slot);
+    }
+
     return MI;
   };
 

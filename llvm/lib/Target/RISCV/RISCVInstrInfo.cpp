@@ -18,6 +18,7 @@
 #include "RISCVSubtarget.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Analysis/MemoryLocation.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/CodeGen/LiveIntervals.h"
@@ -30,6 +31,7 @@
 #include "llvm/CodeGen/StackMaps.h"
 #include "llvm/IR/DebugInfoMetadata.h"
 #include "llvm/IR/Module.h"
+#include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCInstBuilder.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -38,6 +40,36 @@ using namespace llvm;
 
 #define GEN_CHECK_COMPRESS_INSTR
 #include "RISCVGenCompressInstEmitter.inc"
+
+static bool namesWindowedReg(const MachineInstr &MI) {
+  return any_of(MI.operands(), [](const MachineOperand &MO) {
+    return MO.isReg() && MO.getReg().isPhysical() &&
+           RISCVRVC::isWindowedReg(MO.getReg());
+  });
+}
+
+// Whether MI is emitted compressed. With a Vortex window register, the
+// compressor itself decides (RISCVRVC::compress): MI is lowered as the
+// AsmPrinter lowers it, and anything but registers and immediates stays in
+// the 32-bit form there too.
+static bool isEmittedCompressed(const MachineInstr &MI,
+                                const RISCVSubtarget &STI) {
+  if (!namesWindowedReg(MI))
+    return isCompressibleInst(MI, STI);
+  MCInst In, Out;
+  In.setOpcode(MI.getOpcode());
+  for (const MachineOperand &MO : MI.operands()) {
+    if (MO.isReg() && MO.isImplicit())
+      continue;
+    if (MO.isReg())
+      In.addOperand(MCOperand::createReg(MO.getReg()));
+    else if (MO.isImm())
+      In.addOperand(MCOperand::createImm(MO.getImm()));
+    else
+      return false;
+  }
+  return RISCVRVC::compress(Out, In, STI);
+}
 
 #define GET_INSTRINFO_CTOR_DTOR
 #define GET_INSTRINFO_NAMED_OPS
@@ -445,6 +477,92 @@ void RISCVInstrInfo::copyPhysRegVector(
   }
 }
 
+// The lane sub-registers of the GPR tuples wider than a pair (one family for
+// every size).
+static const unsigned XVortexGPRLanes[] = {
+    RISCV::sub_gpr_lane0, RISCV::sub_gpr_lane1, RISCV::sub_gpr_lane2,
+    RISCV::sub_gpr_lane3, RISCV::sub_gpr_lane4, RISCV::sub_gpr_lane5,
+    RISCV::sub_gpr_lane6, RISCV::sub_gpr_lane7, RISCV::sub_gpr_lane8,
+    RISCV::sub_gpr_lane9, RISCV::sub_gpr_lane10, RISCV::sub_gpr_lane11,
+    RISCV::sub_gpr_lane12, RISCV::sub_gpr_lane13, RISCV::sub_gpr_lane14,
+    RISCV::sub_gpr_lane15, RISCV::sub_gpr_lane16, RISCV::sub_gpr_lane17,
+    RISCV::sub_gpr_lane18, RISCV::sub_gpr_lane19, RISCV::sub_gpr_lane20,
+    RISCV::sub_gpr_lane21, RISCV::sub_gpr_lane22, RISCV::sub_gpr_lane23,
+    RISCV::sub_gpr_lane24, RISCV::sub_gpr_lane25, RISCV::sub_gpr_lane26,
+    RISCV::sub_gpr_lane27, RISCV::sub_gpr_lane28, RISCV::sub_gpr_lane29,
+    RISCV::sub_gpr_lane30, RISCV::sub_gpr_lane31};
+
+// The lane sub-registers of the XVortex register groups of Reg's class, and
+// whether they are FP registers; none for a register of no group class.
+static std::pair<ArrayRef<unsigned>, bool> getXVortexGroupLanes(MCRegister Reg) {
+  static const unsigned GPRG2Subs[] = {RISCV::sub_gpr_even,
+                                       RISCV::sub_gpr_odd};
+  ArrayRef<unsigned> GPRLanes(XVortexGPRLanes);
+  static const unsigned FPRG2Subs[] = {RISCV::sub_fpr32_g2_0,
+                                       RISCV::sub_fpr32_g2_1};
+  static const unsigned FPRG4Subs[] = {
+      RISCV::sub_fpr32_g4_0, RISCV::sub_fpr32_g4_1, RISCV::sub_fpr32_g4_2,
+      RISCV::sub_fpr32_g4_3};
+  static const unsigned FPRG8Subs[] = {
+      RISCV::sub_fpr32_g8_0, RISCV::sub_fpr32_g8_1, RISCV::sub_fpr32_g8_2,
+      RISCV::sub_fpr32_g8_3, RISCV::sub_fpr32_g8_4, RISCV::sub_fpr32_g8_5,
+      RISCV::sub_fpr32_g8_6, RISCV::sub_fpr32_g8_7};
+  if (RISCV::GPRG2RegClass.contains(Reg))
+    return {GPRG2Subs, false};
+  if (RISCV::GPRG4RegClass.contains(Reg))
+    return {GPRLanes.take_front(4), false};
+  if (RISCV::GPRG8A2RegClass.contains(Reg))
+    return {GPRLanes.take_front(8), false};
+  if (RISCV::GPRG16RegClass.contains(Reg))
+    return {GPRLanes.take_front(16), false};
+  if (RISCV::GPRG32RegClass.contains(Reg))
+    return {GPRLanes, false};
+  if (RISCV::FPRG2RegClass.contains(Reg))
+    return {FPRG2Subs, true};
+  if (RISCV::FPRG4RegClass.contains(Reg))
+    return {FPRG4Subs, true};
+  if (RISCV::FPRG8RegClass.contains(Reg))
+    return {FPRG8Subs, true};
+  return {{}, false};
+}
+
+// XVortex register groups copy register by register (a pair of window 0 is a
+// GPRPair, copied above). Pairs and quads are aligned, so two of a size
+// coincide or are disjoint; octets start at any even register of a window
+// (GPRG8A2), and where two overlap the registers are copied in the order that
+// reads each before it is overwritten, as for the RVV register tuples. Each
+// copy names one window per field, the same for every register of the group,
+// so the window placement serves the whole copy with one window state.
+bool RISCVInstrInfo::copyXVortexGroup(MachineBasicBlock &MBB,
+                                      MachineBasicBlock::iterator MBBI,
+                                      const DebugLoc &DL, MCRegister DstReg,
+                                      MCRegister SrcReg, bool KillSrc) const {
+  auto [Subs, IsFP] = getXVortexGroupLanes(DstReg);
+  if (Subs.empty() || getXVortexGroupLanes(SrcReg).first != Subs)
+    return false;
+  const TargetRegisterInfo *TRI = STI.getRegisterInfo();
+  unsigned NumRegs = Subs.size();
+  bool Reversed =
+      forwardCopyWillClobberTuple(TRI->getEncodingValue(DstReg),
+                                  TRI->getEncodingValue(SrcReg), NumRegs);
+  // A source register an earlier copy of an overlapping group overwrote is
+  // not killed by its own copy: the kill flags are left out.
+  bool Overlap = TRI->regsOverlap(DstReg, SrcReg);
+  for (unsigned I = 0; I < NumRegs; ++I) {
+    unsigned Sub = Subs[Reversed ? NumRegs - 1 - I : I];
+    MCRegister D = TRI->getSubReg(DstReg, Sub);
+    MCRegister S = TRI->getSubReg(SrcReg, Sub);
+    unsigned Kill = getKillRegState(KillSrc && !Overlap);
+    if (IsFP)
+      BuildMI(MBB, MBBI, DL, get(RISCV::FSGNJ_S), D)
+          .addReg(S, Kill)
+          .addReg(S, Kill);
+    else
+      BuildMI(MBB, MBBI, DL, get(RISCV::ADDI), D).addReg(S, Kill).addImm(0);
+  }
+  return true;
+}
+
 void RISCVInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
                                  MachineBasicBlock::iterator MBBI,
                                  const DebugLoc &DL, MCRegister DstReg,
@@ -489,58 +607,8 @@ void RISCVInstrInfo::copyPhysReg(MachineBasicBlock &MBB,
     return;
   }
 
-  // XVortex register groups copy element by element. Groups are aligned, so
-  // two registers of one group class either coincide or are disjoint and the
-  // element order does not matter.
-  {
-    static const unsigned GPRG4Subs[] = {
-        RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1, RISCV::sub_gpr_g4_2,
-        RISCV::sub_gpr_g4_3};
-    static const unsigned GPRG8Subs[] = {
-        RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
-        RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
-        RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
-    static const unsigned FPRG2Subs[] = {RISCV::sub_fpr32_g2_0,
-                                         RISCV::sub_fpr32_g2_1};
-    static const unsigned FPRG4Subs[] = {
-        RISCV::sub_fpr32_g4_0, RISCV::sub_fpr32_g4_1, RISCV::sub_fpr32_g4_2,
-        RISCV::sub_fpr32_g4_3};
-    static const unsigned FPRG8Subs[] = {
-        RISCV::sub_fpr32_g8_0, RISCV::sub_fpr32_g8_1, RISCV::sub_fpr32_g8_2,
-        RISCV::sub_fpr32_g8_3, RISCV::sub_fpr32_g8_4, RISCV::sub_fpr32_g8_5,
-        RISCV::sub_fpr32_g8_6, RISCV::sub_fpr32_g8_7};
-    ArrayRef<unsigned> Subs;
-    bool IsFP = false;
-    if (RISCV::GPRG4RegClass.contains(DstReg, SrcReg)) {
-      Subs = GPRG4Subs;
-    } else if (RISCV::GPRG8RegClass.contains(DstReg, SrcReg)) {
-      Subs = GPRG8Subs;
-    } else if (RISCV::FPRG2RegClass.contains(DstReg, SrcReg)) {
-      Subs = FPRG2Subs;
-      IsFP = true;
-    } else if (RISCV::FPRG4RegClass.contains(DstReg, SrcReg)) {
-      Subs = FPRG4Subs;
-      IsFP = true;
-    } else if (RISCV::FPRG8RegClass.contains(DstReg, SrcReg)) {
-      Subs = FPRG8Subs;
-      IsFP = true;
-    }
-    if (!Subs.empty()) {
-      for (unsigned Sub : Subs) {
-        MCRegister D = TRI->getSubReg(DstReg, Sub);
-        MCRegister S = TRI->getSubReg(SrcReg, Sub);
-        if (IsFP)
-          BuildMI(MBB, MBBI, DL, get(RISCV::FSGNJ_S), D)
-              .addReg(S, getKillRegState(KillSrc))
-              .addReg(S, getKillRegState(KillSrc));
-        else
-          BuildMI(MBB, MBBI, DL, get(RISCV::ADDI), D)
-              .addReg(S, getKillRegState(KillSrc))
-              .addImm(0);
-      }
-      return;
-    }
-  }
+  if (copyXVortexGroup(MBB, MBBI, DL, DstReg, SrcReg, KillSrc))
+    return;
 
   // Handle copy from csr
   if (RISCV::VCSRRegClass.contains(SrcReg) &&
@@ -631,9 +699,13 @@ unsigned RISCV::getVXWideOffsetAlign(unsigned Opcode) {
   switch (Opcode) {
   case RISCV::VX_FLW_D:
   case RISCV::VX_FSW_D:
+  case RISCV::VX_FLW_D_INX:
+  case RISCV::VX_FSW_D_INX:
     return 8;
   case RISCV::VX_FLW_Q:
   case RISCV::VX_FSW_Q:
+  case RISCV::VX_FLW_Q_INX:
+  case RISCV::VX_FSW_Q_INX:
     return 16;
   default:
     return 0;
@@ -644,13 +716,7 @@ std::optional<RISCV::VXGroupSpillInfo>
 RISCV::getVXGroupSpillInfo(unsigned Opcode, bool IsRV64) {
   static const unsigned GPRG2Subs[] = {RISCV::sub_gpr_even,
                                        RISCV::sub_gpr_odd};
-  static const unsigned GPRG4Subs[] = {
-      RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1, RISCV::sub_gpr_g4_2,
-      RISCV::sub_gpr_g4_3};
-  static const unsigned GPRG8Subs[] = {
-      RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
-      RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
-      RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
+  ArrayRef<unsigned> GPRLanes(XVortexGPRLanes);
   static const unsigned FPRG2Subs[] = {RISCV::sub_fpr32_g2_0,
                                        RISCV::sub_fpr32_g2_1};
   static const unsigned FPRG4Subs[] = {
@@ -672,15 +738,27 @@ RISCV::getVXGroupSpillInfo(unsigned Opcode, bool IsRV64) {
     break;
   case RISCV::PseudoVX_GPRG4_SPILL:
   case RISCV::PseudoVX_GPRG4_RELOAD:
-    Subs = GPRG4Subs;
+    Subs = GPRLanes.take_front(4);
     IsFP = false;
     IsLoad = Opcode == RISCV::PseudoVX_GPRG4_RELOAD;
     break;
   case RISCV::PseudoVX_GPRG8_SPILL:
   case RISCV::PseudoVX_GPRG8_RELOAD:
-    Subs = GPRG8Subs;
+    Subs = GPRLanes.take_front(8);
     IsFP = false;
     IsLoad = Opcode == RISCV::PseudoVX_GPRG8_RELOAD;
+    break;
+  case RISCV::PseudoVX_GPRG16_SPILL:
+  case RISCV::PseudoVX_GPRG16_RELOAD:
+    Subs = GPRLanes.take_front(16);
+    IsFP = false;
+    IsLoad = Opcode == RISCV::PseudoVX_GPRG16_RELOAD;
+    break;
+  case RISCV::PseudoVX_GPRG32_SPILL:
+  case RISCV::PseudoVX_GPRG32_RELOAD:
+    Subs = GPRLanes;
+    IsFP = false;
+    IsLoad = Opcode == RISCV::PseudoVX_GPRG32_RELOAD;
     break;
   case RISCV::PseudoVX_FPRG2_SPILL:
   case RISCV::PseudoVX_FPRG2_RELOAD:
@@ -752,15 +830,24 @@ void RISCVInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
   } else if (RISCV::FPR64RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::FSD;
     IsScalableVector = false;
-  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG2RegClass.hasSubClassEq(RC)) {
     // XVortex register groups spill through one pseudo each, expanded after
     // register allocation. They are tested before the VRN* classes, whose
-    // generated sub-class relation also covers GPRG4/G8. GPRG2 has the
-    // registers of GPRPair and takes its case above.
+    // generated sub-class relation also covers GPRG4/G8. The pairs of window
+    // 0 alone are a GPRPair and take its case above.
+    Opcode = RISCV::PseudoVX_GPRG2_SPILL;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG4_SPILL;
     IsScalableVector = false;
-  } else if (RISCV::GPRG8RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG8_SPILL;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG16RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG16_SPILL;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG32RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG32_SPILL;
     IsScalableVector = false;
   } else if (RISCV::FPRG2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_FPRG2_SPILL;
@@ -863,15 +950,24 @@ void RISCVInstrInfo::loadRegFromStackSlot(
   } else if (RISCV::FPR64RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::FLD;
     IsScalableVector = false;
-  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG2RegClass.hasSubClassEq(RC)) {
     // XVortex register groups reload through one pseudo each, expanded after
     // register allocation. They are tested before the VRN* classes, whose
-    // generated sub-class relation also covers GPRG4/G8. GPRG2 has the
-    // registers of GPRPair and takes its case above.
+    // generated sub-class relation also covers GPRG4/G8. The pairs of window
+    // 0 alone are a GPRPair and take its case above.
+    Opcode = RISCV::PseudoVX_GPRG2_RELOAD;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG4_RELOAD;
     IsScalableVector = false;
-  } else if (RISCV::GPRG8RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG8_RELOAD;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG16RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG16_RELOAD;
+    IsScalableVector = false;
+  } else if (RISCV::GPRG32RegClass.hasSubClassEq(RC)) {
+    Opcode = RISCV::PseudoVX_GPRG32_RELOAD;
     IsScalableVector = false;
   } else if (RISCV::FPRG2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_FPRG2_RELOAD;
@@ -1351,8 +1447,9 @@ void RISCVInstrInfo::insertIndirectBranch(MachineBasicBlock &MBB,
                           .addMBB(&DestBB, RISCVII::MO_CALL);
 
   RS->enterBasicBlockEnd(MBB);
+  // x0..x31 only: the jump is emitted with Vortex register windows zero.
   Register TmpGPR =
-      RS->scavengeRegisterBackwards(RISCV::GPRRegClass, MI.getIterator(),
+      RS->scavengeRegisterBackwards(RISCV::GPRLoRegClass, MI.getIterator(),
                                     /*RestoreAfter=*/false, /*SpAdj=*/0,
                                     /*AllowSpill=*/false);
   if (TmpGPR != RISCV::NoRegister)
@@ -1710,6 +1807,55 @@ RISCVInstrInfo::optimizeSelect(MachineInstr &MI,
   return NewMI;
 }
 
+// Whether Stmt, an inline asm statement without labels or comments, is a
+// directive that emits no bytes: it only sets assembler state or a symbol.
+static bool isNonEmittingAsmDirective(StringRef Stmt) {
+  StringRef Name = Stmt.take_until([](char C) { return isSpace(C); });
+  return StringSwitch<bool>(Name.lower())
+      .Cases(".option", ".set", ".equ", ".type", true)
+      .Default(false);
+}
+
+// The generic estimate counts every statement but `.space` as one instruction
+// of the largest size, labels and directives included. A directive that emits
+// nothing (`.option norvc` around windowed hand asm, say) then shifts the
+// fetch-parity model of the register window pass, which places its window
+// writes by instruction sizes. Drop the statements that emit no bytes (labels,
+// comments, isNonEmittingAsmDirective) and measure the rest as the generic
+// estimate does, so `.insn`, data and alignment directives keep their size
+// and branch relaxation stays conservative.
+unsigned RISCVInstrInfo::getInlineAsmLength(const char *Str,
+                                            const MCAsmInfo &MAI,
+                                            const TargetSubtargetInfo *STI) const {
+  StringRef Sep = MAI.getSeparatorString();
+  StringRef Comment = MAI.getCommentString();
+  std::string Kept;
+  SmallVector<StringRef, 8> Lines, Stmts;
+  StringRef(Str).split(Lines, '\n');
+  for (StringRef Line : Lines) {
+    Stmts.clear();
+    Line.split(Stmts, Sep);
+    for (StringRef Stmt : Stmts) {
+      if (!Comment.empty())
+        Stmt = Stmt.split(Comment).first;
+      Stmt = Stmt.trim();
+      // Labels: a name and a colon before the statement, if any.
+      for (;;) {
+        size_t Len = Stmt.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$");
+        if (Len == 0 || Len == StringRef::npos || Stmt[Len] != ':')
+          break;
+        Stmt = Stmt.drop_front(Len + 1).ltrim();
+      }
+      if (Stmt.empty() || isNonEmittingAsmDirective(Stmt))
+        continue;
+      Kept += Stmt;
+      Kept += '\n';
+    }
+  }
+  return TargetInstrInfo::getInlineAsmLength(Kept.c_str(), MAI, STI);
+}
+
 unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
   if (MI.isMetaInstruction())
     return 0;
@@ -1727,7 +1873,7 @@ unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     MachineMemOperand *MMO = *(MI.memoperands_begin());
     if (STI.hasStdExtZihintntl() && MMO->isNonTemporal()) {
       if (STI.hasStdExtCOrZca() && STI.enableRVCHintInstrs()) {
-        if (isCompressibleInst(MI, STI))
+        if (isEmittedCompressed(MI, STI))
           return 4; // c.ntl.all + c.load/c.store
         return 6;   // c.ntl.all + load/store
       }
@@ -1739,15 +1885,20 @@ unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     return getInstBundleLength(MI);
 
   if (MI.getParent() && MI.getParent()->getParent()) {
-    if (isCompressibleInst(MI, STI))
+    // a single instruction that keeps its 32-bit encoding
+    if (MI.getMF()->getInfo<RISCVMachineFunctionInfo>()->isKeptUncompressed(
+            MI))
+      return 4;
+    if (isEmittedCompressed(MI, STI))
       return 2;
   }
 
   switch (Opcode) {
   case RISCV::PseudoMV_FPR16INX:
   case RISCV::PseudoMV_FPR32INX:
-    // MV is always compressible to either c.mv or c.li rd, 0.
-    return STI.hasStdExtCOrZca() ? 2 : 4;
+    // MV is always compressible to either c.mv or c.li rd, 0, unless it
+    // names a Vortex window register.
+    return STI.hasStdExtCOrZca() && !namesWindowedReg(MI) ? 2 : 4;
   case TargetOpcode::STACKMAP:
     // The upper bound for a stackmap intrinsic is the full length of its shadow
     return StackMapOpers(&MI).getNumPatchBytes();
@@ -1806,6 +1957,24 @@ bool RISCVInstrInfo::isHighLatencyDef(int Opc) const {
     return true;
   default:
     return false;
+  }
+}
+
+// Vortex split/join/pred/tmc change the active thread mask; an instruction
+// moved across one runs for the wrong threads.
+bool RISCVInstrInfo::isSchedulingBoundary(const MachineInstr &MI,
+                                          const MachineBasicBlock *MBB,
+                                          const MachineFunction &MF) const {
+  switch (MI.getOpcode()) {
+  case RISCV::VX_SPLIT:
+  case RISCV::VX_SPLIT_N:
+  case RISCV::VX_JOIN:
+  case RISCV::VX_PRED:
+  case RISCV::VX_PRED_N:
+  case RISCV::VX_TMC:
+    return true;
+  default:
+    return TargetInstrInfo::isSchedulingBoundary(MI, MBB, MF);
   }
 }
 
@@ -2764,6 +2933,9 @@ bool RISCVInstrInfo::verifyInstruction(const MachineInstr &MI,
         case RISCVOp::OPERAND_RVKRNUM_2_14:
           Ok = Imm >= 2 && Imm <= 14;
           break;
+        case RISCVOp::OPERAND_VX_TMEM_LEN:
+          Ok = Imm == 8 || Imm == 16 || Imm == 32;
+          break;
         case RISCVOp::OPERAND_SPIMM:
           Ok = (Imm & 0xf) == 0;
           break;
@@ -2905,6 +3077,10 @@ bool RISCVInstrInfo::canFoldIntoAddrMode(const MachineInstr &MemI, Register Reg,
   case RISCV::VX_FLW_Q:
   case RISCV::VX_FSW_D:
   case RISCV::VX_FSW_Q:
+  case RISCV::VX_FLW_D_INX:
+  case RISCV::VX_FLW_Q_INX:
+  case RISCV::VX_FSW_D_INX:
+  case RISCV::VX_FSW_Q_INX:
     break;
   }
 
@@ -3158,6 +3334,12 @@ bool RISCVInstrInfo::isFunctionSafeToOutlineFrom(
   if (F.hasSection())
     return false;
 
+  // Interprocedural register allocation gave F's callers its clobbers before
+  // the outliner runs; they include t0, the outlined calls' link register,
+  // only for functions outlined from by default (getIntraCallClobberedRegs).
+  if (MF.getTarget().Options.EnableIPRA && !outlinesFromByDefault(MF))
+    return false;
+
   // It's safe to outline from MF.
   return true;
 }
@@ -3176,6 +3358,10 @@ enum MachineOutlinerConstructionID {
 
 bool RISCVInstrInfo::shouldOutlineFromFunctionByDefault(
     MachineFunction &MF) const {
+  return outlinesFromByDefault(MF);
+}
+
+bool RISCVInstrInfo::outlinesFromByDefault(const MachineFunction &MF) {
   return MF.getFunction().hasMinSize();
 }
 

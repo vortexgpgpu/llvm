@@ -23,6 +23,13 @@ namespace llvm {
 class RISCVTargetMachine : public CodeGenTargetMachineImpl {
   std::unique_ptr<TargetLoweringObjectFile> TLOF;
   mutable StringMap<std::unique_ptr<RISCVSubtarget>> SubtargetMap;
+  // Whether CPU and the features of a function make an XVortex subtarget,
+  // implied features included, by CPU and features.
+  mutable StringMap<bool> XVortexMap;
+  // The TargetMachine's own CPU and features make an XVortex subtarget.
+  bool XVortex = false;
+
+  bool hasXVortex(StringRef CPU, StringRef FS) const;
 
 public:
   RISCVTargetMachine(const Target &T, const Triple &TT, StringRef CPU,
@@ -32,6 +39,7 @@ public:
                      bool JIT);
 
   const RISCVSubtarget *getSubtargetImpl(const Function &F) const override;
+  bool useIPRA() const override;
   // DO NOT IMPLEMENT: There is no such thing as a valid default subtarget,
   // subtargets are per-function entities based on the target-specific
   // attributes of each function.

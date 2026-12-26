@@ -61,6 +61,9 @@ struct RISCVRegisterInfo : public RISCVGenRegisterInfo {
                                        CallingConv::ID) const override;
 
   const MCPhysReg *getCalleeSavedRegs(const MachineFunction *MF) const override;
+  const MCPhysReg *getIPRACSRegs(const MachineFunction *MF) const override;
+  ArrayRef<MCPhysReg>
+  getIntraCallClobberedRegs(const MachineFunction *MF) const override;
 
   BitVector getReservedRegs(const MachineFunction &MF) const override;
   bool isAsmClobberable(const MachineFunction &MF,
@@ -131,6 +134,28 @@ struct RISCVRegisterInfo : public RISCVGenRegisterInfo {
                              SmallVectorImpl<MCPhysReg> &Hints,
                              const MachineFunction &MF, const VirtRegMap *VRM,
                              const LiveRegMatrix *Matrix) const override;
+
+  // Register file banks of the Vortex target (-riscv-vortex-gpr-banks).
+  static unsigned getVortexGPRBanks();
+  /// How much the Vortex allocation heuristics weigh an operand in MBB:
+  /// more in a block that loops on itself (an innermost loop).
+  static unsigned vortexBlockWeight(const MachineBasicBlock &MBB);
+
+  /// Whether Reg is a callee-saved register nothing in MF uses yet.
+  bool isUnusedCalleeSaved(MCPhysReg Reg, const MachineFunction &MF,
+                           const LiveRegMatrix *Matrix) const;
+
+  /// The bank conflicts VirtReg would have in each Vortex register-file bank
+  /// with the already assigned operands of the instructions reading it, or
+  /// nothing when every bank costs the same.
+  SmallVector<unsigned, 8> getVortexBankCosts(Register VirtReg,
+                                              const MachineFunction &MF,
+                                              const VirtRegMap *VRM) const;
+
+  void addVortexBankHints(Register VirtReg, ArrayRef<MCPhysReg> Order,
+                          SmallVectorImpl<MCPhysReg> &Hints,
+                          const MachineFunction &MF, const VirtRegMap *VRM,
+                          const LiveRegMatrix *Matrix) const;
 
   static bool isVRRegClass(const TargetRegisterClass *RC) {
     return RISCVRI::isVRegClass(RC->TSFlags) &&

@@ -43,6 +43,7 @@
 #include "llvm/Analysis/GlobalsModRef.h"
 #include "llvm/Analysis/Loads.h"
 #include "llvm/Analysis/PtrUseVisitor.h"
+#include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Config/llvm-config.h"
 #include "llvm/IR/BasicBlock.h"
@@ -58,6 +59,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalAlias.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/InstVisitor.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
@@ -173,6 +175,9 @@ class SROA {
   DomTreeUpdater *const DTU;
   AssumptionCache *const AC;
   const bool PreserveCFG;
+  /// Annotate promoted slices with !alloca.slot
+  /// (TargetTransformInfo::shouldAnnotateAllocaSlots).
+  const bool AnnotateSlots;
 
   /// Worklist of alloca instructions to simplify.
   ///
@@ -202,6 +207,15 @@ class SROA {
   SetVector<AllocaInst *, SmallVector<AllocaInst *>,
             SmallPtrSet<AllocaInst *, 16>, 16>
       PromotableAllocas;
+
+  /// The numbers !alloca.slot gives the aggregate allocas whose slices it
+  /// annotates, in the order SROA first splits them, after the numbers
+  /// earlier SROA runs gave in the function (FirstSlotGroup).
+  DenseMap<const AllocaInst *, unsigned> SlotGroups;
+  std::optional<unsigned> FirstSlotGroup;
+
+  void annotatePromotedSlice(AllocaInst &AI, const Partition &P,
+                             AllocaInst &NewAI);
 
   /// A worklist of PHIs to speculate prior to promoting allocas.
   ///
@@ -235,9 +249,10 @@ class SROA {
 
 public:
   SROA(LLVMContext *C, DomTreeUpdater *DTU, AssumptionCache *AC,
-       SROAOptions PreserveCFG_)
+       SROAOptions PreserveCFG_, bool AnnotateSlots)
       : C(C), DTU(DTU), AC(AC),
-        PreserveCFG(PreserveCFG_ == SROAOptions::PreserveCFG) {}
+        PreserveCFG(PreserveCFG_ == SROAOptions::PreserveCFG),
+        AnnotateSlots(AnnotateSlots) {}
 
   /// Main run method used by both the SROAPass and by the legacy pass.
   std::pair<bool /*Changed*/, bool /*CFGChanged*/> runSROA(Function &F);
@@ -4826,6 +4841,41 @@ bool SROA::presplitLoadsAndStores(AllocaInst &AI, AllocaSlices &AS) {
   return true;
 }
 
+/// Annotate each instruction whose value is stored into NewAI, the promoted
+/// slice P of the aggregate alloca AI, with !alloca.slot {AI's number in the
+/// function, P's byte offset}. A value already annotated keeps its first
+/// annotation.
+void SROA::annotatePromotedSlice(AllocaInst &AI, const Partition &P,
+                                 AllocaInst &NewAI) {
+  if (!AI.getAllocatedType()->isAggregateType() &&
+      !AI.getAllocatedType()->isVectorTy())
+    return;
+  if (!FirstSlotGroup) {
+    FirstSlotGroup = 0;
+    for (Instruction &I : instructions(*AI.getFunction()))
+      if (MDNode *MD = I.getMetadata(LLVMContext::MD_alloca_slot))
+        FirstSlotGroup = std::max(
+            *FirstSlotGroup,
+            1 + unsigned(mdconst::extract<ConstantInt>(MD->getOperand(0))
+                             ->getZExtValue()));
+  }
+  unsigned Group =
+      SlotGroups.try_emplace(&AI, *FirstSlotGroup + SlotGroups.size())
+          .first->second;
+  Type *I32 = Type::getInt32Ty(*C);
+  MDNode *Slot = MDNode::get(
+      *C, {ConstantAsMetadata::get(ConstantInt::get(I32, Group)),
+           ConstantAsMetadata::get(ConstantInt::get(I32, P.beginOffset()))});
+  for (User *U : NewAI.users()) {
+    auto *SI = dyn_cast<StoreInst>(U);
+    if (!SI || SI->getPointerOperand() != &NewAI)
+      continue;
+    auto *V = dyn_cast<Instruction>(SI->getValueOperand());
+    if (V && !V->getMetadata(LLVMContext::MD_alloca_slot))
+      V->setMetadata(LLVMContext::MD_alloca_slot, Slot);
+  }
+}
+
 /// Rewrite an alloca partition's users.
 ///
 /// This routine drives both of the rewriting goals of the SROA pass. It tries
@@ -4984,6 +5034,8 @@ AllocaInst *SROA::rewritePartition(AllocaInst &AI, AllocaSlices &AS,
     if (PHIUsers.empty() && SelectUsers.empty()) {
       // Promote the alloca.
       PromotableAllocas.insert(NewAI);
+      if (AnnotateSlots && NewAI != &AI)
+        annotatePromotedSlice(AI, P, *NewAI);
     } else {
       // If we have either PHIs or Selects to speculate, add them to those
       // worklists and re-queue the new alloca so that we promote in on the
@@ -5772,9 +5824,11 @@ std::pair<bool /*Changed*/, bool /*CFGChanged*/> SROA::runSROA(Function &F) {
 PreservedAnalyses SROAPass::run(Function &F, FunctionAnalysisManager &AM) {
   DominatorTree &DT = AM.getResult<DominatorTreeAnalysis>(F);
   AssumptionCache &AC = AM.getResult<AssumptionAnalysis>(F);
+  bool AnnotateSlots =
+      AM.getResult<TargetIRAnalysis>(F).shouldAnnotateAllocaSlots();
   DomTreeUpdater DTU(DT, DomTreeUpdater::UpdateStrategy::Lazy);
   auto [Changed, CFGChanged] =
-      SROA(&F.getContext(), &DTU, &AC, PreserveCFG).runSROA(F);
+      SROA(&F.getContext(), &DTU, &AC, PreserveCFG, AnnotateSlots).runSROA(F);
   if (!Changed)
     return PreservedAnalyses::all();
   PreservedAnalyses PA;
@@ -5815,9 +5869,11 @@ public:
     DominatorTree &DT = getAnalysis<DominatorTreeWrapperPass>().getDomTree();
     AssumptionCache &AC =
         getAnalysis<AssumptionCacheTracker>().getAssumptionCache(F);
+    auto *TTIWP = getAnalysisIfAvailable<TargetTransformInfoWrapperPass>();
+    bool AnnotateSlots = TTIWP && TTIWP->getTTI(F).shouldAnnotateAllocaSlots();
     DomTreeUpdater DTU(DT, DomTreeUpdater::UpdateStrategy::Lazy);
     auto [Changed, _] =
-        SROA(&F.getContext(), &DTU, &AC, PreserveCFG).runSROA(F);
+        SROA(&F.getContext(), &DTU, &AC, PreserveCFG, AnnotateSlots).runSROA(F);
     return Changed;
   }
 

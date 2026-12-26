@@ -18,36 +18,50 @@
 // FP32 in, FP32 out, one rounding (half up). Results are approximate: frm is
 // ignored, fflags are never raised and subnormal inputs read as zero. All seven
 // are defined by xvortextfu, each selected from its llvm.riscv.vx.tfu.*
-// intrinsic.
+// intrinsic. fd and fs1 are f registers with F and x registers with Zfinx.
 //
 //===----------------------------------------------------------------------===//
 
-let hasSideEffects = 0, mayLoad = 0, mayStore = 0,
-    DecoderNamespace = "XVortex" in
-class VXTFUInst<bits<5> fn, string opcodestr>
-    : RVInstR<0b0000000, 0b000, OPC_CUSTOM_2, (outs FPR32:$rd),
-              (ins FPR32:$rs1), opcodestr, "$rd, $rs1">,
+let hasSideEffects = 0, mayLoad = 0, mayStore = 0 in
+class VXTFUInst<bits<5> fn, string opcodestr, DAGOperand rty>
+    : RVInstR<0b0000000, 0b000, OPC_CUSTOM_2, (outs rty:$rd), (ins rty:$rs1),
+              opcodestr, "$rd, $rs1">,
       Sched<[WriteVXTFU, ReadVXTFU]> {
   let rs2 = fn;
 }
 
-class VXTFUPat<Intrinsic intr, Instruction inst>
-    : Pat<(f32 (intr FPR32:$rs1)), (inst FPR32:$rs1)>;
-
-let Predicates = [HasVendorXVortexTFU] in {
-def VX_RCP_S   : VXTFUInst<0, "vx_rcp.s">;
-def VX_RSQRT_S : VXTFUInst<1, "vx_rsqrt.s">;
-def VX_EX2_S   : VXTFUInst<2, "vx_ex2.s">;
-def VX_LG2_S   : VXTFUInst<3, "vx_lg2.s">;
-def VX_SINPI_S : VXTFUInst<4, "vx_sinpi.s">;
-def VX_COSPI_S : VXTFUInst<5, "vx_cospi.s">;
-def VX_TANH_S  : VXTFUInst<6, "vx_tanh.s">;
-
-def : VXTFUPat<int_riscv_vx_tfu_rcp, VX_RCP_S>;
-def : VXTFUPat<int_riscv_vx_tfu_rsqrt, VX_RSQRT_S>;
-def : VXTFUPat<int_riscv_vx_tfu_ex2, VX_EX2_S>;
-def : VXTFUPat<int_riscv_vx_tfu_lg2, VX_LG2_S>;
-def : VXTFUPat<int_riscv_vx_tfu_sinpi, VX_SINPI_S>;
-def : VXTFUPat<int_riscv_vx_tfu_cospi, VX_COSPI_S>;
-def : VXTFUPat<int_riscv_vx_tfu_tanh, VX_TANH_S>;
+// With F the operands are f registers; with Zfinx (the same encodings) they
+// are x registers, as for every F instruction. The two sets decode from
+// separate tables, chosen by the extension.
+multiclass VXTFUInst_m<bits<5> fn, string opcodestr> {
+  let Predicates = [HasVendorXVortexTFU, HasStdExtF],
+      DecoderNamespace = "XVortex" in
+  def NAME : VXTFUInst<fn, opcodestr, FPR32>;
+  let Predicates = [HasVendorXVortexTFU, HasStdExtZfinx],
+      DecoderNamespace = "XVortexZfinx" in
+  def _INX : VXTFUInst<fn, opcodestr, FPR32INX>;
 }
+
+defm VX_RCP_S   : VXTFUInst_m<0, "vx_rcp.s">;
+defm VX_RSQRT_S : VXTFUInst_m<1, "vx_rsqrt.s">;
+defm VX_EX2_S   : VXTFUInst_m<2, "vx_ex2.s">;
+defm VX_LG2_S   : VXTFUInst_m<3, "vx_lg2.s">;
+defm VX_SINPI_S : VXTFUInst_m<4, "vx_sinpi.s">;
+defm VX_COSPI_S : VXTFUInst_m<5, "vx_cospi.s">;
+defm VX_TANH_S  : VXTFUInst_m<6, "vx_tanh.s">;
+
+multiclass VXTFUPat_m<Intrinsic intr, string inst> {
+  let Predicates = [HasVendorXVortexTFU, HasStdExtF] in
+  def : Pat<(f32 (intr FPR32:$rs1)), (!cast<Instruction>(inst) FPR32:$rs1)>;
+  let Predicates = [HasVendorXVortexTFU, HasStdExtZfinx] in
+  def : Pat<(f32 (intr FPR32INX:$rs1)),
+            (!cast<Instruction>(inst#"_INX") FPR32INX:$rs1)>;
+}
+
+defm : VXTFUPat_m<int_riscv_vx_tfu_rcp, "VX_RCP_S">;
+defm : VXTFUPat_m<int_riscv_vx_tfu_rsqrt, "VX_RSQRT_S">;
+defm : VXTFUPat_m<int_riscv_vx_tfu_ex2, "VX_EX2_S">;
+defm : VXTFUPat_m<int_riscv_vx_tfu_lg2, "VX_LG2_S">;
+defm : VXTFUPat_m<int_riscv_vx_tfu_sinpi, "VX_SINPI_S">;
+defm : VXTFUPat_m<int_riscv_vx_tfu_cospi, "VX_COSPI_S">;
+defm : VXTFUPat_m<int_riscv_vx_tfu_tanh, "VX_TANH_S">;

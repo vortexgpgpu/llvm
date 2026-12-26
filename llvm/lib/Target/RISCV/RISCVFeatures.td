@@ -1211,14 +1211,31 @@ def HasVendorXVortexLdstWide
 // Vortex's Transcendental Function Unit (VX_CFG_EXT_TFU_ENABLE, off by default
 // in the hardware): vx_rcp.s, vx_rsqrt.s, vx_ex2.s, vx_lg2.s, vx_sinpi.s,
 // vx_cospi.s and vx_tanh.s on custom-2. Approximate: no frm, no fflags,
-// subnormal inputs read as zero.
+// subnormal inputs read as zero. The operands are f registers with F and x
+// registers with Zfinx, so the extension needs one of the two and implies
+// neither (RISCVISAInfo::checkDependency).
 def FeatureVendorXVortexTFU
     : RISCVExtension<1, 0, "Vortex Transcendental Function Unit",
-                     [FeatureVendorXVortex, FeatureStdExtF]>;
+                     [FeatureVendorXVortex]>;
 def HasVendorXVortexTFU
     : Predicate<"Subtarget->hasVendorXVortexTFU()">,
       AssemblerPredicate<(all_of FeatureVendorXVortexTFU),
                          "'XVortexTFU' (Vortex Transcendental Function Unit)">;
+
+// Vortex's tensor core (VX_CFG_EXT_TCU_ENABLE): the warp MMA vx_wmma and the
+// warpgroup MMA vx_wgmma, whose register fields name their fragment and
+// accumulator groups, and the metadata load vx_tcu_ld. The fragment lanes are
+// 32-bit x registers, so the extension needs Zfinx
+// (RISCVISAInfo::checkDependency). It makes the __builtin_riscv_vx_wmma8/4,
+// __builtin_riscv_vx_wgmma_* and __builtin_riscv_vx_tcu_ld builtins
+// available.
+def FeatureVendorXVortexTCU
+    : RISCVExtension<1, 0, "Vortex Tensor Core Unit",
+                     [FeatureVendorXVortex]>;
+def HasVendorXVortexTCU
+    : Predicate<"Subtarget->hasVendorXVortexTCU()">,
+      AssemblerPredicate<(all_of FeatureVendorXVortexTCU),
+                         "'XVortexTCU' (Vortex Tensor Core Unit)">;
 
 // Core-V Extensions
 

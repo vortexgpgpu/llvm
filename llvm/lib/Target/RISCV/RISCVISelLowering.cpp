@@ -202,17 +202,25 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
     // A constant lane of a group is one of its sub-registers, and a vector
     // built from scalars or from the lanes of a wider group is a REG_SEQUENCE
     // of them; any other lane goes through the stack.
+    // Without register windows, the integer groups keep to window 0.
+    bool RegTuples = RISCV::useVortexRegTuples(Subtarget);
+    const TargetRegisterClass *G2RC =
+        RegTuples ? &RISCV::GPRG2RegClass : &RISCV::GPRG2LoRegClass;
+    const TargetRegisterClass *G4RC =
+        RegTuples ? &RISCV::GPRG4RegClass : &RISCV::GPRG4LoRegClass;
+    const TargetRegisterClass *G8RC =
+        RegTuples ? &RISCV::GPRG8RegClass : &RISCV::GPRG8LoRegClass;
     if (Subtarget.is64Bit()) {
-      SetupXVortexVT(MVT::v2i64, &RISCV::GPRG2RegClass);
-      SetupXVortexVT(MVT::v4i64, &RISCV::GPRG4RegClass);
-      SetupXVortexVT(MVT::v8i64, &RISCV::GPRG8RegClass);
+      SetupXVortexVT(MVT::v2i64, G2RC);
+      SetupXVortexVT(MVT::v4i64, G4RC);
+      SetupXVortexVT(MVT::v8i64, G8RC);
       setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
                           ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
                          {MVT::v2i64, MVT::v4i64, MVT::v8i64}, Custom);
     } else {
-      SetupXVortexVT(MVT::v2i32, &RISCV::GPRG2RegClass);
-      SetupXVortexVT(MVT::v4i32, &RISCV::GPRG4RegClass);
-      SetupXVortexVT(MVT::v8i32, &RISCV::GPRG8RegClass);
+      SetupXVortexVT(MVT::v2i32, G2RC);
+      SetupXVortexVT(MVT::v4i32, G4RC);
+      SetupXVortexVT(MVT::v8i32, G8RC);
       setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
                           ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
                          {MVT::v2i32, MVT::v4i32, MVT::v8i32}, Custom);
@@ -221,6 +229,16 @@ RISCVTargetLowering::RISCVTargetLowering(const TargetMachine &TM,
       SetupXVortexVT(MVT::v2f32, &RISCV::FPRG2RegClass);
       SetupXVortexVT(MVT::v4f32, &RISCV::FPRG4RegClass);
       SetupXVortexVT(MVT::v8f32, &RISCV::FPRG8RegClass);
+      setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
+                          ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
+                         {MVT::v2f32, MVT::v4f32, MVT::v8f32}, Custom);
+    } else if (Subtarget.hasStdExtZfinx() && !Subtarget.is64Bit() &&
+               RegTuples) {
+      // Zfinx keeps f32 vectors in the GPR groups, a lane in each register's
+      // sub_32, so a group of FP values lives in one register window.
+      SetupXVortexVT(MVT::v2f32, &RISCV::GPRG2RegClass);
+      SetupXVortexVT(MVT::v4f32, &RISCV::GPRG4RegClass);
+      SetupXVortexVT(MVT::v8f32, &RISCV::GPRG8RegClass);
       setOperationAction({ISD::EXTRACT_VECTOR_ELT, ISD::INSERT_VECTOR_ELT,
                           ISD::BUILD_VECTOR, ISD::EXTRACT_SUBVECTOR},
                          {MVT::v2f32, MVT::v4f32, MVT::v8f32}, Custom);
@@ -1794,6 +1812,20 @@ bool RISCVTargetLowering::getTgtMemIntrinsic(IntrinsicInfo &Info,
   switch (Intrinsic) {
   default:
     return false;
+  case Intrinsic::riscv_vx_flw_wide:
+  case Intrinsic::riscv_vx_fsw_wide: {
+    // 2 or 4 consecutive words at the pointer, 4-byte aligned.
+    bool IsStore = Intrinsic == Intrinsic::riscv_vx_fsw_wide;
+    Type *VT = IsStore ? I.getArgOperand(0)->getType() : I.getType();
+    Info.opc = IsStore ? ISD::INTRINSIC_VOID : ISD::INTRINSIC_W_CHAIN;
+    Info.memVT = getValueType(DL, VT);
+    Info.ptrVal = I.getArgOperand(IsStore ? 1 : 0);
+    Info.offset = 0;
+    Info.align = Align(4);
+    Info.flags |=
+        IsStore ? MachineMemOperand::MOStore : MachineMemOperand::MOLoad;
+    return true;
+  }
   case Intrinsic::riscv_masked_atomicrmw_xchg_i32:
   case Intrinsic::riscv_masked_atomicrmw_add_i32:
   case Intrinsic::riscv_masked_atomicrmw_sub_i32:
@@ -2388,6 +2420,9 @@ static bool isXVortexGroupCCType(const RISCVSubtarget &Subtarget,
   case RISCV::GPRG2RegClassID:
   case RISCV::GPRG4RegClassID:
   case RISCV::GPRG8RegClassID:
+  case RISCV::GPRG2LoRegClassID:
+  case RISCV::GPRG4LoRegClassID:
+  case RISCV::GPRG8LoRegClassID:
   case RISCV::FPRG2RegClassID:
   case RISCV::FPRG4RegClassID:
   case RISCV::FPRG8RegClassID:
@@ -6923,16 +6958,18 @@ static SDValue SplitStrictFPVectorOp(SDValue Op, SelectionDAG &DAG) {
 
 // XVortex grouped vector lowering helpers. Map a v*i32 / v*f32 MVT to its
 // (register class id, sub-register indices) pair used by REG_SEQUENCE /
-// EXTRACT_SUBREG when splitting a vector load/store into N scalar lanes.
-static bool getXVortexLanesInfo(MVT VT, unsigned &RCID, MVT &ElemVT,
-                                ArrayRef<unsigned> &SubRegs) {
+// EXTRACT_SUBREG when splitting a vector load/store into N scalar lanes. With
+// FPInGPR (Zfinx), an f32 vector lives in a GPR group and each lane in the
+// sub_32 of a register of it.
+static bool getXVortexLanesInfo(MVT VT, bool FPInGPR, unsigned &RCID,
+                                MVT &ElemVT, ArrayRef<unsigned> &SubRegs) {
   static const unsigned GPRG2[] = {RISCV::sub_gpr_even, RISCV::sub_gpr_odd};
-  static const unsigned GPRG4[] = {RISCV::sub_gpr_g4_0, RISCV::sub_gpr_g4_1,
-                                   RISCV::sub_gpr_g4_2, RISCV::sub_gpr_g4_3};
+  static const unsigned GPRG4[] = {RISCV::sub_gpr_lane0, RISCV::sub_gpr_lane1,
+                                   RISCV::sub_gpr_lane2, RISCV::sub_gpr_lane3};
   static const unsigned GPRG8[] = {
-      RISCV::sub_gpr_g8_0, RISCV::sub_gpr_g8_1, RISCV::sub_gpr_g8_2,
-      RISCV::sub_gpr_g8_3, RISCV::sub_gpr_g8_4, RISCV::sub_gpr_g8_5,
-      RISCV::sub_gpr_g8_6, RISCV::sub_gpr_g8_7};
+      RISCV::sub_gpr_lane0, RISCV::sub_gpr_lane1, RISCV::sub_gpr_lane2,
+      RISCV::sub_gpr_lane3, RISCV::sub_gpr_lane4, RISCV::sub_gpr_lane5,
+      RISCV::sub_gpr_lane6, RISCV::sub_gpr_lane7};
   static const unsigned FPRG2[] = {RISCV::sub_fpr32_g2_0,
                                    RISCV::sub_fpr32_g2_1};
   static const unsigned FPRG4[] = {RISCV::sub_fpr32_g4_0, RISCV::sub_fpr32_g4_1,
@@ -6942,6 +6979,17 @@ static bool getXVortexLanesInfo(MVT VT, unsigned &RCID, MVT &ElemVT,
       RISCV::sub_fpr32_g8_0, RISCV::sub_fpr32_g8_1, RISCV::sub_fpr32_g8_2,
       RISCV::sub_fpr32_g8_3, RISCV::sub_fpr32_g8_4, RISCV::sub_fpr32_g8_5,
       RISCV::sub_fpr32_g8_6, RISCV::sub_fpr32_g8_7};
+  // The sub_32 of each lane register (lane 0's composes to sub_32 itself).
+  static const unsigned GPRG2F[] = {RISCV::sub_32,
+                                    RISCV::sub_gpr_odd_then_sub_32};
+  static const unsigned GPRG4F[] = {
+      RISCV::sub_32, RISCV::sub_gpr_lane1_then_sub_32,
+      RISCV::sub_gpr_lane2_then_sub_32, RISCV::sub_gpr_lane3_then_sub_32};
+  static const unsigned GPRG8F[] = {
+      RISCV::sub_32,                   RISCV::sub_gpr_lane1_then_sub_32,
+      RISCV::sub_gpr_lane2_then_sub_32, RISCV::sub_gpr_lane3_then_sub_32,
+      RISCV::sub_gpr_lane4_then_sub_32, RISCV::sub_gpr_lane5_then_sub_32,
+      RISCV::sub_gpr_lane6_then_sub_32, RISCV::sub_gpr_lane7_then_sub_32};
   switch (VT.SimpleTy) {
   case MVT::v2i32: RCID = RISCV::GPRG2RegClassID; ElemVT = MVT::i32; SubRegs = GPRG2; return true;
   case MVT::v4i32: RCID = RISCV::GPRG4RegClassID; ElemVT = MVT::i32; SubRegs = GPRG4; return true;
@@ -6949,20 +6997,59 @@ static bool getXVortexLanesInfo(MVT VT, unsigned &RCID, MVT &ElemVT,
   case MVT::v2i64: RCID = RISCV::GPRG2RegClassID; ElemVT = MVT::i64; SubRegs = GPRG2; return true;
   case MVT::v4i64: RCID = RISCV::GPRG4RegClassID; ElemVT = MVT::i64; SubRegs = GPRG4; return true;
   case MVT::v8i64: RCID = RISCV::GPRG8RegClassID; ElemVT = MVT::i64; SubRegs = GPRG8; return true;
-  case MVT::v2f32: RCID = RISCV::FPRG2RegClassID; ElemVT = MVT::f32; SubRegs = FPRG2; return true;
-  case MVT::v4f32: RCID = RISCV::FPRG4RegClassID; ElemVT = MVT::f32; SubRegs = FPRG4; return true;
-  case MVT::v8f32: RCID = RISCV::FPRG8RegClassID; ElemVT = MVT::f32; SubRegs = FPRG8; return true;
-  default: return false;
+  default: break;
+  }
+  ElemVT = MVT::f32;
+  switch (VT.SimpleTy) {
+  case MVT::v2f32:
+    RCID = FPInGPR ? RISCV::GPRG2RegClassID : RISCV::FPRG2RegClassID;
+    SubRegs = FPInGPR ? ArrayRef<unsigned>(GPRG2F) : ArrayRef<unsigned>(FPRG2);
+    return true;
+  case MVT::v4f32:
+    RCID = FPInGPR ? RISCV::GPRG4RegClassID : RISCV::FPRG4RegClassID;
+    SubRegs = FPInGPR ? ArrayRef<unsigned>(GPRG4F) : ArrayRef<unsigned>(FPRG4);
+    return true;
+  case MVT::v8f32:
+    RCID = FPInGPR ? RISCV::GPRG8RegClassID : RISCV::FPRG8RegClassID;
+    SubRegs = FPInGPR ? ArrayRef<unsigned>(GPRG8F) : ArrayRef<unsigned>(FPRG8);
+    return true;
+  default:
+    return false;
   }
 }
 
-// getXVortexLanesInfo for a VT that lives in its XVortex group register class.
-// With V, the fixed-length vectors live in RVV registers instead.
+// The window-0 subclass of a GPR group class.
+static unsigned getXVortexGroupLoRCID(unsigned RCID) {
+  switch (RCID) {
+  case RISCV::GPRG2RegClassID:
+    return RISCV::GPRG2LoRegClassID;
+  case RISCV::GPRG4RegClassID:
+    return RISCV::GPRG4LoRegClassID;
+  case RISCV::GPRG8RegClassID:
+    return RISCV::GPRG8LoRegClassID;
+  default:
+    return RCID;
+  }
+}
+
+// getXVortexLanesInfo for a VT that lives in its XVortex group register class,
+// or in that class's window-0 subclass, which RCID then names. With V, the
+// fixed-length vectors live in RVV registers instead.
 static bool getXVortexGroupLanes(const TargetLowering &TLI, MVT VT,
                                  unsigned &RCID, MVT &ElemVT,
                                  ArrayRef<unsigned> &SubRegs) {
-  return getXVortexLanesInfo(VT, RCID, ElemVT, SubRegs) &&
-         TLI.isTypeLegal(VT) && TLI.getRegClassFor(VT)->getID() == RCID;
+  if (!VT.isFixedLengthVector() || !TLI.isTypeLegal(VT))
+    return false;
+  unsigned LegalRCID = TLI.getRegClassFor(VT)->getID();
+  bool FPInGPR = VT.getVectorElementType() == MVT::f32 &&
+                 (LegalRCID == RISCV::GPRG2RegClassID ||
+                  LegalRCID == RISCV::GPRG4RegClassID ||
+                  LegalRCID == RISCV::GPRG8RegClassID);
+  if (!getXVortexLanesInfo(VT, FPInGPR, RCID, ElemVT, SubRegs) ||
+      (LegalRCID != RCID && LegalRCID != getXVortexGroupLoRCID(RCID)))
+    return false;
+  RCID = LegalRCID;
+  return true;
 }
 
 // A v2f32/v4f32 load or store that is one vx_flw.d/.q or vx_fsw.d/.q: each
@@ -6970,7 +7057,8 @@ static bool getXVortexGroupLanes(const TargetLowering &TLI, MVT VT,
 static bool isXVortexWideAccess(MVT VT, const MemSDNode *N,
                                 const RISCVSubtarget &Subtarget) {
   return (VT == MVT::v2f32 || VT == MVT::v4f32) &&
-         Subtarget.hasVortexWideMem() && !N->isAtomic() &&
+         (Subtarget.hasVortexWideMem() || Subtarget.hasVortexWideMemInX()) &&
+         !N->isAtomic() &&
          N->getAlign() >= Align(4);
 }
 
@@ -7335,6 +7423,18 @@ public:
     return DAG.getNode(ISD::FMINNUM, DL, MVT::f32, A, B);
   }
   SDValue fconst(float C) const { return DAG.getConstantFP(C, DL, MVT::f32); }
+  // C loaded from the constant pool: a value the DAG combiner cannot fold
+  // with other constants, whatever the FP model makes of an f32 immediate.
+  SDValue fconstLoad(float C) const {
+    MachineFunction &MF = DAG.getMachineFunction();
+    const TargetLowering &TLI = DAG.getTargetLoweringInfo();
+    SDValue CP =
+        DAG.getConstantPool(ConstantFP::get(*DAG.getContext(), APFloat(C)),
+                            TLI.getPointerTy(DAG.getDataLayout()));
+    Align A = cast<ConstantPoolSDNode>(CP)->getAlign();
+    return DAG.getLoad(MVT::f32, DL, DAG.getEntryNode(), CP,
+                       MachinePointerInfo::getConstantPool(MF), A);
+  }
   SDValue fneg(SDValue A) const {
     return DAG.getNode(ISD::FNEG, DL, MVT::f32, A);
   }
@@ -7420,11 +7520,14 @@ struct VortexTFUSplitConst {
 };
 
 // X * C with one rounding of the exact product: fma(X, Hi, RN(X * Lo)). The
-// FMA and the product carry no flags, so nothing reassociates them back into
-// X * Hi.
+// FMA and the product carry no flags, but the combiner also reassociates
+// fma(X, c1, X * c2) into X * (c1 + c2) under the function's unsafe-fp-math,
+// which would round Hi + Lo back to C. Lo is therefore a constant-pool load,
+// which it does not fold. With F that is what legalization made of it anyway;
+// with Zfinx an f32 immediate is legal and stayed a foldable constant.
 static SDValue vortexTFUMulSplit(const VortexTFUBuilder &B, SDValue X,
                                  VortexTFUSplitConst C) {
-  return B.fma(X, B.fconst(C.Hi), B.fmul(X, B.fconst(C.Lo)));
+  return B.fma(X, B.fconst(C.Hi), B.fmul(X, B.fconstLoad(C.Lo)));
 }
 
 // 2^(x * L) for L = log2(e) or log2(10). Rounding the reduced argument
@@ -9372,6 +9475,16 @@ SDValue RISCVTargetLowering::lowerSELECT(SDValue Op, SelectionDAG &DAG) const {
     MVT SplatCondVT = VT.changeVectorElementType(MVT::i1);
     SDValue CondSplat = DAG.getSplat(SplatCondVT, DL, CondV);
     return DAG.getNode(ISD::VSELECT, DL, VT, CondSplat, TrueV, FalseV);
+  }
+
+  // Zfinx keeps f32 in GPRs, so an f32 select is an integer select; branchless
+  // matters on Vortex, where a divergent branch costs a split/join.
+  if (Subtarget.hasStdExtZicond() && Subtarget.hasStdExtZfinx() &&
+      VT == MVT::f32 && XLenVT == MVT::i32) {
+    SDValue Sel = DAG.getNode(ISD::SELECT, DL, MVT::i32, CondV,
+                              DAG.getBitcast(MVT::i32, TrueV),
+                              DAG.getBitcast(MVT::i32, FalseV));
+    return DAG.getBitcast(VT, Sel);
   }
 
   // When Zicond or XVentanaCondOps is present, emit CZERO_EQZ and CZERO_NEZ
@@ -18892,6 +19005,109 @@ static SDValue combineScalarCTPOPToVCPOP(SDNode *N, SelectionDAG &DAG,
   return DAG.getZExtOrTrunc(Pop, DL, VT);
 }
 
+// The lanes of a Vortex tensor-core register group (an f32 vector).
+static void appendVortexGroupLanes(SDValue Group, const SDLoc &DL,
+                                   SelectionDAG &DAG,
+                                   SmallVectorImpl<SDValue> &Ops) {
+  EVT VT = Group.getValueType();
+  for (unsigned I = 0, E = VT.getVectorNumElements(); I < E; ++I)
+    Ops.push_back(DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, MVT::f32, Group,
+                              DAG.getVectorIdxConstant(I, DL)));
+}
+
+// Rewrites a Vortex tensor-core intrinsic on register groups (f32 vectors of
+// 4 to 32 lanes, not legal types) into its RISCVISD node on the groups'
+// lanes, before type legalization: the vectors then only feed or come from
+// lane extracts and BUILD_VECTORs, which legalize lane by lane, and
+// instruction selection gathers the lanes into one register group.
+static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
+                                       TargetLowering::DAGCombinerInfo &DCI) {
+  SelectionDAG &DAG = DCI.DAG;
+  SDLoc DL(N);
+  SmallVector<SDValue, 40> Ops = {N->getOperand(0)};
+  // A register operand (a descriptor, a TMEM address) is an XLen value; on
+  // RV64 the intrinsic's i32 is widened here, as the RISCVISD node's operands
+  // are not legalized.
+  MVT XLenVT = DAG.getSubtarget<RISCVSubtarget>().getXLenVT();
+  auto XLenOperand = [&](SDValue V) {
+    return DAG.getAnyExtOrTrunc(V, DL, XLenVT);
+  };
+  if (!DAG.getSubtarget<RISCVSubtarget>().hasVendorXVortexTCU())
+    report_fatal_error(Twine(Intrinsic::getBaseName(IntNo)) +
+                           " needs the XVortexTCU extension (+xvortextcu)",
+                       /*gen_crash_diag=*/false);
+  unsigned Opc;
+  EVT GroupVT = MVT::Other; // the vector type of the result, if a group
+  switch (IntNo) {
+  case Intrinsic::riscv_vx_wgmma_ss:
+  case Intrinsic::riscv_vx_wgmma_rs: {
+    bool RS = IntNo == Intrinsic::riscv_vx_wgmma_rs;
+    Opc = RS ? RISCVISD::VX_WGMMA_RS : RISCVISD::VX_WGMMA_SS;
+    GroupVT = N->getValueType(0);
+    appendVortexGroupLanes(N->getOperand(2), DL, DAG, Ops); // C
+    if (RS)
+      appendVortexGroupLanes(N->getOperand(3), DL, DAG, Ops); // A fragment
+    else
+      Ops.push_back(XLenOperand(N->getOperand(3))); // A descriptor
+    Ops.push_back(XLenOperand(N->getOperand(4)));   // B descriptor
+    Ops.append(N->op_begin() + 5, N->op_end());     // fmt_s, fmt_d, sparse
+    break;
+  }
+  case Intrinsic::riscv_vx_tmem_ld:
+    Opc = RISCVISD::VX_TMEM_LD;
+    GroupVT = N->getValueType(0);
+    Ops.push_back(XLenOperand(N->getOperand(2))); // address
+    Ops.push_back(N->getOperand(3));              // shape
+    break;
+  case Intrinsic::riscv_vx_tmem_st:
+    Opc = RISCVISD::VX_TMEM_ST;
+    Ops.push_back(XLenOperand(N->getOperand(2)));           // address
+    appendVortexGroupLanes(N->getOperand(3), DL, DAG, Ops); // lanes
+    Ops.push_back(N->getOperand(4));                        // shape
+    break;
+  default:
+    llvm_unreachable("not a Vortex tensor-core group intrinsic");
+  }
+
+  // A group of 32 registers other than x0's, and the register A fragment at
+  // x56..x59, exist only with register windows.
+  unsigned MaxRegs =
+      RISCV::getVortexMaxRegs(DAG.getSubtarget<RISCVSubtarget>());
+  if (MaxRegs < 64) {
+    unsigned GroupSize =
+        GroupVT.isVector()
+            ? GroupVT.getVectorNumElements()
+            : (IntNo == Intrinsic::riscv_vx_tmem_st ? Ops.size() - 3 : 0);
+    StringRef Name = IntNo == Intrinsic::riscv_vx_tmem_ld   ? "vx_tmem_ld"
+                     : IntNo == Intrinsic::riscv_vx_tmem_st ? "vx_tmem_st"
+                                                            : "vx_wgmma";
+    if (IntNo == Intrinsic::riscv_vx_wgmma_rs)
+      report_fatal_error("vx_wgmma with its A fragment in registers needs at "
+                         "least 64 registers per thread "
+                         "(-riscv-vortex-max-regs=" +
+                             Twine(MaxRegs) + ")",
+                         /*gen_crash_diag=*/false);
+    if (GroupSize == 32)
+      report_fatal_error(Name + " on a group of 32 registers needs at least "
+                                "64 registers per thread "
+                                "(-riscv-vortex-max-regs=" +
+                             Twine(MaxRegs) + ")",
+                         /*gen_crash_diag=*/false);
+  }
+
+  if (!GroupVT.isVector())
+    return DCI.CombineTo(N, DAG.getNode(Opc, DL, MVT::Other, Ops));
+  unsigned NumLanes = GroupVT.getVectorNumElements();
+  SmallVector<EVT, 33> VTs(NumLanes, MVT::f32);
+  VTs.push_back(MVT::Other);
+  SDValue Node = DAG.getNode(Opc, DL, DAG.getVTList(VTs), Ops);
+  SmallVector<SDValue, 32> Lanes;
+  for (unsigned I = 0; I < NumLanes; ++I)
+    Lanes.push_back(Node.getValue(I));
+  return DCI.CombineTo(N, DAG.getBuildVector(GroupVT, DL, Lanes),
+                       Node.getValue(NumLanes));
+}
+
 SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
                                                DAGCombinerInfo &DCI) const {
   SelectionDAG &DAG = DCI.DAG;
@@ -19839,6 +20055,11 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
           SimplifyDemandedLowBitsHelper(5, 32))
         return SDValue(N, 0);
       return SDValue();
+    case Intrinsic::riscv_vx_wgmma_ss:
+    case Intrinsic::riscv_vx_wgmma_rs:
+    case Intrinsic::riscv_vx_tmem_ld:
+    case Intrinsic::riscv_vx_tmem_st:
+      return performVortexTCUCombine(N, IntNo, DCI);
     case Intrinsic::riscv_vcpop:
     case Intrinsic::riscv_vcpop_mask:
     case Intrinsic::riscv_vfirst:
@@ -22426,6 +22647,10 @@ const char *RISCVTargetLowering::getTargetNodeName(unsigned Opcode) const {
   NODE_NAME_CASE(TH_LDD)
   NODE_NAME_CASE(TH_SWD)
   NODE_NAME_CASE(TH_SDD)
+  NODE_NAME_CASE(VX_WGMMA_SS)
+  NODE_NAME_CASE(VX_WGMMA_RS)
+  NODE_NAME_CASE(VX_TMEM_LD)
+  NODE_NAME_CASE(VX_TMEM_ST)
   NODE_NAME_CASE(VX_FLW)
   NODE_NAME_CASE(VX_FSW)
   NODE_NAME_CASE(VMV_V_V_VL)
@@ -22664,30 +22889,30 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
       if (VT.isVector())
         break;
       if (VT == MVT::f16 && Subtarget.hasStdExtZhinxmin())
-        return std::make_pair(0U, &RISCV::GPRF16NoX0RegClass);
+        return std::make_pair(0U, &RISCV::GPRF16LoNoX0RegClass);
       if (VT == MVT::f32 && Subtarget.hasStdExtZfinx())
-        return std::make_pair(0U, &RISCV::GPRF32NoX0RegClass);
+        return std::make_pair(0U, &RISCV::GPRF32LoNoX0RegClass);
       if (VT == MVT::f64 && Subtarget.hasStdExtZdinx() && !Subtarget.is64Bit())
         return std::make_pair(0U, &RISCV::GPRPairNoX0RegClass);
-      return std::make_pair(0U, &RISCV::GPRNoX0RegClass);
+      return std::make_pair(0U, &RISCV::GPRLoNoX0RegClass);
     case 'f':
       if (VT == MVT::f16) {
         if (Subtarget.hasStdExtZfhmin())
           return std::make_pair(0U, &RISCV::FPR16RegClass);
         if (Subtarget.hasStdExtZhinxmin())
-          return std::make_pair(0U, &RISCV::GPRF16NoX0RegClass);
+          return std::make_pair(0U, &RISCV::GPRF16LoNoX0RegClass);
       } else if (VT == MVT::f32) {
         if (Subtarget.hasStdExtF())
           return std::make_pair(0U, &RISCV::FPR32RegClass);
         if (Subtarget.hasStdExtZfinx())
-          return std::make_pair(0U, &RISCV::GPRF32NoX0RegClass);
+          return std::make_pair(0U, &RISCV::GPRF32LoNoX0RegClass);
       } else if (VT == MVT::f64) {
         if (Subtarget.hasStdExtD())
           return std::make_pair(0U, &RISCV::FPR64RegClass);
         if (Subtarget.hasStdExtZdinx() && !Subtarget.is64Bit())
           return std::make_pair(0U, &RISCV::GPRPairNoX0RegClass);
         if (Subtarget.hasStdExtZdinx() && Subtarget.is64Bit())
-          return std::make_pair(0U, &RISCV::GPRNoX0RegClass);
+          return std::make_pair(0U, &RISCV::GPRLoNoX0RegClass);
       }
       break;
     case 'R':
@@ -22762,13 +22987,22 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
     if (VT.isFixedLengthVector() && VT.isInteger() &&
         VT.getVectorElementType() != Subtarget.getXLenVT())
       return std::make_pair(0U, nullptr);
+    // An asm runs in window 0, so its groups are the ones below x32. An f32
+    // group bound where Zfinx keeps f32 vectors in GPR groups is a GPR group.
+    bool FPInGPR = !Subtarget.hasStdExtF() && isTypeLegal(VT);
     switch (VT.SimpleTy) {
-    case MVT::v2f32: return std::make_pair(0U, &RISCV::FPRG2RegClass);
-    case MVT::v4f32: return std::make_pair(0U, &RISCV::FPRG4RegClass);
-    case MVT::v8f32: return std::make_pair(0U, &RISCV::FPRG8RegClass);
-    case MVT::v2i32: case MVT::v2i64: return std::make_pair(0U, &RISCV::GPRG2RegClass);
-    case MVT::v4i32: case MVT::v4i64: return std::make_pair(0U, &RISCV::GPRG4RegClass);
-    case MVT::v8i32: case MVT::v8i64: return std::make_pair(0U, &RISCV::GPRG8RegClass);
+    case MVT::v2f32:
+      return std::make_pair(0U, FPInGPR ? &RISCV::GPRG2LoRegClass
+                                        : &RISCV::FPRG2RegClass);
+    case MVT::v4f32:
+      return std::make_pair(0U, FPInGPR ? &RISCV::GPRG4LoRegClass
+                                        : &RISCV::FPRG4RegClass);
+    case MVT::v8f32:
+      return std::make_pair(0U, FPInGPR ? &RISCV::GPRG8LoRegClass
+                                        : &RISCV::FPRG8RegClass);
+    case MVT::v2i32: case MVT::v2i64: return std::make_pair(0U, &RISCV::GPRG2LoRegClass);
+    case MVT::v4i32: case MVT::v4i64: return std::make_pair(0U, &RISCV::GPRG4LoRegClass);
+    case MVT::v8i32: case MVT::v8i64: return std::make_pair(0U, &RISCV::GPRG8LoRegClass);
     default: break;
     }
   }
@@ -22925,6 +23159,11 @@ RISCVTargetLowering::getRegForInlineAsmConstraint(const TargetRegisterInfo *TRI,
 
   std::pair<Register, const TargetRegisterClass *> Res =
       TargetLowering::getRegForInlineAsmConstraint(TRI, Constraint, VT);
+
+  // x32 and up name Vortex window registers: only those the windows reach.
+  if (Res.first.isPhysical() && RISCVRVC::isWindowedReg(Res.first) &&
+      TRI->getEncodingValue(Res.first) >= RISCV::getVortexMaxRegs(Subtarget))
+    return std::make_pair(0U, nullptr);
 
   // If we picked one of the Zfinx register classes, remap it to the GPR class.
   // FIXME: When Zfinx is supported in CodeGen this will need to take the
@@ -24231,6 +24470,44 @@ static bool isWarpParkingPoint(const MachineInstr &MI) {
 // naming the register itself (a gather, a consumer of the packed lanes) keeps
 // its own operands.
 void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
+  // Register windows are zero at thread-mask and divergence instructions,
+  // calls and indirect jumps, so their operands must come from x0..x31.
+  if (RISCV::getVortexMaxRegs(Subtarget) > 32) {
+    MachineRegisterInfo &MRI = MF.getRegInfo();
+    const TargetRegisterInfo &TRI = *Subtarget.getRegisterInfo();
+    // Whether a register of RC is above x31 (encoded with a nonzero window).
+    auto HasWindowRegs = [&](const TargetRegisterClass *RC) {
+      return any_of(RC->getRegisters(), [&](MCPhysReg R) {
+        return TRI.getEncodingValue(R) >= 32;
+      });
+    };
+    auto KeepLo = [&](MachineInstr &MI, Register Reg) {
+      if (!HasWindowRegs(MRI.getRegClass(Reg)) ||
+          MRI.constrainRegClass(Reg, &RISCV::GPRLoRegClass))
+        return;
+      report_fatal_error(
+          "vortex register windows: cannot keep an operand of " +
+          (MI.isInlineAsm()
+               ? StringRef("inline asm")
+               : getTargetMachine().getMCInstrInfo()->getName(MI.getOpcode())) +
+          " in x0..x31");
+    };
+    for (MachineBasicBlock &MBB : MF)
+      for (MachineInstr &MI : MBB) {
+        // Inline asm text is assembled in window zero: keep the integer
+        // operands it may print (a memory operand's base, say) in x0..x31.
+        // Registers bound by name stay where they are. The constraints give
+        // classes of x0..x31 already (getRegForInlineAsmConstraint); an
+        // operand of another class above x31 fails here.
+        if (!(MI.isInlineAsm() || isWarpParkingPoint(MI) || MI.isCall() ||
+              MI.isIndirectBranch()))
+          continue;
+        for (MachineOperand &MO : MI.explicit_operands())
+          if (MO.isReg() && MO.getReg().isVirtual())
+            KeepLo(MI, MO.getReg());
+      }
+  }
+
   ArrayRef<MCPhysReg> GatherRegs =
       MF.getInfo<RISCVMachineFunctionInfo>()->getWarpGatherRegs();
   const TargetRegisterInfo &TRI = *Subtarget.getRegisterInfo();

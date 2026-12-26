@@ -22,6 +22,7 @@
 #include "llvm/TargetParser/RISCVISAInfo.h"
 #include "llvm/TargetParser/RISCVTargetParser.h"
 #include "llvm/TargetParser/SubtargetFeature.h"
+#include <optional>
 
 namespace llvm {
 
@@ -343,6 +344,8 @@ enum OperandType : unsigned {
   OPERAND_RVKRNUM_0_7,
   OPERAND_RVKRNUM_1_10,
   OPERAND_RVKRNUM_2_14,
+  // The register group size of a Vortex TMEM transfer: 8, 16 or 32.
+  OPERAND_VX_TMEM_LEN,
   OPERAND_SPIMM,
   // Operand is a 3-bit rounding mode, '111' indicates FRM register.
   // Represents 'frm' argument passing to floating-point operations.
@@ -364,6 +367,9 @@ enum OperandType : unsigned {
   // instructions to represent a value that be passed as AVL to either vsetvli
   // or vsetivli.
   OPERAND_AVL,
+  // A register the Vortex tensor core names itself (a WGMMA operand at its
+  // fixed register): no instruction field encodes it.
+  OPERAND_VX_HWREG,
 };
 } // namespace RISCVOp
 
@@ -540,8 +546,29 @@ parseFeatureBits(bool IsRV64, const FeatureBitset &FeatureBits);
 
 } // namespace RISCVFeatures
 
+namespace RISCV {
+// The -riscv-vortex-max-regs option: registers per thread the Vortex register
+// windows expose (32 = none).
+unsigned getVortexMaxRegs();
+// Registers per thread code for STI may use: the option on an XVortex
+// subtarget, 32 on any other.
+unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
+// The highest window the Vortex window write Insn sets: a vx_rwin or vx_rpfx
+// (custom-2 opcode 0x5b, funct7 1 or 2), which the hardware decodes by opcode
+// and funct7 alone, with a 3-bit window in the low bits of each of the rd,
+// rs1, rs2 and funct3 (rs3) fields. None for any other 32-bit instruction.
+std::optional<unsigned> getVortexWindowWrite(uint32_t Insn);
+} // namespace RISCV
+
 namespace RISCVRVC {
+// x32..x255 (and their f16/f32 views): Vortex window registers.
+bool isWindowedReg(MCRegister Reg);
 bool compress(MCInst &OutInst, const MCInst &MI, const MCSubtargetInfo &STI);
+// Compress MI only to a form whose expansion keeps every register in its own
+// field, the rule for an instruction that names a window register: what an
+// assembler applies to the instruction a vx_rpfx prefixes.
+bool compressFieldPreserving(MCInst &OutInst, const MCInst &MI,
+                             const MCSubtargetInfo &STI);
 bool uncompress(MCInst &OutInst, const MCInst &MI, const MCSubtargetInfo &STI);
 } // namespace RISCVRVC
 

@@ -1,0 +1,232 @@
+# RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=32 \
+# RUN:   -run-pass=machine-scheduler %s -o - | FileCheck %s --check-prefix=LOW
+# RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-window-sched-gate -run-pass=machine-scheduler %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=LOW,LEVEL
+# RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=256 \
+# RUN:   -riscv-vortex-window-sched-gate -run-pass=machine-scheduler %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=LOW,LEVEL
+# RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-window-sched-gate=0 -run-pass=machine-scheduler %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=ALL,LEVEL
+# RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-window-sched=0 -run-pass=machine-scheduler %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=LOW,GENERIC
+
+# With register windows and -riscv-vortex-window-sched-gate, the level-order
+# scheduler runs only on regions whose pressure does not fit in x0..x31. @low
+# fits: it is scheduled as without windows (the constant for the branch next
+# to its use, not first). @high keeps 36 loaded values live in its original
+# order, so level order takes one step of every chain at a time (a run of
+# multiplies after the loads), where the generic scheduler only runs each add
+# far enough behind its multiply to cover the multiply's latency. Without the
+# gate every region is in level order (the constant at the first level).
+
+# LOW-LABEL: name: low
+# LOW:         LW %0, 0
+# LOW-NEXT:    LW %0, 8
+# LOW-NEXT:    ADD
+# LOW-NEXT:    MUL
+# LOW-NEXT:    ADDI $x0, 1
+# LOW-NEXT:    SW
+# LOW-NEXT:    BEQ
+
+# ALL-LABEL: name: low
+# ALL:         ADDI $x0, 1
+# ALL-NEXT:    LW %0, 0
+# ALL-NEXT:    LW %0, 8
+# ALL-NEXT:    ADD
+# ALL-NEXT:    MUL
+
+# LEVEL-LABEL: name: high
+# LEVEL:         LW %0, 140
+# LEVEL-NEXT:    MUL
+# LEVEL-NEXT:    MUL
+# LEVEL-NEXT:    MUL
+# GENERIC-LABEL: name: high
+# GENERIC:       LW %0, 140
+# GENERIC-NEXT:  MUL
+# GENERIC-NEXT:  MUL
+# GENERIC-NEXT:  ADD
+
+--- |
+  define void @low() { ret void }
+  define void @high() { ret void }
+...
+---
+name: low
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    %3:gpr = LW %0, 0
+    %4:gpr = ADD %3, %1
+    %6:gpr = LW %0, 8
+    %7:gpr = MUL %6, %4
+    SW %7, %0, 4
+    %5:gpr = ADDI $x0, 1
+    BEQ %2, %5, %bb.1
+    PseudoBR %bb.2
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+---
+name: high
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %10:gpr = LW %0, 0
+    %11:gpr = LW %0, 4
+    %12:gpr = LW %0, 8
+    %13:gpr = LW %0, 12
+    %14:gpr = LW %0, 16
+    %15:gpr = LW %0, 20
+    %16:gpr = LW %0, 24
+    %17:gpr = LW %0, 28
+    %18:gpr = LW %0, 32
+    %19:gpr = LW %0, 36
+    %20:gpr = LW %0, 40
+    %21:gpr = LW %0, 44
+    %22:gpr = LW %0, 48
+    %23:gpr = LW %0, 52
+    %24:gpr = LW %0, 56
+    %25:gpr = LW %0, 60
+    %26:gpr = LW %0, 64
+    %27:gpr = LW %0, 68
+    %28:gpr = LW %0, 72
+    %29:gpr = LW %0, 76
+    %30:gpr = LW %0, 80
+    %31:gpr = LW %0, 84
+    %32:gpr = LW %0, 88
+    %33:gpr = LW %0, 92
+    %34:gpr = LW %0, 96
+    %35:gpr = LW %0, 100
+    %36:gpr = LW %0, 104
+    %37:gpr = LW %0, 108
+    %38:gpr = LW %0, 112
+    %39:gpr = LW %0, 116
+    %40:gpr = LW %0, 120
+    %41:gpr = LW %0, 124
+    %42:gpr = LW %0, 128
+    %43:gpr = LW %0, 132
+    %44:gpr = LW %0, 136
+    %45:gpr = LW %0, 140
+    %100:gpr = MUL %10, %1
+    %101:gpr = MUL %11, %1
+    %102:gpr = MUL %12, %1
+    %103:gpr = MUL %13, %1
+    %104:gpr = MUL %14, %1
+    %105:gpr = MUL %15, %1
+    %106:gpr = MUL %16, %1
+    %107:gpr = MUL %17, %1
+    %108:gpr = MUL %18, %1
+    %109:gpr = MUL %19, %1
+    %110:gpr = MUL %20, %1
+    %111:gpr = MUL %21, %1
+    %112:gpr = MUL %22, %1
+    %113:gpr = MUL %23, %1
+    %114:gpr = MUL %24, %1
+    %115:gpr = MUL %25, %1
+    %116:gpr = MUL %26, %1
+    %117:gpr = MUL %27, %1
+    %118:gpr = MUL %28, %1
+    %119:gpr = MUL %29, %1
+    %120:gpr = MUL %30, %1
+    %121:gpr = MUL %31, %1
+    %122:gpr = MUL %32, %1
+    %123:gpr = MUL %33, %1
+    %124:gpr = MUL %34, %1
+    %125:gpr = MUL %35, %1
+    %126:gpr = MUL %36, %1
+    %127:gpr = MUL %37, %1
+    %128:gpr = MUL %38, %1
+    %129:gpr = MUL %39, %1
+    %130:gpr = MUL %40, %1
+    %131:gpr = MUL %41, %1
+    %132:gpr = MUL %42, %1
+    %133:gpr = MUL %43, %1
+    %134:gpr = MUL %44, %1
+    %135:gpr = MUL %45, %1
+    %200:gpr = ADD %100, %11
+    %201:gpr = ADD %101, %12
+    %202:gpr = ADD %102, %13
+    %203:gpr = ADD %103, %14
+    %204:gpr = ADD %104, %15
+    %205:gpr = ADD %105, %16
+    %206:gpr = ADD %106, %17
+    %207:gpr = ADD %107, %18
+    %208:gpr = ADD %108, %19
+    %209:gpr = ADD %109, %20
+    %210:gpr = ADD %110, %21
+    %211:gpr = ADD %111, %22
+    %212:gpr = ADD %112, %23
+    %213:gpr = ADD %113, %24
+    %214:gpr = ADD %114, %25
+    %215:gpr = ADD %115, %26
+    %216:gpr = ADD %116, %27
+    %217:gpr = ADD %117, %28
+    %218:gpr = ADD %118, %29
+    %219:gpr = ADD %119, %30
+    %220:gpr = ADD %120, %31
+    %221:gpr = ADD %121, %32
+    %222:gpr = ADD %122, %33
+    %223:gpr = ADD %123, %34
+    %224:gpr = ADD %124, %35
+    %225:gpr = ADD %125, %36
+    %226:gpr = ADD %126, %37
+    %227:gpr = ADD %127, %38
+    %228:gpr = ADD %128, %39
+    %229:gpr = ADD %129, %40
+    %230:gpr = ADD %130, %41
+    %231:gpr = ADD %131, %42
+    %232:gpr = ADD %132, %43
+    %233:gpr = ADD %133, %44
+    %234:gpr = ADD %134, %45
+    %235:gpr = ADD %135, %10
+    SW %200, %0, 0
+    SW %201, %0, 4
+    SW %202, %0, 8
+    SW %203, %0, 12
+    SW %204, %0, 16
+    SW %205, %0, 20
+    SW %206, %0, 24
+    SW %207, %0, 28
+    SW %208, %0, 32
+    SW %209, %0, 36
+    SW %210, %0, 40
+    SW %211, %0, 44
+    SW %212, %0, 48
+    SW %213, %0, 52
+    SW %214, %0, 56
+    SW %215, %0, 60
+    SW %216, %0, 64
+    SW %217, %0, 68
+    SW %218, %0, 72
+    SW %219, %0, 76
+    SW %220, %0, 80
+    SW %221, %0, 84
+    SW %222, %0, 88
+    SW %223, %0, 92
+    SW %224, %0, 96
+    SW %225, %0, 100
+    SW %226, %0, 104
+    SW %227, %0, 108
+    SW %228, %0, 112
+    SW %229, %0, 116
+    SW %230, %0, 120
+    SW %231, %0, 124
+    SW %232, %0, 128
+    SW %233, %0, 132
+    SW %234, %0, 136
+    SW %235, %0, 140
+    PseudoRET
+...

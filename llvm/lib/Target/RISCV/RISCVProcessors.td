@@ -104,6 +104,17 @@ def GENERIC_RV64 : RISCVProcessorModel<"generic-rv64",
 // to change to the appropriate rv32/rv64 version.
 def GENERIC : RISCVTuneProcessorModel<"generic", NoSchedModel>, GenericTuneInfo;
 
+// Vortex GPU cores. The extensions depend on the build configuration, so these
+// add none to the base ISA, like generic-rv32/rv64. The RISCV target tunes for
+// them by default when the Vortex extensions are enabled and no CPU or tuning
+// is named.
+def VORTEX_RV32 : RISCVProcessorModel<"vortex-rv32", VortexRV32Model,
+                                      [Feature32Bit, FeatureStdExtI]>,
+                  GenericTuneInfo;
+def VORTEX_RV64 : RISCVProcessorModel<"vortex-rv64", VortexRV64Model,
+                                      [Feature64Bit, FeatureStdExtI]>,
+                  GenericTuneInfo;
+
 def MIPS_P8700 : RISCVProcessorModel<"mips-p8700",
                                      MIPSP8700Model,
                                      [Feature64Bit,

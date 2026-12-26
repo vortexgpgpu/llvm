@@ -39,6 +39,7 @@
 #include "llvm/MC/MCStreamer.h"
 #include "llvm/MC/MCSymbol.h"
 #include "llvm/MC/TargetRegistry.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/RISCVISAInfo.h"
 #include "llvm/Transforms/Instrumentation/HWAddressSanitizer.h"
@@ -57,6 +58,9 @@ extern const SubtargetFeatureKV RISCVFeatureKV[RISCV::NumSubtargetFeatures];
 namespace {
 class RISCVAsmPrinter : public AsmPrinter {
   const RISCVSubtarget *STI;
+  // The instruction being emitted keeps its 32-bit encoding (see
+  // RISCVMachineFunctionInfo::isKeptUncompressed).
+  bool KeepUncompressed = false;
 
 public:
   explicit RISCVAsmPrinter(TargetMachine &TM,
@@ -254,6 +258,19 @@ void RISCVAsmPrinter::LowerSTATEPOINT(MCStreamer &OutStreamer, StackMaps &SM,
 
 bool RISCVAsmPrinter::EmitToStreamer(MCStreamer &S, const MCInst &Inst,
                                      const MCSubtargetInfo &SubtargetInfo) {
+  if (KeepUncompressed) {
+    // An assembler reading the text output would compress it again.
+    auto &RTS = static_cast<RISCVTargetStreamer &>(*S.getTargetStreamer());
+    bool Text = S.hasRawTextSupport();
+    if (Text) {
+      RTS.emitDirectiveOptionPush();
+      RTS.emitDirectiveOptionNoRVC();
+    }
+    S.emitInstruction(Inst, SubtargetInfo);
+    if (Text)
+      RTS.emitDirectiveOptionPop();
+    return false;
+  }
   MCInst CInst;
   bool Res = RISCVRVC::compress(CInst, Inst, SubtargetInfo);
   if (Res)
@@ -312,6 +329,11 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
 
   emitNTLHint(MI);
 
+  SaveAndRestore KeepScope(
+      KeepUncompressed,
+      MI->getMF()->getInfo<RISCVMachineFunctionInfo>()->isKeptUncompressed(
+          *MI));
+
   // Do any auto-generated pseudo lowerings.
   if (MCInst OutInst; lowerPseudoInstExpansion(MI, OutInst)) {
     EmitToStreamer(*OutStreamer, OutInst);
@@ -361,6 +383,18 @@ bool RISCVAsmPrinter::PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
     return false;
 
   const MachineOperand &MO = MI->getOperand(OpNo);
+  // Inline asm runs with the Vortex register windows zero, so a register above
+  // x31 written into its text would be assembled as another register.
+  if (MO.isReg() && MO.getReg().isPhysical() &&
+      STI->getRegisterInfo()->getEncodingValue(MO.getReg()) >= 32) {
+    MI->emitInlineAsmError(
+        Twine("inline asm text names ") +
+        RISCVInstPrinter::getRegisterName(MO.getReg()) +
+        ", which only a register window reaches; the text may name x0 to x31 "
+        "only (bind such a register to an operand the text does not print)");
+    OS << RISCVInstPrinter::getRegisterName(MO.getReg());
+    return false;
+  }
   if (ExtraCode && ExtraCode[0]) {
     if (ExtraCode[1] != 0)
       return true; // Unknown modifier.
@@ -406,9 +440,9 @@ bool RISCVAsmPrinter::PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
     else if (RISCV::GPRG2RegClass.contains(Reg))
       Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_even);
     else if (RISCV::GPRG4RegClass.contains(Reg))
-      Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_g4_0);
-    else if (RISCV::GPRG8RegClass.contains(Reg))
-      Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_g8_0);
+      Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_lane0);
+    else if (RISCV::GPRG8A2RegClass.contains(Reg))
+      Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_lane0);
     OS << RISCVInstPrinter::getRegisterName(Reg);
     return false;
   }
@@ -441,6 +475,13 @@ bool RISCVAsmPrinter::PrintAsmMemoryOperand(const MachineInstr *MI,
   // RISCVDAGToDAGISel::SelectInlineAsmMemoryOperand).
   if (!AddrReg.isReg())
     return true;
+  if (AddrReg.getReg().isPhysical() &&
+      STI->getRegisterInfo()->getEncodingValue(AddrReg.getReg()) >= 32) {
+    MI->emitInlineAsmError(
+        Twine("inline asm memory operand is based on ") +
+        RISCVInstPrinter::getRegisterName(AddrReg.getReg()) +
+        ", which only a register window reaches");
+  }
   if (!Offset.isImm() && !Offset.isGlobal() && !Offset.isBlockAddress() &&
       !Offset.isMCSymbol())
     return true;
@@ -598,6 +639,15 @@ void RISCVAsmPrinter::emitStartOfAsmFile(Module &M) {
 
   if (TM.getTargetTriple().isOSBinFormatELF())
     emitAttributes(SubtargetInfo);
+
+  // Window code must not be relaxed by the linker (the TargetMachine drops
+  // the relax feature); keep it off when this assembly is assembled again.
+  if (RISCV::getVortexMaxRegs(SubtargetInfo) > 32)
+    RTS.emitDirectiveOptionNoRelax();
+  // The registers the code is built for, for .note.vortex when this assembly
+  // is assembled again.
+  if (RISCV::getVortexMaxRegs() > 32)
+    RTS.emitDirectiveVortexMaxRegs(RISCV::getVortexMaxRegs());
 }
 
 void RISCVAsmPrinter::emitEndOfAsmFile(Module &M) {

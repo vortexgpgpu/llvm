@@ -25,6 +25,20 @@ class RISCVELFStreamer : public MCELFStreamer {
   DenseMap<const MCSection *, ElfMappingSymbol> LastMappingSymbols;
   ElfMappingSymbol LastEMS = EMS_None;
 
+  // Vortex register windows (.note.vortex): whether the object has XVortex
+  // code, the highest window its code writes or names (-1 for none), and the
+  // last data bytes of each executable section, which a window write in data
+  // may continue.
+  bool VortexCode = false;
+  int VortexMaxWindow = -1;
+  unsigned VortexMaxRegs = 32; // .vortex_max_regs
+  DenseMap<const MCSection *, SmallString<4>> VortexDataTail;
+  bool inExecutableSection() const;
+  void noteVortexWindow(unsigned Win);
+  void noteVortexInstruction(const MCInst &Inst, const MCSubtargetInfo &STI);
+  void noteVortexData(StringRef Bytes);
+  void noteVortexFill(uint64_t Value, unsigned ValueSize);
+
 public:
   RISCVELFStreamer(MCContext &C, std::unique_ptr<MCAsmBackend> MAB,
                    std::unique_ptr<MCObjectWriter> MOW,
@@ -36,6 +50,18 @@ public:
   void emitBytes(StringRef Data) override;
   void emitFill(const MCExpr &NumBytes, uint64_t FillValue, SMLoc Loc) override;
   void emitValueImpl(const MCExpr *Value, unsigned Size, SMLoc Loc) override;
+  void emitFill(const MCExpr &NumValues, int64_t Size, int64_t Expr,
+                SMLoc Loc) override;
+  void emitValueToAlignment(Align Alignment, int64_t Value, unsigned ValueSize,
+                            unsigned MaxBytesToEmit) override;
+  void emitValueToOffset(const MCExpr *Offset, unsigned char Value,
+                         SMLoc Loc) override;
+
+  void setVortexCode() { VortexCode = true; }
+  void setVortexMaxRegs(unsigned N) {
+    VortexMaxRegs = std::max(VortexMaxRegs, N);
+  }
+  void emitVortexRegsNote();
 };
 
 class RISCVTargetELFStreamer : public RISCVTargetStreamer {
@@ -65,6 +91,7 @@ public:
   void emitDirectiveOptionRelax() override;
   void emitDirectiveOptionNoRelax() override;
   void emitDirectiveVariantCC(MCSymbol &Symbol) override;
+  void emitDirectiveVortexMaxRegs(unsigned MaxRegs) override;
 
   void finish() override;
 };

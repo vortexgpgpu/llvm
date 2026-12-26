@@ -336,6 +336,37 @@ TEST_P(RISCVInstrInfoTest, GetDestEEW) {
   EXPECT_EQ(RISCV::getDestLog2EEW(TII->get(RISCV::THVdotVMAQA_VV), 5), 5u);
 }
 
+// An instruction field names one register of a 32-register window, so a
+// register tuple must lie in the window of its first register, aligned to its
+// size (to 2 for GPRG8A2).
+TEST_P(RISCVInstrInfoTest, VortexTuplesStayInOneWindow) {
+  const TargetRegisterInfo *TRI = ST->getRegisterInfo();
+  const std::pair<const TargetRegisterClass *, unsigned> Classes[] = {
+      {&RISCV::GPRG2RegClass, 2},   {&RISCV::GPRG4RegClass, 4},
+      {&RISCV::GPRG8RegClass, 8},   {&RISCV::GPRG8A2RegClass, 2},
+      {&RISCV::GPRG16RegClass, 16}, {&RISCV::GPRG32RegClass, 32}};
+  for (auto [RC, Align] : Classes) {
+    unsigned NumRegs = TRI->getRegSizeInBits(*RC) /
+                       TRI->getRegSizeInBits(RISCV::GPRRegClass);
+    for (MCPhysReg Reg : *RC) {
+      unsigned First = TRI->getEncodingValue(Reg);
+      EXPECT_EQ(First % Align, 0u) << TRI->getName(Reg);
+      unsigned NumSubs = 0;
+      for (MCPhysReg Sub : TRI->subregs(Reg)) {
+        if (!RISCV::GPRRegClass.contains(Sub))
+          continue;
+        ++NumSubs;
+        EXPECT_EQ(TRI->getEncodingValue(Sub) >> 5, First >> 5)
+            << TRI->getName(Reg) << " crosses a window at "
+            << TRI->getName(Sub);
+      }
+      // X0_Pair's odd half is DUMMY_REG_PAIR_WITH_X0, not a GPR.
+      if (Reg != RISCV::X0_Pair)
+        EXPECT_EQ(NumSubs, NumRegs) << TRI->getName(Reg);
+    }
+  }
+}
+
 } // namespace
 
 INSTANTIATE_TEST_SUITE_P(RV32And64, RISCVInstrInfoTest,

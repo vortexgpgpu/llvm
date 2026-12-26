@@ -1,0 +1,118 @@
+# DEFINE: %{llc} = llc -mtriple=riscv32 -mattr=+xvortex,+zfinx \
+# DEFINE:   -riscv-vortex-max-regs=64 -riscv-vortex-rwin-parity-tiebreak=0 \
+# DEFINE:   -verify-machineinstrs -start-before=riscv-vortex-reg-window
+# RUN: %{llc} -riscv-vortex-rwin-reorder-latency=0 %s -o - \
+# RUN:   | FileCheck %s --check-prefix=NONE
+# RUN: %{llc} -riscv-vortex-rwin-reorder-latency %s -o - \
+# RUN:   | FileCheck %s --check-prefix=LATENCY
+
+# The add of x40 waits for the load. In the given order the block switches
+# windows three times. Pulling the add right behind the load would share the
+# load's windows but stall for the load's latency. The latency rule issues the
+# two independent adds first and the add of x40 last, which takes two window
+# writes and no stall.
+
+# NONE-LABEL: lat:
+# NONE:         vx_rpfx 1, 1, 0, 0
+# NONE-NEXT:    lw x40, 0(x41)
+# NONE-NEXT:    vx_rwin 0, 0, 0, 0
+# NONE-NEXT:    add a0, a1, a2
+# NONE-NEXT:    vx_rpfx 1, 1, 1, 0
+# NONE-NEXT:    add x42, x40, x43
+# NONE-NEXT:    add a3, a4, a5
+
+# LATENCY-LABEL: lat:
+# LATENCY:         vx_rpfx 1, 1, 0, 0
+# LATENCY-NEXT:    lw x40, 0(x41)
+# LATENCY-NEXT:    add a0, a1, a2
+# LATENCY-NEXT:    add a3, a4, a5
+# LATENCY-NEXT:    vx_rpfx 1, 1, 1, 0
+# LATENCY-NEXT:    add x42, x40, x43
+# LATENCY-NEXT:    ret
+
+# Nothing moves across a window-zero point: the latency rule fills the load's
+# stall with the add of a0, which is before the vx_split, and leaves the adds
+# after it in place.
+
+# NONE-LABEL: split:
+# NONE:         lw x40, 0(x41)
+# NONE-NEXT:    vx_rpfx 1, 1, 1, 0
+# NONE-NEXT:    add x42, x40, x43
+# NONE-NEXT:    add a0, a1, a2
+# NONE-NEXT:    vx_split t2, t1
+# NONE-NEXT:    add a3, a4, a5
+
+# LATENCY-LABEL: split:
+# LATENCY:         lw x40, 0(x41)
+# LATENCY-NEXT:    vx_rwin 0, 0, 0, 0
+# LATENCY-NEXT:    add a0, a1, a2
+# LATENCY-NEXT:    vx_rpfx 1, 1, 1, 0
+# LATENCY-NEXT:    add x42, x40, x43
+# LATENCY-NEXT:    vx_split t2, t1
+# LATENCY-NEXT:    add a3, a4, a5
+# LATENCY-NEXT:    add a6, a4, a5
+# LATENCY-NEXT:    add a7, a4, a5
+
+# Memory order holds: the second load shares the first one's windows, but
+# the store between them may alias it, so neither reorder lifts it.
+
+# NONE-LABEL: memorder:
+# NONE:         lw x40, 0(x41)
+# NONE-NEXT:    vx_rwin 0, 0, 0, 0
+# NONE-NEXT:    sw a2, 0(a3)
+# NONE-NEXT:    vx_rpfx 1, 1, 0, 0
+# NONE-NEXT:    lw x42, 4(x41)
+# NONE-NEXT:    add a0, a1, a2
+
+# LATENCY-LABEL: memorder:
+# LATENCY:         lw x40, 0(x41)
+# LATENCY-NEXT:    vx_rwin 0, 0, 0, 0
+# LATENCY-NEXT:    sw a2, 0(a3)
+# LATENCY-NEXT:    vx_rpfx 1, 1, 0, 0
+# LATENCY-NEXT:    lw x42, 4(x41)
+# LATENCY-NEXT:    add a0, a1, a2
+
+--- |
+  define void @lat() { ret void }
+  define void @split() { ret void }
+  define void @memorder() { ret void }
+...
+---
+name: lat
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x11, $x12, $x14, $x15, $x41, $x43
+    $x40 = LW $x41, 0
+    $x10 = ADD $x11, $x12
+    $x42 = ADD $x40, $x43
+    $x13 = ADD $x14, $x15
+    PseudoRET implicit $x10, implicit $x13, implicit $x42
+...
+---
+name: split
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x6, $x11, $x12, $x14, $x15, $x41, $x43
+    $x40 = LW $x41, 0
+    $x42 = ADD $x40, $x43
+    $x10 = ADD $x11, $x12
+    $x7 = VX_SPLIT $x6
+    $x13 = ADD $x14, $x15
+    $x16 = ADD $x14, $x15
+    $x17 = ADD $x14, $x15
+    PseudoRET implicit $x7, implicit $x10, implicit $x13, implicit $x16, implicit $x17, implicit $x42
+...
+---
+name: memorder
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x11, $x12, $x13, $x41
+    $x40 = LW $x41, 0
+    SW $x12, $x13, 0
+    $x42 = LW $x41, 4
+    $x10 = ADD $x11, $x12
+    PseudoRET implicit $x10, implicit $x40, implicit $x42
+...

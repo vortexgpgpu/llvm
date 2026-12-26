@@ -489,8 +489,8 @@ define double @floor_f64(double %x) {
 ; RV64-NEXT:    lui a1, %hi(.LCPI6_0)
 ; RV64-NEXT:    fcvt.l.d a2, fa0, rdn
 ; RV64-NEXT:    fld fa5, %lo(.LCPI6_0)(a1)
-; RV64-NEXT:    fcvt.d.l fa4, a2
-; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-NEXT:    fcvt.d.l fa3, a2
+; RV64-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-NEXT:    fabs.d fa3, fa0
 ; RV64-NEXT:    fmv.x.d a1, fa4
 ; RV64-NEXT:    flt.d a2, fa3, fa5
@@ -507,8 +507,8 @@ define double @floor_f64(double %x) {
 ; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI6_0)
 ; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rdn
 ; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI6_0)(a1)
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
-; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-ZICOND-NEXT:    fcvt.d.l fa3, a2
+; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
 ; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
@@ -554,8 +554,8 @@ define double @ceil_f64(double %x) {
 ; RV64-NEXT:    lui a1, %hi(.LCPI7_0)
 ; RV64-NEXT:    fcvt.l.d a2, fa0, rup
 ; RV64-NEXT:    fld fa5, %lo(.LCPI7_0)(a1)
-; RV64-NEXT:    fcvt.d.l fa4, a2
-; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-NEXT:    fcvt.d.l fa3, a2
+; RV64-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-NEXT:    fabs.d fa3, fa0
 ; RV64-NEXT:    fmv.x.d a1, fa4
 ; RV64-NEXT:    flt.d a2, fa3, fa5
@@ -572,8 +572,8 @@ define double @ceil_f64(double %x) {
 ; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI7_0)
 ; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rup
 ; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI7_0)(a1)
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
-; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-ZICOND-NEXT:    fcvt.d.l fa3, a2
+; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
 ; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
@@ -619,8 +619,8 @@ define double @trunc_f64(double %x) {
 ; RV64-NEXT:    lui a1, %hi(.LCPI8_0)
 ; RV64-NEXT:    fcvt.l.d a2, fa0, rtz
 ; RV64-NEXT:    fld fa5, %lo(.LCPI8_0)(a1)
-; RV64-NEXT:    fcvt.d.l fa4, a2
-; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-NEXT:    fcvt.d.l fa3, a2
+; RV64-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-NEXT:    fabs.d fa3, fa0
 ; RV64-NEXT:    fmv.x.d a1, fa4
 ; RV64-NEXT:    flt.d a2, fa3, fa5
@@ -637,8 +637,8 @@ define double @trunc_f64(double %x) {
 ; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI8_0)
 ; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rtz
 ; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI8_0)(a1)
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
-; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-ZICOND-NEXT:    fcvt.d.l fa3, a2
+; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
 ; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
@@ -684,8 +684,8 @@ define double @rint_f64(double %x) {
 ; RV64-NEXT:    lui a1, %hi(.LCPI9_0)
 ; RV64-NEXT:    fcvt.l.d a2, fa0
 ; RV64-NEXT:    fld fa5, %lo(.LCPI9_0)(a1)
-; RV64-NEXT:    fcvt.d.l fa4, a2
-; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-NEXT:    fcvt.d.l fa3, a2
+; RV64-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-NEXT:    fabs.d fa3, fa0
 ; RV64-NEXT:    fmv.x.d a1, fa4
 ; RV64-NEXT:    flt.d a2, fa3, fa5
@@ -702,8 +702,8 @@ define double @rint_f64(double %x) {
 ; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI9_0)
 ; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0
 ; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI9_0)(a1)
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
-; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-ZICOND-NEXT:    fcvt.d.l fa3, a2
+; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
 ; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
@@ -749,8 +749,8 @@ define double @round_f64(double %x) {
 ; RV64-NEXT:    lui a1, %hi(.LCPI10_0)
 ; RV64-NEXT:    fcvt.l.d a2, fa0, rmm
 ; RV64-NEXT:    fld fa5, %lo(.LCPI10_0)(a1)
-; RV64-NEXT:    fcvt.d.l fa4, a2
-; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-NEXT:    fcvt.d.l fa3, a2
+; RV64-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-NEXT:    fabs.d fa3, fa0
 ; RV64-NEXT:    fmv.x.d a1, fa4
 ; RV64-NEXT:    flt.d a2, fa3, fa5
@@ -767,8 +767,8 @@ define double @round_f64(double %x) {
 ; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI10_0)
 ; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rmm
 ; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI10_0)(a1)
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
-; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-ZICOND-NEXT:    fcvt.d.l fa3, a2
+; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
 ; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
@@ -814,8 +814,8 @@ define double @roundeven_f64(double %x) {
 ; RV64-NEXT:    lui a1, %hi(.LCPI11_0)
 ; RV64-NEXT:    fcvt.l.d a2, fa0, rne
 ; RV64-NEXT:    fld fa5, %lo(.LCPI11_0)(a1)
-; RV64-NEXT:    fcvt.d.l fa4, a2
-; RV64-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-NEXT:    fcvt.d.l fa3, a2
+; RV64-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-NEXT:    fabs.d fa3, fa0
 ; RV64-NEXT:    fmv.x.d a1, fa4
 ; RV64-NEXT:    flt.d a2, fa3, fa5
@@ -832,8 +832,8 @@ define double @roundeven_f64(double %x) {
 ; RV64-ZICOND-NEXT:    lui a1, %hi(.LCPI11_0)
 ; RV64-ZICOND-NEXT:    fcvt.l.d a2, fa0, rne
 ; RV64-ZICOND-NEXT:    fld fa5, %lo(.LCPI11_0)(a1)
-; RV64-ZICOND-NEXT:    fcvt.d.l fa4, a2
-; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa4, fa0
+; RV64-ZICOND-NEXT:    fcvt.d.l fa3, a2
+; RV64-ZICOND-NEXT:    fsgnj.d fa4, fa3, fa0
 ; RV64-ZICOND-NEXT:    fabs.d fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.d a1, fa4
 ; RV64-ZICOND-NEXT:    flt.d a2, fa3, fa5
@@ -853,8 +853,8 @@ define half @floor_f16(half %x) {
 ; RV32-NEXT:    fcvt.w.h a1, fa0, rdn
 ; RV32-NEXT:    fmv.x.h a2, fa0
 ; RV32-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV32-NEXT:    fcvt.h.w fa4, a1
-; RV32-NEXT:    fsgnj.h fa4, fa4, fa0
+; RV32-NEXT:    fcvt.h.w fa3, a1
+; RV32-NEXT:    fsgnj.h fa4, fa3, fa0
 ; RV32-NEXT:    fabs.h fa3, fa0
 ; RV32-NEXT:    fmv.x.h a0, fa4
 ; RV32-NEXT:    flt.h a1, fa3, fa5
@@ -871,8 +871,8 @@ define half @floor_f16(half %x) {
 ; RV32-ZICOND-NEXT:    fcvt.w.h a1, fa0, rdn
 ; RV32-ZICOND-NEXT:    fmv.x.h a2, fa0
 ; RV32-ZICOND-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV32-ZICOND-NEXT:    fcvt.h.w fa4, a1
-; RV32-ZICOND-NEXT:    fsgnj.h fa4, fa4, fa0
+; RV32-ZICOND-NEXT:    fcvt.h.w fa3, a1
+; RV32-ZICOND-NEXT:    fsgnj.h fa4, fa3, fa0
 ; RV32-ZICOND-NEXT:    fabs.h fa3, fa0
 ; RV32-ZICOND-NEXT:    fmv.x.h a0, fa4
 ; RV32-ZICOND-NEXT:    flt.h a1, fa3, fa5
@@ -888,8 +888,8 @@ define half @floor_f16(half %x) {
 ; RV64-NEXT:    fcvt.w.h a1, fa0, rdn
 ; RV64-NEXT:    fmv.x.h a2, fa0
 ; RV64-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV64-NEXT:    fcvt.h.w fa4, a1
-; RV64-NEXT:    fsgnj.h fa4, fa4, fa0
+; RV64-NEXT:    fcvt.h.w fa3, a1
+; RV64-NEXT:    fsgnj.h fa4, fa3, fa0
 ; RV64-NEXT:    fabs.h fa3, fa0
 ; RV64-NEXT:    fmv.x.h a0, fa4
 ; RV64-NEXT:    flt.h a1, fa3, fa5
@@ -906,8 +906,8 @@ define half @floor_f16(half %x) {
 ; RV64-ZICOND-NEXT:    fcvt.w.h a1, fa0, rdn
 ; RV64-ZICOND-NEXT:    fmv.x.h a2, fa0
 ; RV64-ZICOND-NEXT:    flh fa5, %lo(.LCPI12_0)(a0)
-; RV64-ZICOND-NEXT:    fcvt.h.w fa4, a1
-; RV64-ZICOND-NEXT:    fsgnj.h fa4, fa4, fa0
+; RV64-ZICOND-NEXT:    fcvt.h.w fa3, a1
+; RV64-ZICOND-NEXT:    fsgnj.h fa4, fa3, fa0
 ; RV64-ZICOND-NEXT:    fabs.h fa3, fa0
 ; RV64-ZICOND-NEXT:    fmv.x.h a0, fa4
 ; RV64-ZICOND-NEXT:    flt.h a1, fa3, fa5

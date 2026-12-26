@@ -624,6 +624,17 @@ bool SemaRISCV::CheckBuiltinFunctionCall(const TargetInfo &TI,
   }
 
   switch (BuiltinID) {
+  // XVortex matrix loads and stores: the immediate is a 12-bit signed one.
+  case RISCV::BI__builtin_riscv_vx_ldm4_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm4_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm8_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm8_j4:
+    return SemaRef.BuiltinConstantArgRange(TheCall, 1, -2048, 2047);
+  case RISCV::BI__builtin_riscv_vx_stm4_j2:
+  case RISCV::BI__builtin_riscv_vx_stm4_j4:
+  case RISCV::BI__builtin_riscv_vx_stm8_j2:
+  case RISCV::BI__builtin_riscv_vx_stm8_j4:
+    return SemaRef.BuiltinConstantArgRange(TheCall, 2, -2048, 2047);
   case RISCVVector::BI__builtin_rvv_vsetvli:
     return SemaRef.BuiltinConstantArgRange(TheCall, 1, 0, 3) ||
            CheckLMUL(TheCall, 2);

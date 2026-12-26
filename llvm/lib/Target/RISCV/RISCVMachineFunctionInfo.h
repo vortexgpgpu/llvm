@@ -14,6 +14,7 @@
 #define LLVM_LIB_TARGET_RISCV_RISCVMACHINEFUNCTIONINFO_H
 
 #include "RISCVSubtarget.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/CodeGen/MIRYamlMapping.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
@@ -78,6 +79,12 @@ private:
 
   int64_t StackProbeSize = 0;
 
+  /// Vortex register window groups (RISCVVortexRegGroups.cpp): the chunk of
+  /// each virtual register holding an element of an array kept in registers,
+  /// and the register window each chunk prefers.
+  DenseMap<Register, unsigned> VortexGroupChunk;
+  DenseMap<unsigned, unsigned> VortexChunkWindow;
+
   /// Does it probe the stack for a dynamic allocation?
   bool HasDynamicAllocation = false;
 
@@ -85,7 +92,25 @@ private:
   /// function are parked (see RISCVTargetLowering::finalizeLowering).
   SmallVector<MCPhysReg, 2> WarpGatherRegs;
 
+  /// Compressible instructions that keep their 32-bit encoding, so that the
+  /// 32-bit instructions after them stay 4-byte aligned (see
+  /// RISCVVortexRVCAlign.cpp).
+  SmallPtrSet<const MachineInstr *, 8> KeptUncompressed;
+
 public:
+  /// The window the group chunk of VReg prefers, if VReg is in a group.
+  std::optional<unsigned> getVortexGroupWindow(Register VReg) const {
+    auto It = VortexGroupChunk.find(VReg);
+    if (It == VortexGroupChunk.end())
+      return std::nullopt;
+    return VortexChunkWindow.lookup(It->second);
+  }
+  void setVortexGroups(DenseMap<Register, unsigned> Chunks,
+                       DenseMap<unsigned, unsigned> Windows) {
+    VortexGroupChunk = std::move(Chunks);
+    VortexChunkWindow = std::move(Windows);
+  }
+
   RISCVMachineFunctionInfo(const Function &F, const RISCVSubtarget *STI);
 
   MachineFunctionInfo *
@@ -163,6 +188,13 @@ public:
 
   void addSExt32Register(Register Reg);
   bool isSExt32Register(Register Reg) const;
+
+  void keepUncompressed(const MachineInstr &MI) {
+    KeptUncompressed.insert(&MI);
+  }
+  bool isKeptUncompressed(const MachineInstr &MI) const {
+    return KeptUncompressed.contains(&MI);
+  }
 
   bool isVectorCall() const { return IsVectorCall; }
   void setIsVectorCall() { IsVectorCall = true; }

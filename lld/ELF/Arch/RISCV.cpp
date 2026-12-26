@@ -185,13 +185,14 @@ int64_t RISCV::getImplicitAddend(const uint8_t *buf, RelType type) const {
     return read64le(buf);
   case R_RISCV_RELATIVE:
   case R_RISCV_IRELATIVE:
-    return ctx.arg.is64 ? read64le(buf) : read32le(buf);
+    return ctx.arg.is64 ? read64le(buf) : SignExtend64<32>(read32le(buf));
   case R_RISCV_NONE:
   case R_RISCV_JUMP_SLOT:
     // These relocations are defined as not having an implicit addend.
     return 0;
   case R_RISCV_TLSDESC:
-    return ctx.arg.is64 ? read64le(buf + 8) : read32le(buf + 4);
+    return ctx.arg.is64 ? read64le(buf + 8)
+                        : SignExtend64<32>(read32le(buf + 4));
   }
 }
 
@@ -1310,6 +1311,187 @@ void elf::mergeRISCVAttributesSections(Ctx &ctx) {
   // Add the merged section.
   ctx.inputSections.insert(ctx.inputSections.begin() + place,
                            mergeAttributesSection(ctx, sections));
+}
+
+// Vortex register windows. The registers per thread a Vortex kernel needs are
+// 32 per window its code reaches, and only a window write (vx_rwin or vx_rpfx:
+// custom-2 opcode 0x5b, funct7 1 or 2, with a 3-bit window in the low bits of
+// the rd, rs1, rs2 and funct3 fields) reaches a register above x31. Each
+// object records the count in a .note.vortex note (owner "Vortex", type 1,
+// desc {version 1, registers named, registers built for}); the Vortex loader
+// sizes a warp's registers from "named" and refuses a kernel that names more
+// registers than the device has.
+//
+// The linker replaces the notes with one. "Built for" is the most any input
+// note records. "Named" comes from the linked code alone, once it is written:
+// relocations applied (a field the linker fills may make a window write) and
+// sections removed by --gc-sections or ICF left out (their windows cost
+// occupancy for nothing). Every executable input section in the output is
+// decoded instruction by instruction in code, and at every halfword in data
+// (an instruction the hardware may fetch starts at one), as the $x and $d
+// mapping symbols mark them. The note has a fixed size, so its contents are
+// patched in after the sections are written.
+namespace {
+class VortexRegsNoteSection final : public SyntheticSection {
+public:
+  VortexRegsNoteSection(Ctx &ctx, uint32_t builtFor)
+      : SyntheticSection(ctx, ".note.vortex", SHT_NOTE, 0, 4),
+        builtFor(builtFor) {}
+  size_t getSize() const override { return 32; }
+  void writeTo(uint8_t *buf) override { write(buf, 32); }
+  void write(uint8_t *buf, uint32_t named) const {
+    memset(buf, 0, 32);
+    write32le(buf, 7);      // namesz
+    write32le(buf + 4, 12); // descsz
+    write32le(buf + 8, 1);  // NT_VORTEX_REGS
+    memcpy(buf + 12, "Vortex", 7);
+    write32le(buf + 20, 1); // version
+    write32le(buf + 24, named);
+    write32le(buf + 28, std::max(builtFor, named));
+  }
+
+private:
+  uint32_t builtFor;
+};
+} // namespace
+
+static std::optional<unsigned> vortexWindowWrite(uint32_t insn) {
+  uint32_t funct7 = insn >> 25;
+  if ((insn & 0x7f) != 0x5b || (funct7 != 1 && funct7 != 2))
+    return std::nullopt;
+  return std::max({(insn >> 7) & 7, (insn >> 15) & 7, (insn >> 20) & 7,
+                   (insn >> 12) & 7});
+}
+
+// The highest window a window write in data sets, -1 for none. mapSyms are
+// the section's $x/$d mapping symbols in order.
+static int scanVortexWindows(ArrayRef<uint8_t> data,
+                             ArrayRef<Defined *> mapSyms) {
+  int maxWin = -1;
+  auto check = [&](uint64_t off) {
+    if (off + 4 <= data.size())
+      if (auto win = vortexWindowWrite(read32le(data.data() + off)))
+        maxWin = std::max<int>(maxWin, *win);
+  };
+  // Without mapping symbols the section is code.
+  uint64_t off = 0;
+  bool isData = false;
+  for (size_t i = 0; i <= mapSyms.size(); ++i) {
+    uint64_t end = i < mapSyms.size()
+                       ? std::min<uint64_t>(mapSyms[i]->value, data.size())
+                       : data.size();
+    if (isData) {
+      for (off = alignToPowerOf2(off, 2); off < end; off += 2)
+        check(off);
+    } else {
+      // A 32-bit instruction has 0b11 in its low bits; the hardware fetches
+      // anything else as a 16-bit one.
+      while (off < end) {
+        bool wide = (data[off] & 3) == 3;
+        if (wide)
+          check(off);
+        off += wide ? 4 : 2;
+      }
+    }
+    if (i < mapSyms.size()) {
+      off = mapSyms[i]->value;
+      isData = mapSyms[i]->getName().starts_with("$d");
+    }
+  }
+  return maxWin;
+}
+
+void elf::mergeVortexRegsNotes(Ctx &ctx) {
+  llvm::TimeTraceScope timeScope("Merge Vortex register notes");
+  // The input notes, and whether any input is XVortex code.
+  uint32_t builtFor = 32;
+  bool vortex = false;
+  size_t place = ctx.inputSections.size();
+  for (size_t i = 0; i < ctx.inputSections.size(); ++i) {
+    InputSectionBase *sec = ctx.inputSections[i];
+    if (sec->type == SHT_RISCV_ATTRIBUTES) {
+      RISCVAttributeParser parser;
+      if (!errorToBool(parser.parse(sec->content(), llvm::endianness::little)))
+        if (auto arch = parser.getAttributeString(RISCVAttrs::ARCH))
+          vortex |= arch->contains("xvortex");
+      continue;
+    }
+    if (sec->type != SHT_NOTE || sec->name != ".note.vortex")
+      continue;
+    vortex = true;
+    place = std::min(place, i);
+    ArrayRef<uint8_t> d = sec->content();
+    while (d.size() >= 12) {
+      uint32_t namesz = read32le(d.data()), descsz = read32le(d.data() + 4);
+      uint32_t type = read32le(d.data() + 8);
+      uint64_t descOff = 12 + alignToPowerOf2(uint64_t(namesz), 4);
+      uint64_t next = descOff + alignToPowerOf2(uint64_t(descsz), 4);
+      if (next > d.size()) {
+        Err(ctx) << sec << ": corrupted Vortex register note";
+        return;
+      }
+      if (namesz == 7 && type == 1 && descsz >= 12 &&
+          StringRef(reinterpret_cast<const char *>(d.data() + 12), 7) ==
+              StringRef("Vortex\0", 7))
+        builtFor = std::max(builtFor, read32le(d.data() + descOff + 8));
+      d = d.drop_front(next);
+    }
+  }
+  if (!vortex)
+    return;
+
+  llvm::erase_if(ctx.inputSections, [](InputSectionBase *s) {
+    return s->type == SHT_NOTE && s->name == ".note.vortex";
+  });
+  ctx.inputSections.insert(
+      ctx.inputSections.begin() + std::min(place, ctx.inputSections.size()),
+      make<VortexRegsNoteSection>(ctx, builtFor));
+}
+
+// Count the windows of the written output and patch the note (see above).
+void elf::writeVortexRegsNote(Ctx &ctx) {
+  const VortexRegsNoteSection *note = nullptr;
+  SmallVector<InputSection *, 0> storage;
+  for (OutputSection *osec : ctx.outputSections)
+    if (osec->type == SHT_NOTE && osec->name == ".note.vortex")
+      for (InputSection *isec : getInputSections(*osec, storage))
+        if (auto *n = dyn_cast<VortexRegsNoteSection>(isec))
+          note = n;
+  if (!note)
+    return;
+  llvm::TimeTraceScope timeScope("Write Vortex register note");
+
+  // The mapping symbols of each executable input section, in order.
+  DenseMap<const SectionBase *, SmallVector<Defined *, 0>> mapSyms;
+  for (ELFFileBase *file : ctx.objectFiles)
+    for (Symbol *sym : file->getLocalSymbols())
+      if (auto *def = dyn_cast<Defined>(sym))
+        if (def->section && (def->section->flags & SHF_EXECINSTR) &&
+            (def->getName().starts_with("$x") ||
+             def->getName().starts_with("$d")))
+          mapSyms[def->section].push_back(def);
+
+  int maxWin = -1;
+  for (OutputSection *osec : ctx.outputSections) {
+    if (!(osec->flags & SHF_ALLOC) || !(osec->flags & SHF_EXECINSTR) ||
+        osec->type != SHT_PROGBITS)
+      continue;
+    for (InputSection *isec : getInputSections(*osec, storage)) {
+      if (isa<SyntheticSection>(isec) || isec->type != SHT_PROGBITS ||
+          !isec->isLive())
+        continue;
+      auto &syms = mapSyms[isec];
+      llvm::stable_sort(syms, [](const Defined *a, const Defined *b) {
+        return a->value < b->value;
+      });
+      ArrayRef<uint8_t> data(ctx.bufferStart + osec->offset + isec->outSecOff,
+                             isec->getSize());
+      maxWin = std::max(maxWin, scanVortexWindows(data, syms));
+    }
+  }
+  OutputSection *noteSec = note->getParent();
+  note->write(ctx.bufferStart + noteSec->offset + note->outSecOff,
+              32 * (maxWin + 1 > 0 ? maxWin + 1 : 1));
 }
 
 void elf::setRISCVTargetInfo(Ctx &ctx) { ctx.target.reset(new RISCV(ctx)); }

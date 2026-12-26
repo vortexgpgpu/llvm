@@ -1,4 +1,4 @@
-; RUN: llc -mtriple=riscv32 -mattr=+xvortextfu -target-abi=ilp32f < %s \
+; RUN: llc -mtriple=riscv32 -mattr=+f,+xvortextfu -target-abi=ilp32f < %s \
 ; RUN:     | FileCheck %s
 ; RUN: llc -mtriple=riscv64 -mattr=+d,+xvortextfu -target-abi=lp64d < %s \
 ; RUN:     | FileCheck %s

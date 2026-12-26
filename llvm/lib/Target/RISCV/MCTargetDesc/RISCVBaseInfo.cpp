@@ -15,6 +15,8 @@
 #include "llvm/MC/MCInst.h"
 #include "llvm/MC/MCRegisterInfo.h"
 #include "llvm/MC/MCSubtargetInfo.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/TargetParser.h"
 #include "llvm/TargetParser/Triple.h"
@@ -105,6 +107,31 @@ MCRegister getSCSPReg() { return RISCV::X3; }
 
 } // namespace RISCVABI
 
+static cl::opt<unsigned> VortexMaxRegs(
+    "riscv-vortex-max-regs", cl::Hidden, cl::init(32),
+    cl::desc("Registers per thread reachable through Vortex register "
+             "windows (32, 64, 128 or 256)"));
+
+unsigned RISCV::getVortexMaxRegs() {
+  unsigned N = VortexMaxRegs;
+  if (N != 32 && N != 64 && N != 128 && N != 256)
+    report_fatal_error("-riscv-vortex-max-regs must be 32, 64, 128 or 256");
+  return N;
+}
+
+// The windows are a Vortex extension: other RISC-V targets keep x0..x31.
+unsigned RISCV::getVortexMaxRegs(const MCSubtargetInfo &STI) {
+  return STI.hasFeature(RISCV::FeatureVendorXVortex) ? getVortexMaxRegs() : 32;
+}
+
+std::optional<unsigned> RISCV::getVortexWindowWrite(uint32_t Insn) {
+  unsigned Funct7 = Insn >> 25;
+  if ((Insn & 0x7f) != 0x5b || (Funct7 != 1 && Funct7 != 2))
+    return std::nullopt;
+  return std::max({(Insn >> 7) & 7, (Insn >> 15) & 7, (Insn >> 20) & 7,
+                   (Insn >> 12) & 7});
+}
+
 namespace RISCVFeatures {
 
 void validate(const Triple &TT, const FeatureBitset &FeatureBits) {
@@ -137,9 +164,103 @@ parseFeatureBits(bool IsRV64, const FeatureBitset &FeatureBits) {
 #define GEN_COMPRESS_INSTR
 #include "RISCVGenCompressInstEmitter.inc"
 
+bool RISCVRVC::isWindowedReg(MCRegister Reg) {
+  return (Reg >= RISCV::X32 && Reg <= RISCV::X255) ||
+         (Reg >= RISCV::X32_W && Reg <= RISCV::X255_W) ||
+         (Reg >= RISCV::X32_H && Reg <= RISCV::X255_H);
+}
+
+// The register of the same kind (x, f32 or f16 view) that a window register's
+// low 5 bits name in window 0.
+static MCRegister windowZeroAlias(MCRegister Reg) {
+  static_assert(RISCV::X31 == RISCV::X0 + 31 && RISCV::X255 == RISCV::X32 + 223 &&
+                    RISCV::X31_W == RISCV::X0_W + 31 &&
+                    RISCV::X255_W == RISCV::X32_W + 223 &&
+                    RISCV::X31_H == RISCV::X0_H + 31 &&
+                    RISCV::X255_H == RISCV::X32_H + 223,
+                "x registers are numbered in order");
+  if (Reg >= RISCV::X32 && Reg <= RISCV::X255)
+    return RISCV::X0 + (Reg - RISCV::X32) % 32;
+  if (Reg >= RISCV::X32_W && Reg <= RISCV::X255_W)
+    return RISCV::X0_W + (Reg - RISCV::X32_W) % 32;
+  if (Reg >= RISCV::X32_H && Reg <= RISCV::X255_H)
+    return RISCV::X0_H + (Reg - RISCV::X32_H) % 32;
+  return Reg;
+}
+
+static bool sameInst(const MCInst &A, const MCInst &B) {
+  if (A.getOpcode() != B.getOpcode() || A.getNumOperands() != B.getNumOperands())
+    return false;
+  for (unsigned I = 0, E = A.getNumOperands(); I < E; ++I) {
+    const MCOperand &X = A.getOperand(I), &Y = B.getOperand(I);
+    if (X.isReg() != Y.isReg() || X.isImm() != Y.isImm() ||
+        (X.isReg() && X.getReg() != Y.getReg()) ||
+        (X.isImm() && X.getImm() != Y.getImm()) || (!X.isReg() && !X.isImm()))
+      return false;
+  }
+  return true;
+}
+
+static MCInst inWindowZero(const MCInst &MI) {
+  MCInst Low = MI;
+  for (MCOperand &MO : Low)
+    if (MO.isReg())
+      MO.setReg(windowZeroAlias(MO.getReg()));
+  return Low;
+}
+
+// The hardware expands a compressed instruction from its 16 bits, where a
+// register field holds the low bits of the register (5, or 3 for x8..x15),
+// and only then applies the register windows, which the window placement
+// chose field by field for the 32-bit form. An instruction that names a
+// window register is compressed only when that gives back the same registers:
+//  - its expansion is the instruction itself, operand for operand, so each
+//    register stays in the field its window was chosen for (not `mv` as
+//    `addi rd, rs, 0`, which c.mv expands to `add rd, x0, rs`, nor an `add`
+//    the compressor commuted);
+//  - with each register cut to the low 5 bits the encoding holds, it still
+//    compresses to the same instruction: field 0 or 2 can select another one
+//    (`c.mv rd, x0` is `c.jr rd`, `c.lui x2` is `c.addi16sp`, `c.addi x0` a
+//    hint), and the 3-bit forms only take x8..x15.
+// Operands other than registers and immediates (symbols, labels) keep the
+// 32-bit form; getInstSizeInBytes decides the same way.
+static bool compressWindowed(MCInst &OutInst, const MCInst &MI,
+                             const MCSubtargetInfo &STI) {
+  for (const MCOperand &MO : MI)
+    if (!MO.isReg() && !MO.isImm())
+      return false;
+  MCInst C, U, CLow;
+  if (!compressInst(C, MI, STI) || !uncompressInst(U, C, STI))
+    return false;
+  // The tables expand c.mv to `addi rd, rs, 0`; the hardware, as the
+  // specification, to `add rd, x0, rs2`.
+  if (C.getOpcode() == RISCV::C_MV) {
+    U = MCInst();
+    U.setOpcode(RISCV::ADD);
+    U.addOperand(C.getOperand(0));
+    U.addOperand(MCOperand::createReg(RISCV::X0));
+    U.addOperand(C.getOperand(1));
+  }
+  if (!sameInst(U, MI))
+    return false;
+  if (!compressInst(CLow, inWindowZero(MI), STI) ||
+      !sameInst(CLow, inWindowZero(C)))
+    return false;
+  OutInst = C;
+  return true;
+}
+
 bool RISCVRVC::compress(MCInst &OutInst, const MCInst &MI,
                         const MCSubtargetInfo &STI) {
+  for (const MCOperand &MO : MI)
+    if (MO.isReg() && isWindowedReg(MO.getReg()))
+      return compressWindowed(OutInst, MI, STI);
   return compressInst(OutInst, MI, STI);
+}
+
+bool RISCVRVC::compressFieldPreserving(MCInst &OutInst, const MCInst &MI,
+                                       const MCSubtargetInfo &STI) {
+  return compressWindowed(OutInst, MI, STI);
 }
 
 bool RISCVRVC::uncompress(MCInst &OutInst, const MCInst &MI,

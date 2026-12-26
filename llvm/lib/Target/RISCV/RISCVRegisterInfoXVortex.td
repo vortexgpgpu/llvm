@@ -26,56 +26,15 @@ let Namespace = "RISCV" in {
 // SubRegIndices for grouped GPR tuples
 //===----------------------------------------------------------------------===//
 
-// group-4 GPR: 4 lanes of XLen each.
-def sub_gpr_g4_0 : SubRegIndex<32> {
+// The lanes of the GPR tuples wider than a pair: lane L is the XLen register
+// at L x XLen bits. One family serves every tuple size (as AMDGPU's sub0..31):
+// a family per size would overflow the 64-bit lane masks once the tuples of
+// 16 and 32 registers exist. The pairs keep upstream sub_gpr_even/odd.
+foreach L = 0-31 in
+def sub_gpr_lane#L : SubRegIndex<32, !mul(32, L)> {
   let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32>, SubRegRange<64>]>;
-}
-def sub_gpr_g4_1 : SubRegIndex<32, 32> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 32>, SubRegRange<64, 64>]>;
-}
-def sub_gpr_g4_2 : SubRegIndex<32, 64> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 64>, SubRegRange<64, 128>]>;
-}
-def sub_gpr_g4_3 : SubRegIndex<32, 96> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 96>, SubRegRange<64, 192>]>;
-}
-
-// group-8 GPR: 8 lanes of XLen each.
-def sub_gpr_g8_0 : SubRegIndex<32> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32>, SubRegRange<64>]>;
-}
-def sub_gpr_g8_1 : SubRegIndex<32, 32> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 32>, SubRegRange<64, 64>]>;
-}
-def sub_gpr_g8_2 : SubRegIndex<32, 64> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 64>, SubRegRange<64, 128>]>;
-}
-def sub_gpr_g8_3 : SubRegIndex<32, 96> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 96>, SubRegRange<64, 192>]>;
-}
-def sub_gpr_g8_4 : SubRegIndex<32, 128> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 128>, SubRegRange<64, 256>]>;
-}
-def sub_gpr_g8_5 : SubRegIndex<32, 160> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 160>, SubRegRange<64, 320>]>;
-}
-def sub_gpr_g8_6 : SubRegIndex<32, 192> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 192>, SubRegRange<64, 384>]>;
-}
-def sub_gpr_g8_7 : SubRegIndex<32, 224> {
-  let SubRegRanges = SubRegRangeByHwMode<[RV32, RV64],
-                                         [SubRegRange<32, 224>, SubRegRange<64, 448>]>;
+                                         [SubRegRange<32, !mul(32, L)>,
+                                          SubRegRange<64, !mul(64, L)>]>;
 }
 
 //===----------------------------------------------------------------------===//
@@ -101,6 +60,12 @@ def sub_fpr32_g8_7 : SubRegIndex<32, 224>;
 
 } // Namespace = "RISCV"
 
+// The lane indices of a tuple of N registers.
+class VortexTupleLanes<int N> {
+  list<SubRegIndex> Idx = !foreach(L, !range(N),
+                                   !cast<SubRegIndex>("sub_gpr_lane"#L));
+}
+
 //===----------------------------------------------------------------------===//
 // RegInfo records for grouped tuples
 //===----------------------------------------------------------------------===//
@@ -114,6 +79,14 @@ def XLenG4RI : RegInfoByHwMode<
 def XLenG8RI : RegInfoByHwMode<
       [RV32,                  RV64],
       [RegInfo<256, 256, 32>, RegInfo<512, 512, 64>]>;
+
+// group-16 and group-32 GPR: 16 and 32 × XLen bits.
+def XLenG16RI : RegInfoByHwMode<
+      [RV32,                  RV64],
+      [RegInfo<512, 512, 32>, RegInfo<1024, 1024, 64>]>;
+def XLenG32RI : RegInfoByHwMode<
+      [RV32,                    RV64],
+      [RegInfo<1024, 1024, 32>, RegInfo<2048, 2048, 64>]>;
 
 //===----------------------------------------------------------------------===//
 // Group-4 GPR register tuples (X0_X1_X2_X3, X4_X5_X6_X7, ..., X28_X29_X30_X31)
@@ -129,7 +102,7 @@ let RegAltNameIndices = [ABIRegAltName] in {
     def "X" # Index # "_X" # !add(Index, 1) # "_X" # !add(Index, 2) # "_X" # !add(Index, 3)
         : RISCVRegWithSubRegs<Index, Reg0.AsmName,
                               [Reg0, Reg1, Reg2, Reg3], Reg0.AltNames> {
-      let SubRegIndices = [sub_gpr_g4_0, sub_gpr_g4_1, sub_gpr_g4_2, sub_gpr_g4_3];
+      let SubRegIndices = VortexTupleLanes<4>.Idx;
       let CoveredBySubRegs = 1;
     }
   }
@@ -155,8 +128,7 @@ let RegAltNameIndices = [ABIRegAltName] in {
         : RISCVRegWithSubRegs<Index, Reg0.AsmName,
                               [Reg0, Reg1, Reg2, Reg3, Reg4, Reg5, Reg6, Reg7],
                               Reg0.AltNames> {
-      let SubRegIndices = [sub_gpr_g8_0, sub_gpr_g8_1, sub_gpr_g8_2, sub_gpr_g8_3,
-                           sub_gpr_g8_4, sub_gpr_g8_5, sub_gpr_g8_6, sub_gpr_g8_7];
+      let SubRegIndices = VortexTupleLanes<8>.Idx;
       let CoveredBySubRegs = 1;
     }
   }
@@ -237,15 +209,84 @@ def XLenG2VT : ValueTypeByHwMode<[RV32, RV64], [v2i32, v2i64]>;
 def XLenG4VT : ValueTypeByHwMode<[RV32, RV64], [v4i32, v4i64]>;
 def XLenG8VT : ValueTypeByHwMode<[RV32, RV64], [v8i32, v8i64]>;
 
-// GPRG2 — reuses the physical regs of upstream GPRPair. Carries v2i32 on
-// RV32 (2 × 32b) and v2i64 on RV64 (2 × 64b).
-let RegInfos = XLenPairRI in
-def GPRG2 : RISCVRegisterClass<[XLenG2VT], 64, (add GPRPair)>;
+//===----------------------------------------------------------------------===//
+// Register tuples above x31 (Vortex register windows)
+//===----------------------------------------------------------------------===//
+//
+// An instruction field names one register of a 32-register window, so a group
+// operand (a wide or matrix access, a TCU fragment) names its first register
+// and the group must lie in that register's window: a tuple never straddles a
+// 32-register boundary. Like the RVV register groups (VRM2/4/8) and the AMDGPU
+// VGPR tuples, the tuples are synthesized by RegisterTuples, and take their
+// encoding (8 bits, the window above the field) from their first register.
+// Pairs and quads are aligned to their size; octets exist at every even base
+// of a window (GPRG8A2), the 8-aligned ones forming GPRG8. Those of the
+// windows -riscv-vortex-max-regs does not reach are reserved with their
+// registers.
 
-// GPRG4 — 4-aligned tuple of 4 XLen regs. Carries v4i32 on RV32, v4i64 on RV64.
-// Allocation order: caller-save groups first, then callee-save.
-let RegInfos = XLenG4RI in
-def GPRG4 : RISCVRegisterClass<[XLenG4VT], 128, (add
+// Asm names of the tuples synthesized from Regs: the name of the first
+// register of each.
+class VortexTupleNames<int First, int Last, int Step> {
+  list<string> Names = !foreach(I, !range(First, !add(Last, 1), Step), "x" # I);
+}
+
+def GPRHiPairs : RegisterTuples<[sub_gpr_even, sub_gpr_odd],
+    [(decimate (sequence "X%u", 32, 255), 2),
+     (decimate (sequence "X%u", 33, 255), 2)],
+    VortexTupleNames<32, 254, 2>.Names>;
+
+def GPRHiQuads : RegisterTuples<VortexTupleLanes<4>.Idx,
+    !foreach(L, !range(4), (decimate (sequence "X%u", !add(32, L), 255), 4)),
+    VortexTupleNames<32, 252, 4>.Names>;
+
+// The octets of window W (1..7) at every even base 32W .. 32W+24.
+foreach W = 1-7 in
+def GPRHiOcts#W : RegisterTuples<VortexTupleLanes<8>.Idx,
+    !foreach(L, !range(8), (decimate (sequence "X%u", !add(!mul(32, W), L),
+                                               !add(!mul(32, W), 31)), 2)),
+    VortexTupleNames<!mul(32, W), !add(!mul(32, W), 24), 2>.Names>;
+
+// The 8-aligned octets above x31: every fourth even base of each window.
+defvar GPRHiOctsAligned = (add (decimate GPRHiOcts1, 4), (decimate GPRHiOcts2, 4),
+                               (decimate GPRHiOcts3, 4), (decimate GPRHiOcts4, 4),
+                               (decimate GPRHiOcts5, 4), (decimate GPRHiOcts6, 4),
+                               (decimate GPRHiOcts7, 4));
+defvar GPRHiOctsAll = (add GPRHiOcts1, GPRHiOcts2, GPRHiOcts3, GPRHiOcts4,
+                           GPRHiOcts5, GPRHiOcts6, GPRHiOcts7);
+
+// The tuples of 16 and 32 registers (WGMMA accumulators, whole windows),
+// aligned to their size: x16..x31 and those above x31. A tuple takes the
+// fields of its first register, and one starting at x0 would be a constant
+// register (the call-preserved masks would then keep every register of it);
+// it holds x0 and sp, so no instruction could name it anyway.
+def GPRTuples16 : RegisterTuples<VortexTupleLanes<16>.Idx,
+    !foreach(L, !range(16), (decimate (sequence "X%u", !add(16, L), 255), 16)),
+    VortexTupleNames<16, 240, 16>.Names>;
+def GPRTuples32 : RegisterTuples<VortexTupleLanes<32>.Idx,
+    !foreach(L, !range(32), (decimate (sequence "X%u", !add(32, L), 255), 32)),
+    VortexTupleNames<32, 224, 32>.Names>;
+
+// The group classes that reach above x31 generate no pressure sets of their
+// own (as the AMDGPU tuple classes): their units are GPR units, and sets
+// synthesized from them would move the GPR pressure limits the schedulers use.
+//
+// A group class lists window 0 first, then x32 up, as GPR and GPRF32 do.
+
+// The group classes take the f32 vectors too, which Zfinx keeps in them (the
+// lanes are the registers' sub_32); the XLen vector comes first, the type of
+// an inline-asm operand bound to the class ("cg").
+
+// GPRG2 — even-aligned pairs. Window 0 has the registers of upstream GPRPair.
+// Carries v2i32 on RV32 (2 × 32b) and v2i64 on RV64 (2 × 64b).
+let RegInfos = XLenPairRI in {
+def GPRG2 : RISCVRegisterClass<[XLenG2VT, v2f32], 64, (add GPRPair, GPRHiPairs)> {
+  let GeneratePressureSet = 0;
+}
+// Window 0 only: inline-asm operands, which run in window 0.
+def GPRG2Lo : RISCVRegisterClass<[XLenG2VT, v2f32], 64, (add GPRPair)>;
+}
+
+defvar GPRLoQuads = (add
     X8_X9_X10_X11,
     X12_X13_X14_X15,
     X16_X17_X18_X19,
@@ -254,16 +295,47 @@ def GPRG4 : RISCVRegisterClass<[XLenG4VT], 128, (add
     X28_X29_X30_X31,
     X4_X5_X6_X7,
     X0_X1_X2_X3
-)>;
+);
 
-// GPRG8 — 8-aligned tuple of 8 XLen regs. Carries v8i32 on RV32, v8i64 on RV64.
-let RegInfos = XLenG8RI in
-def GPRG8 : RISCVRegisterClass<[XLenG8VT], 256, (add
+// GPRG4 — 4-aligned tuple of 4 XLen regs. Carries v4i32 on RV32, v4i64 on RV64.
+// Allocation order: caller-save groups first, then callee-save.
+let RegInfos = XLenG4RI in {
+def GPRG4 : RISCVRegisterClass<[XLenG4VT, v4f32], 128, (add GPRLoQuads, GPRHiQuads)> {
+  let GeneratePressureSet = 0;
+}
+def GPRG4Lo : RISCVRegisterClass<[XLenG4VT, v4f32], 128, GPRLoQuads>;
+}
+
+defvar GPRLoOcts = (add
     X8_X9_X10_X11_X12_X13_X14_X15,
     X16_X17_X18_X19_X20_X21_X22_X23,
     X24_X25_X26_X27_X28_X29_X30_X31,
     X0_X1_X2_X3_X4_X5_X6_X7
-)>;
+);
+
+// GPRG8 — 8-aligned tuple of 8 XLen regs. Carries v8i32 on RV32, v8i64 on RV64.
+// GPRG8A2 adds the octets at the other even bases above x31, for operands that
+// name a group at any even register of a window (a TCU fragment).
+let RegInfos = XLenG8RI in {
+def GPRG8 : RISCVRegisterClass<[XLenG8VT, v8f32], 256, (add GPRLoOcts, GPRHiOctsAligned)> {
+  let GeneratePressureSet = 0;
+}
+def GPRG8Lo : RISCVRegisterClass<[XLenG8VT, v8f32], 256, GPRLoOcts>;
+def GPRG8A2 : RISCVRegisterClass<[XLenG8VT, v8f32], 256, (add GPRLoOcts, GPRHiOctsAll)> {
+  let GeneratePressureSet = 0;
+}
+}
+
+// GPRG16, GPRG32 — tuples of 16 and 32 XLen registers, window 0 (x16..x31,
+// which holds ABI registers) last. No value type is legal in them; they hold
+// the operands of that size of the instructions that name them (WGMMA
+// accumulators).
+let GeneratePressureSet = 0 in {
+let RegInfos = XLenG16RI in
+def GPRG16 : RISCVRegisterClass<[untyped], 512, (rotl GPRTuples16, 1)>;
+let RegInfos = XLenG32RI in
+def GPRG32 : RISCVRegisterClass<[untyped], 1024, (add GPRTuples32)>;
+}
 
 // The FPR groups spill as one flw/fsw per register (like the GPR groups'
 // XLen accesses), so their spill slots need only 4-byte alignment; a larger
@@ -293,3 +365,14 @@ def FPRG8 : RISCVRegisterClass<[v8f32], 32, (add
     F24_F25_F26_F27_F28_F29_F30_F31_FOct,
     F0_F1_F2_F3_F4_F5_F6_F7_FOct
 )>;
+
+//===----------------------------------------------------------------------===//
+// The tensor-core group at fixed registers
+//===----------------------------------------------------------------------===//
+//
+// The group the tensor core names itself: the WGMMA register A fragment at
+// x56..x59. One tuple, so the operand pins that group; RISCVRegisterInfo
+// inflates a value away from the instruction to the whole class (GPRG4).
+let GeneratePressureSet = 0, RegInfos = XLenG4RI in
+def GPRG4X56 : RISCVRegisterClass<[XLenG4VT, v4f32], 128,
+                                  (trunc (shl GPRHiQuads, 6), 1)>;

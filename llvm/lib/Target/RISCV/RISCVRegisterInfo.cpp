@@ -12,9 +12,12 @@
 
 #include "RISCVRegisterInfo.h"
 #include "RISCV.h"
+#include "RISCVMachineFunctionInfo.h"
 #include "RISCVSubtarget.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/BinaryFormat/Dwarf.h"
+#include "llvm/CodeGen/LiveRegMatrix.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
@@ -38,6 +41,25 @@ static cl::opt<bool>
                          cl::init(false),
                          cl::desc("Disable two address hints for register "
                                   "allocation"));
+
+// The Vortex register file is banked by the low bits of the register number
+// (VX_CFG_NUM_GPR_BANKS, 4 by default), and each bank serves one operand per
+// cycle, so two source operands of an instruction in one bank cost the
+// operand collector an extra pass.
+static cl::opt<unsigned> VortexGPRBanks(
+    "riscv-vortex-gpr-banks", cl::Hidden, cl::init(4),
+    cl::desc("Register file banks of the Vortex target (register number "
+             "modulo the count); allocation keeps the source operands of an "
+             "instruction in different banks. 0 or 1 turns this off"));
+
+unsigned RISCVRegisterInfo::getVortexGPRBanks() { return VortexGPRBanks; }
+
+// How much more the Vortex allocation heuristics weigh an operand in a block
+// that loops on itself (an innermost loop) than one elsewhere.
+static constexpr unsigned VortexSelfLoopWeight = 8;
+unsigned RISCVRegisterInfo::vortexBlockWeight(const MachineBasicBlock &MBB) {
+  return MBB.isSuccessor(&MBB) ? VortexSelfLoopWeight : 1;
+}
 
 static_assert(RISCV::X1 == RISCV::X0 + 1, "Register list not consecutive");
 static_assert(RISCV::X31 == RISCV::X0 + 31, "Register list not consecutive");
@@ -82,7 +104,7 @@ RISCVRegisterInfo::RISCVRegisterInfo(unsigned HwMode)
 // PEI for leaf kernels automatically (saved only when actually clobbered).
 static const MCPhysReg CSR_VortexKernel_SaveList[] = {RISCV::X1, 0};
 
-static bool isVortexKernelEntry(const Function &F) {
+bool RISCV::isVortexKernelEntry(const Function &F) {
   if (F.hasFnAttribute("vortex-kernel"))
     return true;
   const Module *M = F.getParent();
@@ -112,11 +134,61 @@ static bool isVortexKernelEntry(const Function &F) {
 }
 
 const MCPhysReg *
+RISCVRegisterInfo::getIPRACSRegs(const MachineFunction *MF) const {
+  return CSR_IPRA_SaveList;
+}
+
+// Registers that a call to MF clobbers without an instruction of MF defining
+// them, so interprocedural register allocation must not report them preserved:
+// the register a direct tail call (PseudoTAIL) expands through while encoding,
+// and, where the machine outliner may outline from MF, t0, which links the
+// calls it inserts after the clobbers are collected, plus the tail-call
+// register for the tail calls it may insert (under IPRA it outlines from no
+// other function).
+//
+// Where a branch relaxation runs again after the clobbers are collected
+// (RISCV::relaxesBranchesLate), a function large enough that a jump may then
+// fall out of reach (it has a branch relaxation scratch slot, see
+// RISCVFrameLowering::processFunctionBeforeFrameFinalized) may get an indirect
+// jump through any register of x0..x31 the scavenger finds free: all of them
+// but x0, sp, gp, tp and ra (which is live wherever it is not saved) are
+// clobbered. A saved callee-saved register among them is reported too, which
+// costs its callers only in such a function.
+ArrayRef<MCPhysReg>
+RISCVRegisterInfo::getIntraCallClobberedRegs(const MachineFunction *MF) const {
+  static const MCPhysReg X5X6[] = {RISCV::X5, RISCV::X6};
+  static const MCPhysReg X5X7[] = {RISCV::X5, RISCV::X7};
+  static const MCPhysReg LateScratch[] = {
+      RISCV::X5,  RISCV::X6,  RISCV::X7,  RISCV::X8,  RISCV::X9,  RISCV::X10,
+      RISCV::X11, RISCV::X12, RISCV::X13, RISCV::X14, RISCV::X15, RISCV::X16,
+      RISCV::X17, RISCV::X18, RISCV::X19, RISCV::X20, RISCV::X21, RISCV::X22,
+      RISCV::X23, RISCV::X24, RISCV::X25, RISCV::X26, RISCV::X27, RISCV::X28,
+      RISCV::X29, RISCV::X30, RISCV::X31};
+  const auto &STI = MF->getSubtarget<RISCVSubtarget>();
+  if (RISCV::relaxesBranchesLate(STI) &&
+      MF->getInfo<RISCVMachineFunctionInfo>()
+              ->getBranchRelaxationScratchFrameIndex() != -1)
+    return LateScratch;
+  ArrayRef<MCPhysReg> Regs =
+      RISCVII::getTailExpandUseRegNo(STI.getFeatureBits()) == RISCV::X7
+          ? ArrayRef<MCPhysReg>(X5X7)
+          : ArrayRef<MCPhysReg>(X5X6);
+  if (RISCVInstrInfo::outlinesFromByDefault(*MF))
+    return Regs;
+  bool HasTailCall = any_of(*MF, [](const MachineBasicBlock &MBB) {
+    return any_of(MBB.terminators(), [](const MachineInstr &MI) {
+      return MI.getOpcode() == RISCV::PseudoTAIL;
+    });
+  });
+  return HasTailCall ? Regs.drop_front() : ArrayRef<MCPhysReg>();
+}
+
+const MCPhysReg *
 RISCVRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   auto &Subtarget = MF->getSubtarget<RISCVSubtarget>();
   if (MF->getFunction().getCallingConv() == CallingConv::GHC)
     return CSR_NoRegs_SaveList;
-  if (isVortexKernelEntry(MF->getFunction()))
+  if (RISCV::isVortexKernelEntry(MF->getFunction()))
     return CSR_VortexKernel_SaveList;
   if (MF->getFunction().hasFnAttribute("interrupt")) {
     if (Subtarget.hasStdExtD())
@@ -156,6 +228,27 @@ RISCVRegisterInfo::getCalleeSavedRegs(const MachineFunction *MF) const {
   }
 }
 
+static cl::opt<bool> VortexWindowSched(
+    "riscv-vortex-window-sched", cl::Hidden, cl::init(true),
+    cl::desc("Window-friendly pre-RA scheduling for register windows"));
+
+bool RISCV::useVortexWindowHeuristics(const MCSubtargetInfo &STI) {
+  return getVortexMaxRegs(STI) > 32;
+}
+// The level-order scheduler also cuts spills in register-rich code.
+bool RISCV::useVortexWindowSched(const MCSubtargetInfo &STI) {
+  return getVortexMaxRegs(STI) > 32 && VortexWindowSched;
+}
+
+// With register windows, vector values take the GPR register tuples of every
+// window: integer vectors, and Zfinx f32 vectors, which are then legal in the
+// groups (that is what selects group values and the group forms of the wide
+// accesses). Without windows the tuples above x31 are reserved with their
+// registers.
+bool RISCV::useVortexRegTuples(const MCSubtargetInfo &STI) {
+  return getVortexMaxRegs(STI) > 32;
+}
+
 BitVector RISCVRegisterInfo::getReservedRegs(const MachineFunction &MF) const {
   const RISCVFrameLowering *TFI = getFrameLowering(MF);
   BitVector Reserved(getNumRegs());
@@ -185,6 +278,12 @@ BitVector RISCVRegisterInfo::getReservedRegs(const MachineFunction &MF) const {
   // Additionally reserve dummy register used to form the register pair
   // beginning with 'x0' for instructions that take register pairs.
   markSuperRegs(Reserved, RISCV::DUMMY_REG_PAIR_WITH_X0);
+
+  // x32 and up only exist with Vortex register windows.
+  unsigned MaxRegs = RISCV::getVortexMaxRegs(Subtarget);
+  for (MCPhysReg Reg : RISCV::GPRF16RegClass)
+    if (getEncodingValue(Reg) >= MaxRegs)
+      markSuperRegs(Reserved, Reg);
 
   // There are only 16 GPRs for RVE.
   if (Subtarget.hasStdExtE())
@@ -848,6 +947,12 @@ RISCVRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
     return &RISCV::VRM4RegClass;
   if (RC == &RISCV::VRM8NoV0RegClass)
     return &RISCV::VRM8RegClass;
+  // The tensor-core group the hardware names itself (the WGMMA register A
+  // fragment at x56) may live in any aligned group away from the
+  // instruction, so a split or reloaded value need not wait for that one
+  // group.
+  if (RC == &RISCV::GPRG4X56RegClass)
+    return &RISCV::GPRG4RegClass;
   return RC;
 }
 
@@ -900,6 +1005,34 @@ bool RISCVRegisterInfo::getRegAllocationHints(
 
   if (!VRM || DisableRegAllocHints)
     return BaseImplRetVal;
+
+  // Register window groups: an element of an array held in registers, or a
+  // value computed only from one chunk of it, prefers its chunk's window
+  // (RISCVVortexRegGroups). A callee-saved register nothing uses yet is left
+  // out, so the hint adds no save and restore.
+  if (RISCV::useVortexWindowHeuristics(Subtarget)) {
+    const auto *FI = MF.getInfo<RISCVMachineFunctionInfo>();
+    if (std::optional<unsigned> Win =
+            FI->getVortexGroupWindow(VRM->getOriginal(VirtReg))) {
+      SmallVector<MCPhysReg, 32> InWindow;
+      for (MCPhysReg Reg : Order)
+        if (getEncodingValue(Reg) / 32 == *Win && !is_contained(Hints, Reg) &&
+            !isUnusedCalleeSaved(Reg, MF, Matrix))
+          InWindow.push_back(Reg);
+      // Fewest register-file bank conflicts first, as addVortexBankHints
+      // ranks the rest of the order.
+      if (Subtarget.hasVendorXVortex()) {
+        SmallVector<unsigned, 8> BankCost =
+            getVortexBankCosts(VirtReg, MF, VRM);
+        if (!BankCost.empty())
+          llvm::stable_sort(InWindow, [&](MCPhysReg A, MCPhysReg B) {
+            return BankCost[getEncodingValue(A) % BankCost.size()] <
+                   BankCost[getEncodingValue(B) % BankCost.size()];
+          });
+      }
+      Hints.append(InWindow.begin(), InWindow.end());
+    }
+  }
 
   // Add any two address hints after any copy hints.
   SmallSet<Register, 4> TwoAddrHints;
@@ -1033,5 +1166,93 @@ bool RISCVRegisterInfo::getRegAllocationHints(
     if (TwoAddrHints.count(OrderReg))
       Hints.push_back(OrderReg);
 
+  if (Subtarget.hasVendorXVortex())
+    addVortexBankHints(VirtReg, Order, Hints, MF, VRM, Matrix);
+
   return BaseImplRetVal;
+}
+
+bool RISCVRegisterInfo::isUnusedCalleeSaved(MCPhysReg Reg,
+                                            const MachineFunction &MF,
+                                            const LiveRegMatrix *Matrix) const {
+  const MCPhysReg *CSRs = MF.getRegInfo().getCalleeSavedRegs();
+  if (!Matrix || !CSRs)
+    return false;
+  for (unsigned I = 0; CSRs[I]; ++I)
+    if (regsOverlap(CSRs[I], Reg))
+      return !Matrix->isPhysRegUsed(Reg);
+  return false;
+}
+
+SmallVector<unsigned, 8> RISCVRegisterInfo::getVortexBankCosts(
+    Register VirtReg, const MachineFunction &MF, const VirtRegMap *VRM) const {
+  unsigned NumBanks = VortexGPRBanks;
+  if (NumBanks < 2)
+    return {};
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
+
+  SmallVector<unsigned, 8> BankCost(NumBanks, 0);
+  SmallPtrSet<const MachineInstr *, 16> Seen;
+  for (const MachineInstr &MI : MRI.reg_nodbg_instructions(VirtReg)) {
+    if (MI.isCopy() || !Seen.insert(&MI).second ||
+        !MI.readsVirtualRegister(VirtReg))
+      continue;
+    const MachineBasicBlock *MBB = MI.getParent();
+    unsigned Weight = vortexBlockWeight(*MBB);
+    for (const MachineOperand &MO : MI.operands()) {
+      if (!MO.isReg() || !MO.isUse() || MO.isImplicit() || MO.isUndef())
+        continue;
+      Register Reg = MO.getReg();
+      if (!Reg || Reg == VirtReg)
+        continue;
+      MCRegister PhysReg = Reg.isPhysical() ? Reg.asMCReg()
+                           : VRM            ? VRM->getPhys(Reg)
+                                            : MCRegister();
+      if (!PhysReg || MRI.isConstantPhysReg(PhysReg))
+        continue;
+      BankCost[getEncodingValue(PhysReg) % NumBanks] += Weight;
+    }
+  }
+  if (*llvm::min_element(BankCost) == *llvm::max_element(BankCost))
+    return {};
+  return BankCost;
+}
+
+// Vortex register-file banks: rank the allocation order by how many source
+// operands, already assigned, VirtReg would share a bank with in the
+// instructions that read it (a block that loops on itself weighs 8x), and hint
+// the order sorted by that cost after the copy and two-address hints. The sort
+// is stable and keeps each 32-register block in its place, so among equal
+// costs the order is unchanged and a value never moves to another register
+// window to avoid a conflict. A callee-saved register nothing uses yet is left
+// out, so the ranking adds no save and restore.
+void RISCVRegisterInfo::addVortexBankHints(
+    Register VirtReg, ArrayRef<MCPhysReg> Order,
+    SmallVectorImpl<MCPhysReg> &Hints, const MachineFunction &MF,
+    const VirtRegMap *VRM, const LiveRegMatrix *Matrix) const {
+  if (Order.empty())
+    return;
+  SmallVector<unsigned, 8> BankCost = getVortexBankCosts(VirtReg, MF, VRM);
+  if (BankCost.empty())
+    return;
+  unsigned NumBanks = BankCost.size();
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
+
+  // Each 32-register block keeps its place in the order.
+  SmallDenseMap<unsigned, unsigned, 8> BlockRank;
+  for (MCPhysReg Reg : Order)
+    BlockRank.try_emplace(getEncodingValue(Reg) / 32, BlockRank.size());
+  auto Key = [&](MCPhysReg Reg) {
+    unsigned Enc = getEncodingValue(Reg);
+    return std::make_pair(BlockRank.lookup(Enc / 32), BankCost[Enc % NumBanks]);
+  };
+  SmallVector<MCPhysReg, 32> Ranked;
+  for (MCPhysReg Reg : Order)
+    if (!is_contained(Hints, Reg) && !MRI.isReserved(Reg) &&
+        !isUnusedCalleeSaved(Reg, MF, Matrix))
+      Ranked.push_back(Reg);
+  llvm::stable_sort(Ranked, [&](MCPhysReg A, MCPhysReg B) {
+    return Key(A) < Key(B);
+  });
+  Hints.append(Ranked.begin(), Ranked.end());
 }

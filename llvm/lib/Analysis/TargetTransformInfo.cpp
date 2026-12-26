@@ -446,6 +446,10 @@ bool TargetTransformInfo::isProfitableLSRChainElement(Instruction *I) const {
   return TTIImpl->isProfitableLSRChainElement(I);
 }
 
+bool TargetTransformInfo::isLSRChainVarIncrementRegisterNeutral() const {
+  return TTIImpl->isLSRChainVarIncrementRegisterNeutral();
+}
+
 bool TargetTransformInfo::canMacroFuseCmp() const {
   return TTIImpl->canMacroFuseCmp();
 }
@@ -662,6 +666,10 @@ TargetTransformInfo::enableMemCmpExpansion(bool OptSize, bool IsZeroCmp) const {
 
 bool TargetTransformInfo::enableSelectOptimize() const {
   return TTIImpl->enableSelectOptimize();
+}
+
+bool TargetTransformInfo::shouldAnnotateAllocaSlots() const {
+  return TTIImpl->shouldAnnotateAllocaSlots();
 }
 
 bool TargetTransformInfo::shouldTreatInstructionLikeSelect(

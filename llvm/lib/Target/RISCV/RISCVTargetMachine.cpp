@@ -135,6 +135,12 @@ static cl::opt<bool> EnableRISCVDeadRegisterElimination(
              " them with stores to x0"),
     cl::init(true));
 
+static cl::opt<bool> VortexDefaultTune(
+    "riscv-vortex-default-tune", cl::Hidden,
+    cl::desc("Tune for the Vortex core when the Vortex extensions and "
+             "register windows are on and no CPU or tuning is named"),
+    cl::init(true));
+
 static cl::opt<bool>
     EnableSinkFold("riscv-enable-sink-fold",
                    cl::desc("Enable sinking and folding of instruction copies"),
@@ -154,6 +160,17 @@ static cl::opt<bool> EnablePostMISchedLoadStoreClustering(
     "riscv-postmisched-load-store-clustering", cl::Hidden,
     cl::desc("Enable PostRA load and store clustering in the machine scheduler"),
     cl::init(true));
+
+// Straight-line code computes each address as base + (index + constant) or
+// base + (index + 1) * stride. Instruction selection folds such a constant into
+// the memory access only where its add has one use, so code that shares an
+// index between several accesses keeps one pointer live per access. With
+// register windows each extra live pointer pushes the working set past x31.
+static cl::opt<bool> VortexAddrCleanup(
+    "riscv-vortex-addr-cleanup", cl::Hidden, cl::init(true),
+    cl::desc("Vortex: with register windows, split constant offsets out of "
+             "address computations and strength-reduce straight-line address "
+             "arithmetic before instruction selection"));
 
 static cl::opt<bool>
     EnableVLOptimizer("riscv-enable-vl-optimizer",
@@ -192,9 +209,15 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   }
   initializeRISCVDeadRegisterDefinitionsPass(*PR);
   initializeRISCVMakeCompressibleOptPass(*PR);
+  initializeRISCVVortexRegWindowPass(*PR);
+  initializeRISCVVortexBankReassignPass(*PR);
+  initializeRISCVVortexWindowRecolorPass(*PR);
+  initializeRISCVVortexRegGroupsPass(*PR);
+  initializeRISCVVortexRVCAlignPass(*PR);
   initializeRISCVGatherScatterLoweringPass(*PR);
   initializeRISCVCodeGenPreparePass(*PR);
   initializeRISCVVortexKEntryPass(*PR);
+  initializeRISCVVortexLaunchCountsPass(*PR);
   initializeRISCVVortexWideLoadSplitPass(*PR);
   initializeRISCVPostRAExpandPseudoPass(*PR);
   initializeRISCVMergeBaseOffsetOptPass(*PR);
@@ -233,17 +256,78 @@ static Reloc::Model getEffectiveRelocModel(const Triple &TT,
   return RM.value_or(Reloc::Static);
 }
 
+// Whether CPU and FS make an XVortex subtarget, with the features they imply
+// (+xvortextcu implies +xvortex).
+static bool hasXVortex(const Target &T, const Triple &TT, StringRef CPU,
+                       StringRef FS) {
+  std::unique_ptr<MCSubtargetInfo> STI(
+      T.createMCSubtargetInfo(TT.str(), CPU, FS));
+  return STI && STI->hasFeature(RISCV::FeatureVendorXVortex);
+}
+
+bool RISCVTargetMachine::hasXVortex(StringRef CPU, StringRef FS) const {
+  auto [It, New] = XVortexMap.try_emplace((CPU + "," + FS).str());
+  if (New)
+    It->second = ::hasXVortex(getTarget(), getTargetTriple(), CPU, FS);
+  return It->second;
+}
+
+// Register windows are placed by the compiler, so the linker must not rewrite
+// window code: a relaxed sequence can move gp or ra into a field whose window is
+// nonzero, and deleted instructions break vx_rwin fusion pairs. The features of
+// each function are handled by its subtarget (RISCVSubtarget drops the relax
+// feature there); the TargetMachine's own features drop it too, for what is
+// emitted outside functions.
+static std::string vortexFeatures(bool XVortex, StringRef FS) {
+  if (!XVortex || RISCV::getVortexMaxRegs() <= 32)
+    return FS.str();
+  return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
+}
+
+static cl::opt<bool> VortexIPRA(
+    "riscv-vortex-ipra", cl::Hidden, cl::init(true),
+    cl::desc("With Vortex register windows, allocate registers across calls "
+             "within the module (interprocedural register allocation)"));
+
+// x32 and up are caller-saved, so with windows every value live across a call
+// to a device function is spilled or squeezed into s0-s11, however many
+// registers the callee leaves alone. A callee compiled earlier in the module
+// clobbers only the registers it uses; interprocedural register allocation
+// gives its calls that clobber mask, so the caller keeps such values in the
+// registers above.
+bool RISCVTargetMachine::useIPRA() const {
+  return VortexIPRA && XVortex && RISCV::getVortexMaxRegs() > 32;
+}
+
+// A Vortex kernel with register windows, built without a named CPU or tuning,
+// is tuned for the Vortex core of its XLEN, so the scheduler sees its
+// latencies; generic tuning has no scheduling model. Without windows the
+// in-order model still costs spills on some kernels (sgemmx +31% on SimX),
+// so 32-register code keeps generic tuning unless it names the Vortex core.
+static std::string vortexTuneCPU(const Triple &TT, StringRef TuneCPU,
+                                 bool Named, bool XVortex) {
+  if (Named || !VortexDefaultTune || !XVortex ||
+      RISCV::getVortexMaxRegs() <= 32)
+    return TuneCPU.str();
+  if (!TuneCPU.empty() && TuneCPU != "generic" && TuneCPU != "generic-rv32" &&
+      TuneCPU != "generic-rv64")
+    return TuneCPU.str();
+  return TT.isArch64Bit() ? "vortex-rv64" : "vortex-rv32";
+}
+
 RISCVTargetMachine::RISCVTargetMachine(const Target &T, const Triple &TT,
                                        StringRef CPU, StringRef FS,
                                        const TargetOptions &Options,
                                        std::optional<Reloc::Model> RM,
                                        std::optional<CodeModel::Model> CM,
                                        CodeGenOptLevel OL, bool JIT)
-    : CodeGenTargetMachineImpl(T, computeDataLayout(TT, Options), TT, CPU, FS,
+    : CodeGenTargetMachineImpl(T, computeDataLayout(TT, Options), TT, CPU,
+                               vortexFeatures(::hasXVortex(T, TT, CPU, FS), FS),
                                Options, getEffectiveRelocModel(TT, RM),
                                getEffectiveCodeModel(CM, CodeModel::Small), OL),
       TLOF(std::make_unique<RISCVELFTargetObjectFile>()) {
   initAsmInfo();
+  XVortex = hasXVortex(CPU, FS);
 
   // RISC-V supports the MachineOutliner.
   setMachineOutliner(true);
@@ -270,10 +354,11 @@ RISCVTargetMachine::getSubtargetImpl(const Function &F) const {
 
   std::string CPU =
       CPUAttr.isValid() ? CPUAttr.getValueAsString().str() : TargetCPU;
-  std::string TuneCPU =
-      TuneAttr.isValid() ? TuneAttr.getValueAsString().str() : CPU;
   std::string FS =
       FSAttr.isValid() ? FSAttr.getValueAsString().str() : TargetFS;
+  std::string TuneCPU = vortexTuneCPU(
+      TargetTriple, TuneAttr.isValid() ? TuneAttr.getValueAsString() : CPU,
+      TuneAttr.isValid(), hasXVortex(CPU, FS));
 
   unsigned RVVBitsMin = RVVVectorBitsMinOpt;
   unsigned RVVBitsMax = RVVVectorBitsMaxOpt;
@@ -440,8 +525,13 @@ public:
   ScheduleDAGInstrs *
   createMachineScheduler(MachineSchedContext *C) const override {
     ScheduleDAGMILive *DAG = nullptr;
+    if (RISCV::useVortexWindowSched(C->MF->getSubtarget()))
+      DAG = createVortexWindowSchedLive(C);
+    else if (C->MF->getSubtarget<RISCVSubtarget>().hasVendorXVortex() &&
+             C->MF->getSubtarget().getSchedModel().hasInstrSchedModel())
+      DAG = createVortexSchedLive(C);
     if (EnableMISchedLoadStoreClustering) {
-      DAG = createGenericSchedLive(C);
+      DAG = DAG ? DAG : createGenericSchedLive(C);
       DAG->addMutation(createLoadClusterDAGMutation(
           DAG->TII, DAG->TRI, /*ReorderWhileClustering=*/true));
       DAG->addMutation(createStoreClusterDAGMutation(
@@ -471,6 +561,7 @@ public:
   }
   
   void addIRPasses() override;
+  void addVortexAddressCleanupPasses();
   bool addPreISel() override;
   void addCodeGenPrepare() override;
   bool addInstSelector() override;
@@ -489,6 +580,7 @@ public:
   bool addRegAssignAndRewriteOptimized() override;
   void addPreRegAlloc() override;
   void addPostRegAlloc() override;
+  bool addPreRewrite() override;
   void addFastRegAlloc() override;
 
   std::unique_ptr<CSEConfigBase> getCSEConfig() const override;
@@ -537,10 +629,24 @@ bool RISCVPassConfig::addRegAssignAndRewriteOptimized() {
   return TargetPassConfig::addRegAssignAndRewriteOptimized();
 }
 
+/// Shares the address arithmetic of straight-line code: split constant
+/// offsets out of GEP indices, rewrite (b + c) * s as b * s + c * s, then
+/// remove the common subexpressions this exposes. The passes and their order
+/// are those of AMDGPUPassConfig::addStraightLineScalarOptimizationPasses.
+void RISCVPassConfig::addVortexAddressCleanupPasses() {
+  addPass(createSeparateConstOffsetFromGEPPass());
+  addPass(createStraightLineStrengthReducePass());
+  addPass(createEarlyCSEPass());
+  addPass(createNaryReassociatePass());
+  addPass(createEarlyCSEPass());
+}
+
 void RISCVPassConfig::addIRPasses() {
   addPass(createAtomicExpandLegacyPass());
   addPass(createRISCVZacasABIFixPass());
   addPass(createRISCVVortexKEntryPass());
+  if (getOptLevel() != CodeGenOptLevel::None && RISCV::useVortexLaunchCounts())
+    addPass(createRISCVVortexLaunchCountsPass());
 
   if (getOptLevel() != CodeGenOptLevel::None) {
     // Merge word-aligned float loads and stores into the v2f32/v4f32
@@ -560,6 +666,11 @@ void RISCVPassConfig::addIRPasses() {
     addPass(createRISCVGatherScatterLoweringPass());
     addPass(createInterleavedAccessPass());
     addPass(createRISCVCodeGenPreparePass());
+
+    // Before loop strength reduction, which TargetPassConfig adds. The
+    // register count is a global option, like the windows themselves.
+    if (VortexAddrCleanup && RISCV::getVortexMaxRegs() > 32)
+      addVortexAddressCleanupPasses();
   }
 
   TargetPassConfig::addIRPasses();
@@ -704,9 +815,31 @@ void RISCVPassConfig::addPreEmitPass2() {
   if (gVortexBranchDivergenceMode != 0) {
     addPass(createVortexBranchDivergence2Pass(1));
   }
+
+  // Register windows go in last, once every register operand is final; the
+  // inserted vx_rwin can push branches out of range, so relax again.
+  // The check replays the windows after that last relaxation, so an
+  // instruction inserted without its windows fails the build instead of
+  // running with the wrong registers.
+  // In compressed code, the alignment pass then chooses which instructions
+  // keep 32 bits, before that relaxation so that it sees the final sizes.
+  bool Windows = RISCV::getVortexMaxRegs() > 32;
+  if (Windows)
+    addPass(createRISCVVortexRegWindowPass());
+  if (RISCV::mayAlignVortexRVC())
+    addPass(createRISCVVortexRVCAlignPass());
+  // This relaxation runs after TargetPassConfig collected the registers the
+  // function clobbers for interprocedural register allocation; the registers
+  // an indirect jump it inserts may scavenge are reported up front
+  // (RISCVRegisterInfo::getIntraCallClobberedRegs).
+  if (Windows || RISCV::mayAlignVortexRVC())
+    addPass(&BranchRelaxationPassID);
+  if (Windows)
+    addPass(createRISCVVortexRegWindowPass(/*CheckOnly=*/true));
 }
 
 void RISCVPassConfig::addMachineSSAOptimization() {
+  addPass(createRISCVVortexRegGroupsPass());
   addPass(createRISCVVectorPeepholePass());
 
   TargetPassConfig::addMachineSSAOptimization();
@@ -744,6 +877,16 @@ void RISCVPassConfig::addFastRegAlloc() {
   TargetPassConfig::addFastRegAlloc();
 }
 
+bool RISCVPassConfig::addPreRewrite() {
+  if (TM->getOptLevel() == CodeGenOptLevel::None)
+    return false;
+  // Windows first: a window write costs more than a bank conflict, and the
+  // recoloring keeps each value's bank while the bank reassignment keeps its
+  // window.
+  addPass(createRISCVVortexWindowRecolorPass());
+  addPass(createRISCVVortexBankReassignPass());
+  return true;
+}
 
 void RISCVPassConfig::addPostRegAlloc() {
   if (TM->getOptLevel() != CodeGenOptLevel::None &&

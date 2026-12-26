@@ -398,9 +398,9 @@ define void @stack_v4f32(ptr %p) {
 ; VX-NEXT:    .cfi_offset ra, -4
 ; VX-NEXT:    vx_flw.q fa2, 0(a0)
 ; VX-NEXT:    vx_flw.d fa0, 0(a0)
-; VX-NEXT:    addi a0, sp, 12
-; VX-NEXT:    vx_fsw.q fa2, 0(a0)
-; VX-NEXT:    vx_fsw.d fa0, 16(a0)
+; VX-NEXT:    addi a1, sp, 12
+; VX-NEXT:    vx_fsw.q fa2, 0(a1)
+; VX-NEXT:    vx_fsw.d fa0, 16(a1)
 ; VX-NEXT:    addi a0, sp, 8
 ; VX-NEXT:    call use
 ; VX-NEXT:    lw ra, 44(sp) # 4-byte Folded Reload
@@ -453,9 +453,9 @@ define void @copy_v2f32_align2(ptr %p, ptr %q) {
 ; VX-NEXT:    lhu a0, 0(a0)
 ; VX-NEXT:    slli a2, a2, 16
 ; VX-NEXT:    or a2, a2, a3
-; VX-NEXT:    slli a4, a4, 16
+; VX-NEXT:    slli a3, a4, 16
 ; VX-NEXT:    fmv.w.x fa1, a2
-; VX-NEXT:    or a0, a4, a0
+; VX-NEXT:    or a0, a3, a0
 ; VX-NEXT:    fmv.w.x fa0, a0
 ; VX-NEXT:    vx_fsw.d fa0, 0(a1)
 ; VX-NEXT:    ret

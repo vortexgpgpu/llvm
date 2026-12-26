@@ -1,0 +1,78 @@
+# RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -riscv-vortex-align-insts=0 -verify-machineinstrs \
+# RUN:   -start-before=riscv-vortex-reg-window \
+# RUN:   -show-mc-encoding %s -o - | FileCheck %s
+
+# A compressed register field holds 5 bits, and a zero there selects another
+# instruction: `c.mv a0, x0` is `c.jr a0`. The hardware applies the windows to
+# the fields of the expansion, so an instruction that names a window register
+# is compressed only where the expansion is the instruction itself: not `mv`
+# (`addi rd, rs, 0`, which c.mv expands to `add rd, x0, rs`), nor an `add`
+# that compression would commute (`add a2, x53, a2` as `c.add a2, x53`, which
+# expands to `add a2, a2, x53` with a2 in the rs1 field).
+# (The alignment pass, which keeps some compressible instructions at 32 bits,
+# is off here.)
+
+# CHECK-LABEL: comp:
+# CHECK:      mv a0, x32  # encoding: [0x13,0x05,0x00,0x00]
+# CHECK:      mv x32, a1  # encoding: [0x13,0x80,0x05,0x00]
+# CHECK:      add x40, x40, x41  # encoding: [0x26,0x94]
+# CHECK:      add a2, x53, a2  # encoding: [0x33,0x86,0xca,0x00]
+# CHECK:      mv a2, a1  # encoding: [0x2e,0x86]
+
+# A move without window registers runs under the windows around it. Where
+# the rs2 window is not zero it keeps its 32-bit form: c.mv a0, a3 would read
+# x45 there (`add a0, x0, a3` with a3 in the rs2 field).
+
+# CHECK-LABEL: sticky:
+# CHECK:      vx_rwin 0, 0, 1, 0
+# CHECK:      add a5, a1, x55
+# CHECK-NEXT: .option push
+# CHECK-NEXT: .option norvc
+# CHECK-NEXT: mv a0, a3  # encoding: [0x13,0x85,0x06,0x00]
+# CHECK-NEXT: .option pop
+# CHECK-NEXT: .option push
+# CHECK-NEXT: .option norvc
+# CHECK-NEXT: mv t4, a1  # encoding: [0x93,0x8e,0x05,0x00]
+# CHECK-NEXT: .option pop
+# CHECK-NEXT: add a6, a1, x56
+# CHECK:      vx_rwin 0, 0, 0, 0
+# CHECK-NEXT: add t5, a1, a2
+# CHECK-NEXT: mv t6, a3  # encoding: [0xb6,0x8f]
+
+--- |
+  define void @comp() { ret void }
+  define void @sticky() { ret void }
+...
+---
+name: comp
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x11, $x12, $x32, $x40, $x41, $x53
+    $x10 = ADDI $x32, 0
+    $x32 = ADDI $x11, 0
+    $x40 = ADD $x40, $x41
+    $x12 = ADD $x53, $x12
+    $x12 = ADDI $x11, 0
+    PseudoRET implicit $x10, implicit $x12, implicit $x32, implicit $x40
+...
+---
+name: sticky
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x11, $x13, $x53, $x54, $x55, $x56, $x57, $x58
+    $x12 = ADD $x11, $x53
+    $x14 = ADD $x11, $x54
+    $x15 = ADD $x11, $x55
+    $x10 = ADDI $x13, 0
+    $x29 = ADDI $x11, 0
+    $x16 = ADD $x11, $x56
+    $x17 = ADD $x11, $x57
+    $x28 = ADD $x11, $x58
+    $x30 = ADD $x11, $x12
+    $x31 = ADDI $x13, 0
+    PseudoRET implicit $x10, implicit $x12, implicit $x14, implicit $x15, implicit $x16, implicit $x17, implicit $x28, implicit $x29, implicit $x30, implicit $x31
+...

@@ -1,0 +1,19 @@
+# RUN: llvm-mc -disassemble -triple=riscv32 -mattr=+zfinx,+xvortextcu %s \
+# RUN:   2> %t.err | FileCheck %s
+# RUN: FileCheck %s --check-prefix=ERR < %t.err
+# RUN: llvm-mc -disassemble -triple=riscv32 -mattr=+zfinx,+xvortex %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=NOTCU
+
+# A TMEM transfer moves 8, 16 or 32 registers: rs2 = n - 1 is 7, 15 or 31.
+# Without XVortexTCU none of them decodes.
+# CHECK: vx_tmem_ld a6, a0, 8
+0x0b 0x08 0x75 0x0a
+# CHECK-NEXT: vx_tmem_st x32, a1, 32
+0x0b 0x90 0xf5 0x0b
+# ERR: :[[@LINE+1]]:1: warning: invalid instruction encoding
+0x0b 0x08 0x45 0x0a
+# ERR: :[[@LINE+1]]:1: warning: invalid instruction encoding
+0x0b 0x08 0x05 0x0a
+
+# NOTCU-COUNT-4: warning: invalid instruction encoding
+# NOTCU-NOT: vx_tmem

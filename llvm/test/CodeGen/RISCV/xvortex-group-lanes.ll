@@ -232,8 +232,8 @@ define void @insert_v4i32(ptr %p, i32 %s) {
 ; RV64-NEXT:    lw zero, 4(a0)
 ; RV64-NEXT:    lw a2, 0(a0)
 ; RV64-NEXT:    lw a3, 8(a0)
-; RV64-NEXT:    lw a4, 12(a0)
-; RV64-NEXT:    sw a4, 12(a0)
+; RV64-NEXT:    lw a5, 12(a0)
+; RV64-NEXT:    sw a5, 12(a0)
 ; RV64-NEXT:    sw a3, 8(a0)
 ; RV64-NEXT:    sw a1, 4(a0)
 ; RV64-NEXT:    sw a2, 0(a0)
@@ -312,8 +312,8 @@ define void @insert_v2i64(ptr %p, i64 %s) {
 ; RV32-NEXT:    lw zero, 4(a0)
 ; RV32-NEXT:    lw zero, 0(a0)
 ; RV32-NEXT:    lw a3, 12(a0)
-; RV32-NEXT:    lw a4, 8(a0)
-; RV32-NEXT:    sw a4, 8(a0)
+; RV32-NEXT:    lw a5, 8(a0)
+; RV32-NEXT:    sw a5, 8(a0)
 ; RV32-NEXT:    sw a3, 12(a0)
 ; RV32-NEXT:    sw a1, 0(a0)
 ; RV32-NEXT:    sw a2, 4(a0)
@@ -321,11 +321,10 @@ define void @insert_v2i64(ptr %p, i64 %s) {
 ;
 ; RV64-LABEL: insert_v2i64:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    mv a2, a1
-; RV64-NEXT:    ld a1, 8(a0)
+; RV64-NEXT:    ld a3, 8(a0)
 ; RV64-NEXT:    ld zero, 0(a0)
-; RV64-NEXT:    sd a1, 8(a0)
-; RV64-NEXT:    sd a2, 0(a0)
+; RV64-NEXT:    sd a3, 8(a0)
+; RV64-NEXT:    sd a1, 0(a0)
 ; RV64-NEXT:    ret
 ;
 ; NOVX-RV32-LABEL: insert_v2i64:

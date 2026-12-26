@@ -153,6 +153,115 @@ let TargetPrefix = "riscv" in {
   def int_riscv_vx_tfu_cospi : VortexTFUIntrinsic;
   def int_riscv_vx_tfu_tanh  : VortexTFUIntrinsic;
 
+  // Register-group loads and stores. The groups are vectors of XLen lanes
+  // that the backend keeps in register tuples of any register window.
+  //
+  // vx_ldm/vx_stm: a matrix fragment (<4|8 x ixlen>) from or to the row
+  // groups whose lane addresses are the lanes of the address vector (<2|4 x
+  // ixlen>); the immediate is the fragment shape ORed with a byte offset. The
+  // footprint depends on the shape, so they may read or write any memory.
+  def int_riscv_vx_ldm
+      : DefaultAttrsIntrinsic<[llvm_anyvector_ty],
+                              [llvm_anyvector_ty, llvm_i32_ty],
+                              [IntrReadMem, ImmArg<ArgIndex<1>>]>;
+  def int_riscv_vx_stm
+      : DefaultAttrsIntrinsic<[],
+                              [llvm_anyvector_ty, llvm_anyvector_ty,
+                               llvm_i32_ty],
+                              [IntrWriteMem, ImmArg<ArgIndex<2>>]>;
+  // vx_flw.d/.q and vx_fsw.d/.q: 2 or 4 consecutive words at the pointer
+  // (4-byte aligned) to or from a register group.
+  def int_riscv_vx_flw_wide
+      : DefaultAttrsIntrinsic<[llvm_anyvector_ty], [llvm_ptr_ty],
+                              [IntrReadMem, IntrArgMemOnly,
+                               NoCapture<ArgIndex<0>>]>;
+  def int_riscv_vx_fsw_wide
+      : DefaultAttrsIntrinsic<[], [llvm_anyvector_ty, llvm_ptr_ty],
+                              [IntrWriteMem, IntrArgMemOnly,
+                               NoCapture<ArgIndex<1>>]>;
+
+  // The tensor core's warp MMA and its metadata load (XVortexTCU, vx_tensor.h).
+  // A fragment travels as its 32-bit lanes (f32: integer fragments are
+  // bit-cast); the backend groups them into the registers the MMA reads.
+  //
+  // wmma8 / wmma4: D = A * B + C. Results: D's 8 lanes. Operands: C's 8, A's
+  // 8 and B's 8 or 4 lanes, then fmt_d, fmt_s and the flags (bit 0: sparse
+  // A), immediates. It reads the metadata a tcu.ld loaded.
+  class VortexWmmaIntrinsic<int NB>
+      : Intrinsic<!listsplat(llvm_float_ty, 8),
+                  !listconcat(!listsplat(llvm_float_ty, !add(16, NB)),
+                              !listsplat(llvm_i32_ty, 3)),
+                  [IntrReadMem, IntrInaccessibleMemOnly, IntrWillReturn,
+                   IntrConvergent, IntrNoCallback, IntrNoFree,
+                   ImmArg<ArgIndex<!add(16, NB)>>,
+                   ImmArg<ArgIndex<!add(17, NB)>>,
+                   ImmArg<ArgIndex<!add(18, NB)>>]>;
+  def int_riscv_vx_wmma8 : VortexWmmaIntrinsic<8>;
+  def int_riscv_vx_wmma4 : VortexWmmaIntrinsic<4>;
+
+  // tcu.ld(addr, slot, fmt): the sparse (slot 0, 1) or MX (16, 17) metadata
+  // for input format fmt from addr, into the TCU's metadata store.
+  def int_riscv_vx_tcu_ld
+      : Intrinsic<[], [llvm_ptr_ty, llvm_i32_ty, llvm_i32_ty],
+                  [IntrInaccessibleMemOrArgMemOnly, IntrWillReturn,
+                   IntrConvergent, IntrNoCallback, IntrNoFree,
+                   NoCapture<ArgIndex<0>>, ImmArg<ArgIndex<1>>,
+                   ImmArg<ArgIndex<2>>]>;
+
+  // Tensor core (WGMMA, tensor memory). A register group (an accumulator, an
+  // A fragment, a TMEM transfer) is an f32 vector of 4, 8, 16 or 32 lanes.
+
+  // D = A x B + C, asynchronous: C is the accumulator in, the result D; A and
+  // B are shared-memory descriptors (ss) or A is a register fragment (rs).
+  // The last three operands are the input and output format ids and whether
+  // A is 2:4 sparse; the shared memory stays in use until a vx.wg.commit
+  // completes.
+  def int_riscv_vx_wgmma_ss
+      : Intrinsic<[llvm_anyvector_ty],
+                  [LLVMMatchType<0>, llvm_i32_ty, llvm_i32_ty, llvm_i32_ty,
+                   llvm_i32_ty, llvm_i32_ty],
+                  [IntrReadMem, IntrHasSideEffects, ImmArg<ArgIndex<3>>,
+                   ImmArg<ArgIndex<4>>, ImmArg<ArgIndex<5>>]>;
+  def int_riscv_vx_wgmma_rs
+      : Intrinsic<[llvm_anyvector_ty],
+                  [LLVMMatchType<0>, llvm_v4f32_ty, llvm_i32_ty, llvm_i32_ty,
+                   llvm_i32_ty, llvm_i32_ty],
+                  [IntrReadMem, IntrHasSideEffects, ImmArg<ArgIndex<3>>,
+                   ImmArg<ArgIndex<4>>, ImmArg<ArgIndex<5>>]>;
+  // Arrive on a barrier once the warp's MMAs have read their operands
+  // (barrier id, {phase, count}); wait for a barrier (id, phase). The scalar
+  // operands of these and the TMEM and tc.* intrinsics are XLen integers.
+  def int_riscv_vx_wg_commit
+      : Intrinsic<[], [llvm_anyint_ty, LLVMMatchType<0>],
+                  [IntrHasSideEffects]>;
+  def int_riscv_vx_wg_wait
+      : Intrinsic<[], [llvm_anyint_ty, LLVMMatchType<0>],
+                  [IntrHasSideEffects, IntrConvergent]>;
+  // TMEM -> registers and back (address, shape: 0 lane per thread, 1
+  // fragment).
+  def int_riscv_vx_tmem_ld
+      : Intrinsic<[llvm_anyvector_ty], [llvm_i32_ty, llvm_i32_ty],
+                  [IntrReadMem, IntrHasSideEffects, ImmArg<ArgIndex<1>>]>;
+  def int_riscv_vx_tmem_st
+      : Intrinsic<[], [llvm_i32_ty, llvm_anyvector_ty, llvm_i32_ty],
+                  [IntrHasSideEffects, ImmArg<ArgIndex<2>>]>;
+  def int_riscv_vx_tmem_alloc
+      : Intrinsic<[llvm_anyint_ty], [LLVMMatchType<0>], [IntrHasSideEffects]>;
+  def int_riscv_vx_tmem_dealloc
+      : Intrinsic<[], [llvm_anyint_ty, LLVMMatchType<0>],
+                  [IntrHasSideEffects]>;
+  // tc.mma (instruction descriptor, A, B), tc.commit (barrier, count),
+  // tc.cp ({columns, column}, shared-memory offset).
+  def int_riscv_vx_tc_mma
+      : Intrinsic<[], [llvm_anyint_ty, LLVMMatchType<0>, LLVMMatchType<0>],
+                  [IntrHasSideEffects]>;
+  def int_riscv_vx_tc_commit
+      : Intrinsic<[], [llvm_anyint_ty, LLVMMatchType<0>],
+                  [IntrHasSideEffects]>;
+  def int_riscv_vx_tc_cp
+      : Intrinsic<[], [llvm_anyint_ty, LLVMMatchType<0>],
+                  [IntrHasSideEffects]>;
+
 } // TargetPrefix = "riscv"
 
 //===----------------------------------------------------------------------===//

@@ -1,0 +1,74 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s -o - \
+# RUN:   | FileCheck %s
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -start-before=riscv-vortex-reg-window -filetype=obj %s -o %t.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.o \
+# RUN:   | FileCheck %s --check-prefix=OBJ
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -riscv-vortex-rwin-parity=0 -start-before=riscv-vortex-reg-window \
+# RUN:   %s -o - | FileCheck %s --check-prefix=NOPAR
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+c -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -start-before=riscv-vortex-reg-window %s -o - \
+# RUN:   | FileCheck %s --check-prefix=RVC
+
+# A window write fuses with the next instruction only as the first word of an
+# 8-byte fetch pair. With windows on, functions are 8-byte aligned and each
+# write goes where it lands in an even slot: the switch into windows 1 moves
+# one instruction earlier, before the fence (which needs no window), so that
+# it and the switch back to 0 both fuse. Without the parity, both writes are
+# prefixes in odd slots. With compressed instructions no write fuses, the
+# placement is the old one, and functions are 4-byte aligned (see
+# vortex-rvc-align.mir).
+
+# CHECK:         .p2align 3
+# CHECK-NEXT:    .type par,@function
+# CHECK-NEXT:  par:
+# CHECK:         addi a2, a0, 1
+# CHECK-NEXT:    addi a3, a1, 1
+# CHECK-NEXT:    vx_rwin 1, 1, 1, 0
+# CHECK-NEXT:    fence rw, rw
+# CHECK-NEXT:    add x40, x41, x42
+# CHECK-NEXT:    add x43, x40, x41
+# CHECK-NEXT:    vx_rwin 0, 0, 0, 0
+# CHECK-NEXT:    add a0, a2, a3
+# CHECK-NEXT:    ret
+
+# OBJ:      8: vx_rwin 0x1, 0x1, 0x1, 0x0
+# OBJ:     18: vx_rwin 0x0, 0x0, 0x0, 0x0
+
+# NOPAR-LABEL: par:
+# NOPAR:         fence rw, rw
+# NOPAR-NEXT:    vx_rpfx 1, 1, 1, 0
+# NOPAR-NEXT:    add x40, x41, x42
+# NOPAR-NEXT:    vx_rpfx 1, 1, 1, 0
+# NOPAR-NEXT:    add x43, x40, x41
+# NOPAR-NEXT:    add a0, a2, a3
+
+# RVC:         .p2align 2
+# RVC-NEXT:    .type par,@function
+# RVC-NEXT:  par:
+# RVC:         fence rw, rw
+# RVC-NEXT:    vx_rpfx 1, 1, 1, 0
+
+--- |
+  define void @par() { ret void }
+...
+---
+name: par
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x13 = ADDI $x11, 1
+    FENCE 3, 3
+    $x40 = ADD $x41, $x42
+    $x43 = ADD $x40, $x41
+    $x10 = ADD $x12, $x13
+    PseudoRET implicit $x10
+...

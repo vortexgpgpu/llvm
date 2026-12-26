@@ -1,0 +1,45 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak=0 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 -verify-machineinstrs \
+# RUN:   -start-before=riscv-vortex-reg-window -filetype=obj %s -o %t.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.o \
+# RUN:   | FileCheck %s --check-prefix=PARITY
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 -verify-machineinstrs \
+# RUN:   -start-before=riscv-vortex-reg-window -filetype=obj %s -o %t.tb.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.tb.o \
+# RUN:   | FileCheck %s --check-prefix=TIEBREAK
+
+# The add that needs windows 1 is the second instruction, so its prefix would
+# take an odd fetch slot and not fuse. The fetch-parity placement pads with a
+# write of the current windows in slot 0, which fuses and moves the prefix to
+# an even slot: two writes, both fused. With the parity as a tie-breaker, an
+# unfused write costs barely more than a fused one, and the placement keeps
+# the single prefix. (The disassembler prints the fields in window 0: s0, s1
+# and a0 are x40, x41 and x42 under the prefix.)
+
+# PARITY:      0: vx_rwin 0x0, 0x0, 0x0, 0x0
+# PARITY-NEXT: 4: addi a2, a0, 0x1
+# PARITY-NEXT: 8: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# PARITY-NEXT: c: add s0, s1, a0
+
+# TIEBREAK:      0: addi a2, a0, 0x1
+# TIEBREAK-NEXT: 4: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# TIEBREAK-NEXT: 8: add s0, s1, a0
+# TIEBREAK-NOT:  vx_r
+
+--- |
+  define void @pad() { ret void }
+...
+---
+name: pad
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x40 = ADD $x41, $x42
+    $x10 = ADD $x12, $x12
+    PseudoRET implicit $x10
+...

@@ -1,6 +1,6 @@
-// RUN: %clang_cc1 -triple riscv32 -target-feature +xvortextfu -emit-llvm \
+// RUN: %clang_cc1 -triple riscv32 -target-feature +f -target-feature +xvortextfu -emit-llvm \
 // RUN:     %s -o - | FileCheck %s
-// RUN: %clang_cc1 -triple riscv64 -target-feature +xvortextfu -emit-llvm \
+// RUN: %clang_cc1 -triple riscv64 -target-feature +f -target-feature +xvortextfu -emit-llvm \
 // RUN:     %s -o - | FileCheck %s
 
 // Each TFU builtin is a call of its llvm.riscv.vx.tfu.* intrinsic.
