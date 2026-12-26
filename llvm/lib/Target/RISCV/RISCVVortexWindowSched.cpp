@@ -28,6 +28,9 @@
 // scheduling model, keep a region's original order when their schedule
 // exceeds the allocatable registers by more than that order does.
 //
+// Both also see the true latency of the values a single-block loop carries
+// to its next iteration (LoopCarriedExitLatency below).
+//
 //===----------------------------------------------------------------------===//
 
 #include "RISCV.h"
@@ -39,6 +42,7 @@
 #include "llvm/CodeGen/MacroFusion.h"
 #include "llvm/CodeGen/RegisterPressure.h"
 #include "llvm/CodeGen/RegisterClassInfo.h"
+#include "llvm/CodeGen/ScheduleDAGMutation.h"
 #include "llvm/Support/CommandLine.h"
 #include <climits>
 
@@ -54,6 +58,12 @@ static cl::opt<bool> RevertOverPressure(
     "riscv-vortex-sched-revert", cl::Hidden, cl::init(true),
     cl::desc("Vortex: keep a region's original order when its schedule "
              "exceeds the allocatable registers by more than the original"));
+
+static cl::opt<bool> LoopCarriedLatency(
+    "riscv-vortex-sched-loop-carried-latency", cl::Hidden, cl::init(true),
+    cl::desc("Vortex: in a single-block loop, a value carried to the next "
+             "iteration must be ready only when its first reader there "
+             "issues, not when the block ends"));
 
 namespace {
 
@@ -314,12 +324,117 @@ private:
   }
 };
 
+// A value defined in a region and used nowhere in it gets an artificial edge
+// to the region's exit whose latency is the def's latency less one: the value
+// is assumed to be read right after the region ends. In a single-block loop
+// that holds for the loop exit only. On the back edge, which is the path
+// taken, the reader is in the next iteration of the block itself, and on an
+// in-order machine it issues no earlier than its depth into that iteration:
+// an accumulator read by the next iteration's FMA after that iteration's
+// loads has the load latency to become ready. The exit edge charges the
+// def's latency anyway, so a bottom-up zone places latency-insensitive
+// instructions after the def to cover it, and they are no longer there to
+// fill the stall that really occurs, between the loads and the FMA (in HIP
+// sgemm's inner loop, a 24-cycle load latency left uncovered to cover an
+// 8-cycle FMA latency that was already hidden).
+//
+// For the live-out defs of a single-block loop, lower the exit edge's latency
+// by the smallest depth of the instructions that read the carried value at
+// the top of the block, as ScheduleDAGMILive::computeCyclicCriticalPath
+// measures loop-carried slack. The instructions of the block after the
+// region only add to that distance. The latency stays as built when a reader
+// of the carried value is outside the region, when the block reads the new
+// value after the region, or when the def also defines a value that is not
+// loop-carried.
+class LoopCarriedExitLatency : public ScheduleDAGMutation {
+public:
+  void apply(ScheduleDAGInstrs *DAGInstrs) override {
+    auto *DAG = static_cast<ScheduleDAGMILive *>(DAGInstrs);
+    LiveIntervals *LIS = DAG->getLIS();
+    if (!LIS || DAG->SUnits.empty())
+      return;
+    MachineBasicBlock *BB = DAG->SUnits.front().getInstr()->getParent();
+    if (!BB->isSuccessor(BB))
+      return;
+    SlotIndex Start = LIS->getMBBStartIdx(BB), End = LIS->getMBBEndIdx(BB);
+
+    // The exit latency a live-out def needs, or the latency as built.
+    auto Needed = [&](SUnit &SU, unsigned Lat) {
+      unsigned Need = 0;
+      bool Any = false;
+      MachineInstr &MI = *SU.getInstr();
+      for (const MachineOperand &MO : MI.all_defs()) {
+        Register Reg = MO.getReg();
+        if (!Reg.isVirtual() || MO.isDead())
+          continue;
+        if (MO.getSubReg())
+          return Lat;
+        const LiveInterval &LI = LIS->getInterval(Reg);
+        const VNInfo *Out = LI.getVNInfoBefore(End);
+        SlotIndex DefIdx =
+            LIS->getInstructionIndex(MI).getRegSlot(MO.isEarlyClobber());
+        if (!Out || Out->def != DefIdx)
+          return Lat;
+        // The value the next iteration reads: the block's live-in PHI value.
+        const VNInfo *In = LI.getVNInfoAt(Start);
+        if (!In || !In->isPHIDef() || In->def != Start)
+          return Lat;
+        unsigned MinDepth = UINT_MAX;
+        for (MachineInstr &UseMI : DAG->MRI.use_nodbg_instructions(Reg)) {
+          if (UseMI.getParent() != BB)
+            continue;
+          LiveQueryResult LRQ = LI.Query(LIS->getInstructionIndex(UseMI));
+          const SUnit *UseSU = DAG->getSUnit(&UseMI);
+          // A reader of the new value after the region, in this iteration.
+          if (LRQ.valueIn() == Out && !UseSU)
+            return Lat;
+          if (LRQ.valueIn() != In)
+            continue;
+          if (!UseSU)
+            return Lat;
+          MinDepth = std::min(MinDepth, UseSU->getDepth());
+        }
+        if (MinDepth == UINT_MAX)
+          return Lat;
+        Need = std::max(Need, Lat > MinDepth ? Lat - MinDepth : 0);
+        Any = true;
+      }
+      return Any ? Need : Lat;
+    };
+
+    SmallVector<SDep, 8> Lower;
+    for (const SDep &D : DAG->ExitSU.Preds)
+      if (D.isArtificial() && D.getLatency() > 0 && D.getSUnit()->isInstr()) {
+        unsigned Need = Needed(*D.getSUnit(), D.getLatency());
+        if (Need < D.getLatency()) {
+          SDep New = D;
+          New.setLatency(Need);
+          Lower.push_back(New);
+        }
+      }
+    for (SDep &New : Lower) {
+      for (const SDep &D : DAG->ExitSU.Preds)
+        if (D.isArtificial() && D.getSUnit() == New.getSUnit()) {
+          DAG->ExitSU.removePred(D);
+          break;
+        }
+      DAG->ExitSU.addPred(New);
+    }
+  }
+};
+
 } // end anonymous namespace
+
+static void addLoopCarriedLatency(ScheduleDAGMILive *DAG) {
+  if (LoopCarriedLatency)
+    DAG->addMutation(std::make_unique<LoopCarriedExitLatency>());
+}
 
 ScheduleDAGMILive *llvm::createVortexWindowSchedLive(MachineSchedContext *C) {
   ScheduleDAGMILive *DAG = new VortexScheduleDAGMILive(
       C, std::make_unique<VortexWindowSchedStrategy>(C));
   DAG->addMutation(createCopyConstrainDAGMutation(DAG->TII, DAG->TRI));
+  addLoopCarriedLatency(DAG);
   return DAG;
 }
 
@@ -330,5 +445,6 @@ ScheduleDAGMILive *llvm::createVortexSchedLive(MachineSchedContext *C) {
   const auto &MacroFusions = C->MF->getSubtarget().getMacroFusions();
   if (!MacroFusions.empty())
     DAG->addMutation(createMacroFusionDAGMutation(MacroFusions));
+  addLoopCarriedLatency(DAG);
   return DAG;
 }
