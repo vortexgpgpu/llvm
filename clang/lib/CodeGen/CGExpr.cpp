@@ -2224,6 +2224,16 @@ RValue CodeGenFunction::EmitLoadOfAnyValue(LValue LV, AggValueSlot Slot,
 /// EmitLoadOfLValue - Given an expression that represents a value lvalue, this
 /// method emits the address of the lvalue, then loads the result as an rvalue,
 /// returning the rvalue.
+Address CodeGenFunction::EmitBitCastSourceAddress(LValue LV, QualType Ty,
+                                                  SourceLocation Loc) {
+  if (LV.isSimple())
+    return LV.getAddress();
+  RawAddress Tmp = CreateMemTemp(Ty, "bitcast.src");
+  EmitStoreOfScalar(EmitLoadOfLValue(LV, Loc).getScalarVal(), Tmp,
+                    /*Volatile=*/false, Ty);
+  return Tmp;
+}
+
 RValue CodeGenFunction::EmitLoadOfLValue(LValue LV, SourceLocation Loc) {
   if (LV.isObjCWeak()) {
     // load of a __weak object.

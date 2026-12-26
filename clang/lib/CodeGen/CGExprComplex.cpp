@@ -550,8 +550,9 @@ ComplexPairTy ComplexExprEmitter::EmitCast(CastKind CK, Expr *Op,
 
   case CK_LValueToRValueBitCast: {
     LValue SourceLVal = CGF.EmitLValue(Op);
-    Address Addr =
-        SourceLVal.getAddress().withElementType(CGF.ConvertTypeForMem(DestTy));
+    Address Addr = CGF.EmitBitCastSourceAddress(SourceLVal, Op->getType(),
+                                                Op->getExprLoc())
+                       .withElementType(CGF.ConvertTypeForMem(DestTy));
     LValue DestLV = CGF.MakeAddrLValue(Addr, DestTy);
     DestLV.setTBAAInfo(TBAAAccessInfo::getMayAliasInfo());
     return EmitLoadOfLValue(DestLV, Op->getExprLoc());

@@ -4301,6 +4301,11 @@ public:
   /// l-value.
   llvm::Value *EmitLoadOfScalar(LValue lvalue, SourceLocation Loc);
 
+  /// The address of the object representation that __builtin_bit_cast reads
+  /// from \p LV: its own for a simple l-value, a temporary holding its value
+  /// for a vector or matrix element (which has no address of its own).
+  Address EmitBitCastSourceAddress(LValue LV, QualType Ty, SourceLocation Loc);
+
   /// EmitStoreOfScalar - Store a scalar value to an address, taking
   /// care to appropriately convert from the memory representation to
   /// the LLVM value representation.
