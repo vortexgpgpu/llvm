@@ -144,6 +144,14 @@ ArrayRef<int8_t> WindowModel::operandFields(const MachineInstr &MI) {
   return FieldStore.back();
 }
 
+std::optional<unsigned> WindowModel::windowOf(MCRegister Reg) const {
+  unsigned Win = TRI->getEncodingValue(Reg) >> 5;
+  for (MCPhysReg Sub : TRI->subregs(Reg))
+    if (unsigned(TRI->getEncodingValue(Sub) >> 5) != Win)
+      return std::nullopt;
+  return Win;
+}
+
 Req WindowModel::pseudoEstimate(const MachineInstr &MI, RegOfFn RegOf) const {
   Req R;
   auto Win = [&](MCRegister Reg) {
@@ -208,12 +216,12 @@ Req WindowModel::requirement(const MachineInstr &MI, RegOfFn RegOf,
   auto regOf = [&](const MachineOperand &MO) {
     return (MO.isReg() && MO.getReg()) ? RegOf(MO) : MCRegister();
   };
-  auto windowOf = [&](MCRegister Reg) {
+  auto firstWindow = [&](MCRegister Reg) {
     return TRI->getEncodingValue(Reg) >> 5;
   };
   auto namesHigh = [&]() {
     for (const MachineOperand &MO : MI.explicit_operands())
-      if (MCRegister Reg = regOf(MO); Reg && windowOf(Reg))
+      if (MCRegister Reg = regOf(MO); Reg && firstWindow(Reg))
         return true;
     return false;
   };
@@ -294,7 +302,11 @@ Req WindowModel::requirement(const MachineInstr &MI, RegOfFn RegOf,
       MCRegister Reg = regOf(MO);
       if (!Reg)
         continue;
-      Win = windowOf(Reg);
+      std::optional<unsigned> W = windowOf(Reg);
+      if (!W)
+        return unusable(TII->getName(MI.getOpcode()) +
+                        " names a register group that crosses a window");
+      Win = *W;
     }
     int F = Fields[I];
     if (F == -2 || F == -1) {

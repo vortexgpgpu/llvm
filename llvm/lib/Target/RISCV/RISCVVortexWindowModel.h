@@ -202,6 +202,11 @@ public:
   /// Cached per opcode; the array stays valid as long as the model.
   ArrayRef<int8_t> operandFields(const MachineInstr &MI);
 
+  /// The window of Reg, or of every register of a register group (a tuple of
+  /// consecutive registers, which a field names by its first): std::nullopt
+  /// for a group that crosses a window boundary, which no field can name.
+  std::optional<unsigned> windowOf(MCRegister Reg) const;
+
   /// The windows MI needs with its operands in the registers RegOf gives.
   Req requirement(const MachineInstr &MI, RegOfFn RegOf, ReqMode Mode);
   /// The same for the registers the operands name, in final code.
