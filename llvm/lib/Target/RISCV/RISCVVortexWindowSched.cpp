@@ -245,18 +245,22 @@ public:
       ScheduleDAGMILive::schedule();
       return;
     }
+    // The region's instructions, debug instructions included: restoring the
+    // original order puts them back too, so that debug information does not
+    // change which order is kept.
     SmallVector<MachineInstr *, 32> Orig;
+    unsigned NumInstrs = 0;
     for (MachineInstr &MI : make_range(RegionBegin, RegionEnd)) {
-      // Restoring debug instructions would need their own bookkeeping.
-      if (MI.isDebugInstr()) {
-        ScheduleDAGMILive::schedule();
-        return;
-      }
       Orig.push_back(&MI);
+      NumInstrs += !MI.isDebugInstr();
+    }
+    if (NumInstrs < 2) {
+      ScheduleDAGMILive::schedule();
+      return;
     }
     std::vector<unsigned> Before = maxExcess();
     ScheduleDAGMILive::schedule();
-    if (Orig.size() < 2 || !raisesExcess(Before, maxExcess()))
+    if (!raisesExcess(Before, maxExcess()))
       return;
     restore(Orig);
   }
@@ -272,7 +276,10 @@ private:
            /*TrackUntiedDefs=*/false);
     if (LiveRegionEnd != RegionEnd)
       T.recede();
-    while (T.getPos() != RegionBegin)
+    // The tracker stops on instructions only, not on debug instructions.
+    MachineBasicBlock::iterator Top =
+        skipDebugInstructionsForward(RegionBegin, RegionEnd);
+    while (T.getPos() != Top)
       T.recede();
     T.closeRegion();
     std::vector<unsigned> E(P.MaxSetPressure.size(), 0);
@@ -294,7 +301,8 @@ private:
   }
 
   // Move the instructions back into their original order and fix up the
-  // liveness flags, as AMDGPU's schedule reverting does.
+  // liveness flags, as AMDGPU's schedule reverting does. Debug instructions
+  // have no slot index and no liveness: they only move.
   void restore(ArrayRef<MachineInstr *> Orig) {
     // Rebuild the region from its top: each instruction goes right after the
     // one placed before it.
@@ -303,7 +311,12 @@ private:
       if (MI->getIterator() != RegionEnd) {
         BB->remove(MI);
         BB->insert(RegionEnd, MI);
-        LIS->handleMove(*MI, true);
+        if (!MI->isDebugInstr())
+          LIS->handleMove(*MI, true);
+      }
+      if (MI->isDebugInstr()) {
+        RegionEnd = std::next(MI->getIterator());
+        continue;
       }
       RegisterOperands RegOpers;
       RegOpers.collect(*MI, *TRI, MRI, ShouldTrackLaneMasks, false);

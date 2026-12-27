@@ -3,6 +3,10 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -mcpu=vortex-rv32 \
 ; RUN:   -verify-machineinstrs -riscv-vortex-sched-revert=false < %s \
 ; RUN:   | FileCheck %s --check-prefix=KEEP
+; With debug information the same order is kept.
+; RUN: opt -passes=debugify -S < %s -o %t.dbg.ll
+; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -mcpu=vortex-rv32 \
+; RUN:   -verify-machineinstrs < %t.dbg.ll | FileCheck %s --check-prefix=REVERT
 
 ; With the Vortex model the scheduler starts the loads of this unrolled dot
 ; product far ahead of their 24-cycle use, which needs more registers than
