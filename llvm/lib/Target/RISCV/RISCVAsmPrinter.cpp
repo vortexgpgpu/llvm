@@ -23,6 +23,7 @@
 #include "RISCVRegisterInfo.h"
 #include "TargetInfo/RISCVTargetInfo.h"
 #include "llvm/ADT/APInt.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/CodeGen/AsmPrinter.h"
@@ -61,6 +62,11 @@ class RISCVAsmPrinter : public AsmPrinter {
   // The instruction being emitted keeps its 32-bit encoding (see
   // RISCVMachineFunctionInfo::isKeptUncompressed).
   bool KeepUncompressed = false;
+  // Register-window code: the thread-local symbols whose TP-relative accesses
+  // the linker may relax (see findRelaxableTPRel).
+  SmallPtrSet<const GlobalValue *, 4> RelaxableTPRel;
+  void findRelaxableTPRel(const MachineFunction &MF);
+  bool isRelaxableTPRel(const MachineInstr &MI) const;
 
 public:
   explicit RISCVAsmPrinter(TargetMachine &TM,
@@ -333,9 +339,12 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
       KeepUncompressed,
       MI->getMF()->getInfo<RISCVMachineFunctionInfo>()->isKeptUncompressed(
           *MI));
+  unsigned InstFlags =
+      isRelaxableTPRel(*MI) ? RISCV::VortexWindowRelaxChecked : 0;
 
   // Do any auto-generated pseudo lowerings.
   if (MCInst OutInst; lowerPseudoInstExpansion(MI, OutInst)) {
+    OutInst.setFlags(InstFlags);
     EmitToStreamer(*OutStreamer, OutInst);
     return;
   }
@@ -372,8 +381,94 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
   }
 
   MCInst OutInst;
-  if (!lowerToMCInst(MI, OutInst))
+  if (!lowerToMCInst(MI, OutInst)) {
+    OutInst.setFlags(InstFlags);
     EmitToStreamer(*OutStreamer, OutInst);
+  }
+}
+
+// The linker relaxes a TP-relative access (lui %tprel_hi, add %tprel_add, a
+// load, store or addi with %tprel_lo) by deleting the lui and the add and
+// writing tp into the base field of the %tprel_lo instruction; the object
+// streamer keeps that from register-window code, where it is not safe in
+// general (RISCVELFStreamer::windowRelaxSTI). With the whole function at hand
+// the accesses to one symbol may be relaxed when, at each of them:
+//  - the lui or add the linker deletes is not the instruction a vx_rpfx just
+//    before it names (the prefix would pass to the next instruction);
+//  - the base register of the %tprel_lo instruction is one of x0..x31: the
+//    base field then runs in window 0, where the tp written into it is x4.
+// The linker decides each part from the symbol and its addend, which code
+// generation gives all parts of an access alike, so a symbol's accesses are
+// relaxed together or not at all. They must all be in this function: a lui
+// and add outlined into another function (the machine outliner) without
+// their %tprel_lo, or a %tprel_lo without them, keeps the symbol unrelaxed.
+// A function with inline asm, or with a TP-relative operand other than a
+// global, keeps all of them. Deleting the lui and the add (8 bytes) keeps
+// the fetch parity after the access; a window write between them moves to
+// the other slot (fetch slots only).
+void RISCVAsmPrinter::findRelaxableTPRel(const MachineFunction &MF) {
+  RelaxableTPRel.clear();
+  if (!STI->hasFeature(RISCV::FeatureRelax) || !STI->hasVendorXVortex() ||
+      RISCV::getVortexMaxRegs(*STI) <= 32)
+    return;
+  const RISCVRegisterInfo *TRI = STI->getRegisterInfo();
+  // Per symbol: whether every access is safe, and the parts seen (bit 0 a
+  // %tprel_hi, bit 1 a %tprel_add, bit 2 a %tprel_lo).
+  DenseMap<const GlobalValue *, std::pair<bool, unsigned>> Seen;
+  // The last instruction that emits bytes before MI. Every MachineInstr but
+  // the meta instructions emits at least one instruction word, so a vx_rpfx
+  // here names MI.
+  const MachineInstr *Prev = nullptr;
+  for (const MachineBasicBlock &MBB : MF) {
+    for (const MachineInstr &MI : MBB) {
+      if (MI.isInlineAsm())
+        return;
+      if (MI.isMetaInstruction())
+        continue;
+      for (unsigned I = 0, E = MI.getNumOperands(); I != E; ++I) {
+        const MachineOperand &MO = MI.getOperand(I);
+        unsigned Flag = MO.getTargetFlags() & RISCVII::MO_DIRECT_FLAG_MASK;
+        if (MO.isReg() || (Flag != RISCVII::MO_TPREL_HI &&
+                           Flag != RISCVII::MO_TPREL_ADD &&
+                           Flag != RISCVII::MO_TPREL_LO))
+          continue;
+        if (!MO.isGlobal())
+          return;
+        bool Ok;
+        unsigned Part;
+        if (Flag == RISCVII::MO_TPREL_LO) {
+          const MachineOperand &Base = MI.getOperand(1);
+          Ok = I == 2 && Base.isReg() && Base.getReg().isPhysical() &&
+               TRI->getEncodingValue(Base.getReg()) < 32;
+          Part = 4;
+        } else {
+          Ok = !Prev || Prev->getOpcode() != RISCV::VX_RPFX;
+          Part = Flag == RISCVII::MO_TPREL_HI ? 1 : 2;
+        }
+        auto &[AllOk, Parts] =
+            Seen.try_emplace(MO.getGlobal(), true, 0).first->second;
+        AllOk &= Ok;
+        Parts |= Part;
+      }
+      Prev = &MI;
+    }
+  }
+  for (const auto &[GV, State] : Seen)
+    if (State.first && State.second == 7)
+      RelaxableTPRel.insert(GV);
+}
+
+bool RISCVAsmPrinter::isRelaxableTPRel(const MachineInstr &MI) const {
+  if (RelaxableTPRel.empty())
+    return false;
+  for (const MachineOperand &MO : MI.operands()) {
+    unsigned Flag = MO.getTargetFlags() & RISCVII::MO_DIRECT_FLAG_MASK;
+    if (MO.isGlobal() &&
+        (Flag == RISCVII::MO_TPREL_HI || Flag == RISCVII::MO_TPREL_ADD ||
+         Flag == RISCVII::MO_TPREL_LO))
+      return RelaxableTPRel.contains(MO.getGlobal());
+  }
+  return false;
 }
 
 bool RISCVAsmPrinter::PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
@@ -539,6 +634,7 @@ bool RISCVAsmPrinter::runOnMachineFunction(MachineFunction &MF) {
 
   bool EmittedOptionArch = emitDirectiveOptionArch();
 
+  findRelaxableTPRel(MF);
   SetupMachineFunction(MF);
   emitFunctionBody();
 

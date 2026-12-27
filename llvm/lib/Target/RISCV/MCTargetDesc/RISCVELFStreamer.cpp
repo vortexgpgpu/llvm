@@ -212,14 +212,16 @@ static bool hasNonCallRelaxation(const MCInst &Inst) {
 }
 
 // Code built for register windows (-riscv-vortex-max-regs or .vortex_max_regs
-// above 32) lets the linker relax its calls only. A call runs with the windows
-// at 0, and the window placement counts it as the jal it becomes. The other
-// relaxations rewrite a register field to gp or tp (the lo12 of a hi/lo or
-// TP-relative pair) or delete an instruction (its hi20, the tprel add): the
-// field may be under a nonzero window, and the deleted instruction may be the
-// one a vx_rpfx names, whose windows would pass to the next one. Such an
-// instruction is emitted without the relax feature, so it carries no
-// R_RISCV_RELAX and the linker leaves it as it is.
+// above 32) lets the linker relax its calls, and the instructions code
+// generation checked (RISCV::VortexWindowRelaxChecked), only. A call runs with
+// the windows at 0, and the window placement counts it as the jal it becomes.
+// The other relaxations rewrite a register field to gp or tp (the lo12 of a
+// hi/lo or TP-relative pair) or delete an instruction (its hi20, the tprel
+// add): the field may be under a nonzero window, and the deleted instruction
+// may be the one a vx_rpfx names, whose windows would pass to the next one.
+// Assembly does not show which, so such an instruction is emitted without the
+// relax feature: it carries no R_RISCV_RELAX and the linker leaves it as it
+// is.
 const MCSubtargetInfo &
 RISCVELFStreamer::windowRelaxSTI(const MCInst &Inst,
                                  const MCSubtargetInfo &STI) {
@@ -238,7 +240,8 @@ RISCVELFStreamer::windowRelaxSTI(const MCInst &Inst,
   // is relaxed.
   bool RVC = STI.hasFeature(RISCV::FeatureStdExtC) ||
              STI.hasFeature(RISCV::FeatureStdExtZca);
-  if (!RVC && !hasNonCallRelaxation(Inst))
+  if (!RVC && ((Inst.getFlags() & RISCV::VortexWindowRelaxChecked) ||
+               !hasNonCallRelaxation(Inst)))
     return STI;
   std::unique_ptr<MCSubtargetInfo> &NoRelax = NoRelaxSTI[&STI];
   if (!NoRelax) {
