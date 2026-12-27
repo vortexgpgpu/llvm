@@ -255,9 +255,11 @@ public:
   /// The plan from the forward tables DP of runBlockDP over Reqs: the
   /// cheapest that ends in state Target, or in another state where that is
   /// cheaper than a write into Target at the end; with ForceExit, in Target.
+  /// With ExitParity, the plan leaves the next slot at that parity, and its
+  /// Cost is Inf when no plan does.
   Plan planFromDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
-                  const BlockDP &DP, unsigned Target,
-                  bool ForceExit = false) const;
+                  const BlockDP &DP, unsigned Target, bool ForceExit = false,
+                  std::optional<unsigned> ExitParity = std::nullopt) const;
   /// Exact placement of one block from state Entry, preferring to end in
   /// Target (or forced to, with ForceExit): planFromDP of runBlockDP.
   Plan planBlock(ArrayRef<std::pair<MachineInstr *, Req>> Reqs, unsigned Entry,

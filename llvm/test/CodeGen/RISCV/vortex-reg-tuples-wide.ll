@@ -44,7 +44,8 @@ define void @copy2(ptr %p, ptr %q) {
 ; Window 0 has one caller-saved aligned quad free here (t3..t6); the second
 ; group goes to the first quad above x31. The recoloring gives the window-1
 ; group to the first load and the first FMA operand: a one-shot prefix for
-; the load, then one window switch for the FMAs.
+; the load, then one window switch for the FMAs (commuted, so that the
+; switch lands where it fuses).
 define void @dot4(ptr %a, ptr %b, ptr %out, i32 %n) {
 ; OFF-LABEL: dot4:
 ; OFF-COUNT-8: lw
@@ -54,11 +55,12 @@ define void @dot4(ptr %a, ptr %b, ptr %out, i32 %n) {
 ; ON:         vx_rpfx 1, 0, 0, 0
 ; ON-NEXT:    vx_flw.q x32, 0(a0)
 ; ON-NEXT:    vx_flw.q t3, 0(a1)
-; ON:         fmadd.s a7, x32, t3, a7
-; ON-NEXT:    vx_rwin 0, 1, 0, 0
-; ON-NEXT:    fmadd.s a7, x33, t4, a7
-; ON-NEXT:    fmadd.s a7, x34, t5, a7
-; ON-NEXT:    fmadd.s a7, x35, t6, a7
+; ON:         vx_rwin 0, 0, 1, 0
+; ON-NEXT:    addi a0, a0, 16
+; ON-NEXT:    fmadd.s a7, t3, x32, a7
+; ON-NEXT:    fmadd.s a7, t4, x33, a7
+; ON-NEXT:    fmadd.s a7, t5, x34, a7
+; ON-NEXT:    fmadd.s a7, t6, x35, a7
 entry:
   br label %loop
 loop:
