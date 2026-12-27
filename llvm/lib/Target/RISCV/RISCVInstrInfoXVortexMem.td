@@ -221,15 +221,20 @@ class VXStmGroup<RegisterClass FragRC, RegisterClass AddrRC>
       Sched<[WriteSTW, ReadStoreData, ReadMemBase]>;
 
 let Predicates = [HasVendorXVortex, IsRV32] in {
-// VX_LDM<NR>_J<J>: NR fragment registers, J address registers.
+// VX_LDM<NR>_J<J>: NR fragment registers, J address registers. The hardware
+// adds each register's offset to the field (VX_uop_packld, SimX frag_reg),
+// so a fragment may start at any base whose run stays in its window: an
+// 8-register fragment takes any even base (GPRG8A2), which holds every TCU
+// fragment class (an A at 2 mod 4, a C/D at 0 mod 4 above x31), so the
+// allocator can load and store a fragment where the MMA reads it.
 def VX_LDM4_J2 : VXLdmGroup<GPRG4, GPRG2>;
 def VX_LDM4_J4 : VXLdmGroup<GPRG4, GPRG4>;
-def VX_LDM8_J2 : VXLdmGroup<GPRG8, GPRG2>;
-def VX_LDM8_J4 : VXLdmGroup<GPRG8, GPRG4>;
+def VX_LDM8_J2 : VXLdmGroup<GPRG8A2, GPRG2>;
+def VX_LDM8_J4 : VXLdmGroup<GPRG8A2, GPRG4>;
 def VX_STM4_J2 : VXStmGroup<GPRG4, GPRG2>;
 def VX_STM4_J4 : VXStmGroup<GPRG4, GPRG4>;
-def VX_STM8_J2 : VXStmGroup<GPRG8, GPRG2>;
-def VX_STM8_J4 : VXStmGroup<GPRG8, GPRG4>;
+def VX_STM8_J2 : VXStmGroup<GPRG8A2, GPRG2>;
+def VX_STM8_J4 : VXStmGroup<GPRG8A2, GPRG4>;
 
 multiclass VXLdmStmPat<ValueType FragVT, RegisterClass FragRC,
                        ValueType AddrVT, RegisterClass AddrRC,
@@ -242,6 +247,6 @@ multiclass VXLdmStmPat<ValueType FragVT, RegisterClass FragRC,
 }
 defm : VXLdmStmPat<v4i32, GPRG4, v2i32, GPRG2, VX_LDM4_J2, VX_STM4_J2>;
 defm : VXLdmStmPat<v4i32, GPRG4, v4i32, GPRG4, VX_LDM4_J4, VX_STM4_J4>;
-defm : VXLdmStmPat<v8i32, GPRG8, v2i32, GPRG2, VX_LDM8_J2, VX_STM8_J2>;
-defm : VXLdmStmPat<v8i32, GPRG8, v4i32, GPRG4, VX_LDM8_J4, VX_STM8_J4>;
+defm : VXLdmStmPat<v8i32, GPRG8A2, v2i32, GPRG2, VX_LDM8_J2, VX_STM8_J2>;
+defm : VXLdmStmPat<v8i32, GPRG8A2, v4i32, GPRG4, VX_LDM8_J4, VX_STM8_J4>;
 } // Predicates = [HasVendorXVortex, IsRV32]
