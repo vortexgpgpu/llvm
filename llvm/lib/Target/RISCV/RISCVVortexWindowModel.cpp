@@ -20,6 +20,7 @@
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Target/TargetMachine.h"
+#include <array>
 
 using namespace llvm;
 using namespace llvm::RISCVVortexWindows;
@@ -447,6 +448,27 @@ unsigned WindowModel::sizeOf(const MachineInstr &MI, SizeOfFn SizeOf) const {
   return SizeOf ? SizeOf(MI) : TII->getInstSizeInBytes(MI);
 }
 
+// With linker relaxation the linker turns a direct call (auipc + jalr) into a
+// jal: a kernel image is far inside a jal's reach. The call then takes one
+// fetch slot, and the slots after it are counted from the linked code. The
+// count is what the linker does when it relaxes (window objects are linked
+// with relaxation, the default): linked with --no-relax, or calling a target
+// beyond a jal's reach, the code after a call keeps eight bytes per call and
+// its writes may land in the other slot. That costs fetch slots, never
+// correctness. A PseudoJump stays two slots: branch relaxation emits it only
+// for a target beyond a jal's reach, which the linker cannot shrink either.
+unsigned WindowModel::slotSize(const MachineInstr &MI, SizeOfFn SizeOf) const {
+  if (STI->hasFeature(RISCV::FeatureRelax)) {
+    switch (MI.getOpcode()) {
+    case RISCV::PseudoCALL:
+    case RISCV::PseudoCALLReg:
+    case RISCV::PseudoTAIL:
+      return 4;
+    }
+  }
+  return sizeOf(MI, SizeOf);
+}
+
 // Cost[s] is the cheapest set of vx_rwin and vx_rpfx that reaches the current
 // instruction in state s with every earlier requirement met. Without a slot
 // model every write costs 1. With one, the state also holds the parity of the
@@ -479,7 +501,7 @@ BlockDP WindowModel::runBlockDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
     const MachineInstr &MI = *Reqs[I].first;
     const Req &R = Reqs[I].second;
     if (Par)
-      DP.Sz[I] = (sizeOf(MI, SizeOf) / 4) & 1;
+      DP.Sz[I] = (slotSize(MI, SizeOf) / 4) & 1;
     unsigned Best[2] = {0, 0};
     for (unsigned P = 0; P < NP; ++P) {
       for (unsigned S = 1; S <= NS; ++S)
@@ -531,8 +553,8 @@ BlockDP WindowModel::runBlockDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
 }
 
 Plan WindowModel::planFromDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
-                             const BlockDP &DP, unsigned Target,
-                             bool ForceExit) const {
+                             const BlockDP &DP, unsigned Target, bool ForceExit,
+                             std::optional<unsigned> ExitParity) const {
   const unsigned N = Reqs.size();
   const bool Par = DP.Par.has_value();
   const unsigned NP = DP.numParities();
@@ -547,6 +569,8 @@ Plan WindowModel::planFromDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
   unsigned Exit = 0, ExitPar = 0;
   uint32_t ExitCost = Inf;
   for (unsigned Q = 0; Q < NP; ++Q) {
+    if (ExitParity && Q != *ExitParity)
+      continue;
     for (unsigned S = 0; S <= NS; ++S) {
       if (DP.Cost[At(S, Q)] >= Inf || (ForceExit && S != Target))
         continue;
@@ -558,6 +582,10 @@ Plan WindowModel::planFromDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
         ExitPar = Q;
       }
     }
+  }
+  if (ExitParity && ExitCost >= Inf) {
+    P.Cost = P.CostToTarget = Inf;
+    return P;
   }
   assert(ExitCost < Inf && "no feasible window placement");
   P.Exit = Exit;
@@ -771,12 +799,18 @@ void WindowModel::planParity(
     AloneCostFn AloneOf) const {
   auto &Plans = FP.Plans;
   // Bytes of each block: its instructions, the prologue in the entry block.
-  DenseMap<const MachineBasicBlock *, unsigned> Size, Grow;
+  // Size is the code the branch relaxation sees; Slots, the instructions'
+  // bytes in the linked code, which set the fetch parity (slotSize).
+  DenseMap<const MachineBasicBlock *, unsigned> Size, Slots, Grow;
   for (const MachineBasicBlock &MBB : MF) {
     unsigned B = (&MBB == &MF.front()) ? 4 * PrologueWords : 0;
-    for (const MachineInstr &MI : MBB)
+    unsigned L = 0;
+    for (const MachineInstr &MI : MBB) {
       B += sizeOf(MI, SizeOf);
+      L += slotSize(MI, SizeOf);
+    }
     Size[&MBB] = B;
+    Slots[&MBB] = L;
   }
   auto Ops = [&](const MachineBasicBlock &MBB) -> unsigned {
     auto It = Plans.find(&MBB);
@@ -808,27 +842,93 @@ void WindowModel::planParity(
     }
     return Grew;
   };
-  // Replans every block in layout order from the parity of its first slot.
+  // Replans every block in layout order. A block's writes set the parity of
+  // the slots after it, up to the next 8-aligned block: each block is planned
+  // from either entry parity for either parity of its write count, and the
+  // cheapest chain over the layout is kept. So a block entered at an odd slot
+  // (a loop header whose first instruction needs a write) can get its write
+  // fused by one more write earlier in the chain, where that is cheaper than
+  // the write left alone. The chain sums the blocks' own costs, which the
+  // plans already weigh by block frequency (a write alone in a hot block
+  // costs more, -riscv-vortex-rwin-parity-hot-freq), not the costs times the
+  // frequency: with -riscv-vortex-rwin-parity-tiebreak=false a write in a hot
+  // block may trade for one in a cold block. Each block is planned twice, once
+  // per entry parity, so this pass takes about twice the planning steps of a
+  // per-block replan.
   auto Replan = [&]() {
-    unsigned Slot = 0; // parity of the next 4-byte slot from the start
-    for (const MachineBasicBlock &MBB : MF) {
-      if (MBB.getAlignment() >= Align(8))
-        Slot = 0;
-      if (&MBB == &MF.front())
-        Slot ^= PrologueWords & 1;
-      FP.Slot[&MBB] = Slot;
+    SmallVector<const MachineBasicBlock *, 32> Order;
+    for (const MachineBasicBlock &MBB : MF)
+      Order.push_back(&MBB);
+    const unsigned N = Order.size();
+    constexpr uint64_t NoChain = ~uint64_t(0);
+    // Reach[i][e]: the cheapest chain entering block i at parity e, and
+    // Back[i][e] the entry parity and write-count parity of block i - 1 on it.
+    // Choice[i][e][d]: block i's plan from parity e with d mod 2 writes.
+    std::vector<std::array<uint64_t, 2>> Reach(N + 1, {NoChain, NoChain});
+    std::vector<std::array<std::pair<int8_t, int8_t>, 2>> Back(
+        N + 1, {std::make_pair(-1, -1), std::make_pair(-1, -1)});
+    std::vector<std::array<std::array<Plan, 2>, 2>> Choice(N);
+    Reach[0][0] = 0;
+    for (unsigned I = 0; I < N; ++I) {
+      const MachineBasicBlock &MBB = *Order[I];
+      // An 8-aligned block (the function's first) starts at slot 0, after the
+      // prologue's words in the entry block.
+      if (I == 0 || MBB.getAlignment() >= Align(8)) {
+        unsigned A = Reach[I][1] < Reach[I][0];
+        unsigned F = (I == 0) ? (PrologueWords & 1) : 0;
+        uint64_t C = Reach[I][A];
+        auto B = Back[I][A];
+        Reach[I] = {NoChain, NoChain};
+        Back[I] = {std::make_pair(-1, -1), std::make_pair(-1, -1)};
+        Reach[I][F] = C;
+        Back[I][F] = B;
+      }
+      const unsigned Size = ((Slots[&MBB] + Grow.lookup(&MBB)) / 4) & 1;
       auto It = Plans.find(&MBB);
-      if (It != Plans.end()) {
+      for (unsigned E = 0; E < 2; ++E) {
+        if (Reach[I][E] == NoChain)
+          continue;
+        auto Relax1 = [&](unsigned D, uint64_t C) {
+          unsigned Next = E ^ D ^ Size;
+          if (C < Reach[I + 1][Next]) {
+            Reach[I + 1][Next] = C;
+            Back[I + 1][Next] = {int8_t(E), int8_t(D)};
+          }
+        };
+        if (It == Plans.end()) {
+          Relax1(0, Reach[I][E]);
+          continue;
+        }
         unsigned X = FP.Exit[&MBB];
         const BlockReqs &R = Reqs.find(&MBB)->second;
-        SlotParity SP{Slot, AloneOf ? AloneOf(MBB) : aloneCost()};
-        It->second = planBlock(R, FP.Entry[&MBB], X, SP,
-                               /*ForceExit=*/X != NS, SizeOf);
+        SlotParity SP{E, AloneOf ? AloneOf(MBB) : aloneCost()};
+        BlockDP DP = runBlockDP(R, FP.Entry[&MBB], SP, SizeOf);
         FP.Steps += planSteps(R.size(), /*Parity=*/true);
-        Slot ^= Ops(MBB) & 1;
+        unsigned SzPar = 0;
+        for (uint8_t Sz : DP.Sz)
+          SzPar ^= Sz;
+        for (unsigned D = 0; D < 2; ++D) {
+          Plan P = planFromDP(R, DP, X, /*ForceExit=*/X != NS,
+                              /*ExitParity=*/E ^ SzPar ^ D);
+          if (P.Cost >= Inf || (P.numOps() & 1) != D)
+            continue;
+          uint64_t C = Reach[I][E] + P.Cost;
+          Choice[I][E][D] = std::move(P);
+          Relax1(D, C);
+        }
       }
-      unsigned Body = Size[&MBB] - (&MBB == &MF.front() ? 4 * PrologueWords : 0);
-      Slot ^= ((Body + Grow.lookup(&MBB)) / 4) & 1;
+    }
+    unsigned Par = Reach[N][1] < Reach[N][0];
+    assert(Reach[N][Par] != NoChain && "no feasible window placement");
+    for (unsigned I = N; I-- > 0;) {
+      auto [E, D] = Back[I + 1][Par];
+      assert(E >= 0 && "slot parity chain broken");
+      const MachineBasicBlock *MBB = Order[I];
+      FP.Slot[MBB] = E;
+      auto It = Plans.find(MBB);
+      if (It != Plans.end())
+        It->second = std::move(Choice[I][E][D]);
+      Par = E;
     }
   };
   // The relaxation is estimated with the writes of the dataflow's plan, the

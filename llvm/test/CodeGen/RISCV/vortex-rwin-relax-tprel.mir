@@ -1,0 +1,113 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+relax -riscv-vortex-max-regs=64 \
+# RUN:   -start-after=riscv-vortex-reg-window -filetype=obj %s -o - \
+# RUN:   | llvm-readobj -r - | FileCheck %s
+
+# A TP-relative access in window code is relaxed only where the linker's
+# rewrite keeps its meaning: not where its %tprel_lo base is above x31 (high:
+# tp written into a field in window 1 would name x36), nor where a vx_rpfx
+# names the lui it deletes (pfx: the prefix would pass to the add; the add,
+# a pseudo, never takes a prefix: the window check refuses one). A sticky vx_rwin before the lui is no obstacle (low). A symbol's
+# accesses are relaxed together: one unsafe access keeps the safe one too
+# (mixed). A lui and add whose %tprel_lo is not in the function (as the
+# machine outliner may leave them) stay (hiadd).
+
+# CHECK-LABEL: Section ({{.*}}) .rela.text {
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 u 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD u 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I u 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 v 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD v 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I v 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 x 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD x 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I x 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 x 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD x 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I x 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 y 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD y 0x0
+# CHECK-NEXT:  }
+
+--- |
+  @t = thread_local(localexec) global i32 0
+  @u = thread_local(localexec) global i32 0
+  @v = thread_local(localexec) global i32 0
+  @x = thread_local(localexec) global i32 0
+  @y = thread_local(localexec) global i32 0
+  define i32 @high() { ret i32 0 }
+  define i32 @pfx() { ret i32 0 }
+  define i32 @low() { ret i32 0 }
+  define i32 @mixed() { ret i32 0 }
+  define i32 @hiadd() { ret i32 0 }
+...
+---
+name: high
+tracksRegLiveness: true
+body: |
+  bb.0:
+    $x11 = LUI target-flags(riscv-tprel-hi) @t
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @t
+    VX_RWIN 1, 0, 0, 0
+    $x40 = ADDI $x11, 0
+    VX_RWIN 0, 1, 0, 0
+    $x10 = LW $x40, target-flags(riscv-tprel-lo) @t
+    VX_RWIN 0, 0, 0, 0
+    PseudoRET implicit $x10
+...
+---
+name: pfx
+tracksRegLiveness: true
+body: |
+  bb.0:
+    VX_RPFX 0, 0, 0, 0
+    $x11 = LUI target-flags(riscv-tprel-hi) @u
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @u
+    $x10 = LW $x11, target-flags(riscv-tprel-lo) @u
+    PseudoRET implicit $x10
+...
+---
+name: low
+tracksRegLiveness: true
+body: |
+  bb.0:
+    VX_RWIN 1, 0, 0, 0
+    $x40 = ADDI $x0, 1
+    VX_RWIN 0, 0, 0, 0
+    $x11 = LUI target-flags(riscv-tprel-hi) @v
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @v
+    $x10 = LW $x11, target-flags(riscv-tprel-lo) @v
+    PseudoRET implicit $x10
+...
+---
+name: mixed
+tracksRegLiveness: true
+body: |
+  bb.0:
+    $x11 = LUI target-flags(riscv-tprel-hi) @x
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @x
+    $x10 = LW $x11, target-flags(riscv-tprel-lo) @x
+    $x12 = LUI target-flags(riscv-tprel-hi) @x
+    $x12 = PseudoAddTPRel $x12, $x4, target-flags(riscv-tprel-add) @x
+    VX_RWIN 1, 0, 0, 0
+    $x40 = ADDI $x12, 0
+    VX_RWIN 0, 1, 0, 0
+    $x13 = LW $x40, target-flags(riscv-tprel-lo) @x
+    VX_RWIN 0, 0, 0, 0
+    $x10 = ADD $x10, $x13
+    PseudoRET implicit $x10
+...
+---
+name: hiadd
+tracksRegLiveness: true
+body: |
+  bb.0:
+    $x10 = LUI target-flags(riscv-tprel-hi) @y
+    $x10 = PseudoAddTPRel $x10, $x4, target-flags(riscv-tprel-add) @y
+    PseudoRET implicit $x10
+...

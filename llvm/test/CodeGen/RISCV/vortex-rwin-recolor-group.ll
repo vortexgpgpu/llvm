@@ -85,6 +85,7 @@ define void @kernel_main() {
 ;
 ; GROUP-LABEL: kernel_main:
 ; GROUP:       # %bb.0: # %entry
+; GROUP-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUP-NEXT:    lui a7, 785822
 ; GROUP-NEXT:    lui t0, 261003
 ; GROUP-NEXT:    lui t1, 246233
@@ -106,10 +107,9 @@ define void @kernel_main() {
 ; GROUP-NEXT:    addi t4, t4, -528
 ; GROUP-NEXT:  .LBB0_1: # %for.cond30.preheader
 ; GROUP-NEXT:    # =>This Inner Loop Header: Depth=1
-; GROUP-NEXT:    vx_rwin 1, 0, 0, 0
+; GROUP-NEXT:    vx_rwin 1, 0, 1, 0
 ; GROUP-NEXT:    lw x34, 0(zero)
 ; GROUP-NEXT:    lw x39, 32(zero)
-; GROUP-NEXT:    vx_rwin 1, 0, 1, 0
 ; GROUP-NEXT:    fadd.s x38, zero, x34
 ; GROUP-NEXT:    fadd.s x32, zero, x39
 ; GROUP-NEXT:    fmul.s x34, zero, x38

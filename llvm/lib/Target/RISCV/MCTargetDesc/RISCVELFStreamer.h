@@ -11,6 +11,7 @@
 
 #include "RISCVTargetStreamer.h"
 #include "llvm/MC/MCELFStreamer.h"
+#include "llvm/MC/MCSubtargetInfo.h"
 
 namespace llvm {
 
@@ -33,6 +34,11 @@ class RISCVELFStreamer : public MCELFStreamer {
   int VortexMaxWindow = -1;
   unsigned VortexMaxRegs = 32; // .vortex_max_regs
   DenseMap<const MCSection *, SmallString<4>> VortexDataTail;
+  // Each subtarget an instruction came with, without the relax feature.
+  DenseMap<const MCSubtargetInfo *, std::unique_ptr<MCSubtargetInfo>>
+      NoRelaxSTI;
+  const MCSubtargetInfo &windowRelaxSTI(const MCInst &Inst,
+                                        const MCSubtargetInfo &STI);
   bool inExecutableSection() const;
   void noteVortexWindow(unsigned Win);
   void noteVortexInstruction(const MCInst &Inst, const MCSubtargetInfo &STI);

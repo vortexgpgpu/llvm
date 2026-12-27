@@ -1,0 +1,42 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -riscv-vortex-rwin-parity-hot-freq=1 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s \
+# RUN:   -filetype=obj -o %t.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.o | FileCheck %s
+
+# The loop header bb.1 follows one instruction, so it starts in an odd fetch
+# slot and the prefix at its top would not fuse, once per iteration. The
+# fetch parity is planned over the layout: one more write in the entry block,
+# which runs once, moves the header to an even slot where the prefix fuses.
+
+# CHECK-LABEL: <odd>:
+# CHECK-NEXT:    0: vx_rwin 0x0, 0x0, 0x0, 0x0
+# CHECK-NEXT:    4: li a1, 0x0
+# CHECK-NEXT:    8: vx_rpfx 0x1, 0x1, 0x0, 0x0
+# CHECK-NEXT:    c: addi s0, s0, 0x1
+# CHECK-NEXT:   10: addi a1, a1, 0x1
+# CHECK-NEXT:   14: bne a1, a0, 0x8
+
+--- |
+  define void @odd() { ret void }
+...
+---
+name: odd
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $x10, $x40
+    $x11 = ADDI $x0, 0
+
+  bb.1:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x40
+    $x40 = ADDI $x40, 1
+    $x11 = ADDI $x11, 1
+    BNE $x11, $x10, %bb.1
+
+  bb.2:
+    PseudoRET
+...

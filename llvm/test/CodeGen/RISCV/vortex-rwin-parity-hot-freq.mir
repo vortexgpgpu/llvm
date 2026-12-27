@@ -14,10 +14,12 @@
 # Each block needs windows 1 for its second instruction, whose prefix lands in
 # an odd fetch slot. With the parity only as a tie-breaker, no block pads and
 # every prefix goes alone. With -riscv-vortex-rwin-parity-hot-freq=2, the loop
-# of @hot (back edge taken 31 times in 32, about 32 runs per call) still pays a
-# write of the current windows so that its prefix fuses; so does the kernel
-# entry @kern, which every warp of a launch runs; the entry block of @hot,
-# run once per call, keeps the single prefix. An entry count replaces the
+# of @hot (back edge taken 31 times in 32, about 32 runs per call) gets its
+# prefix fused: a write of the current windows in the entry block, which runs
+# once per call, moves the loop by one slot (the slot parity is planned over
+# the layout, not block by block), and fuses the entry's prefix too; the
+# kernel entry @kern, which every warp of a launch runs, pays such a write
+# too. An entry count replaces the
 # runs per call: @callee, with the synthetic count of 32 runs of
 # -riscv-vortex-launch-calls (32768, in 1/1024 runs; a callback or a kernel's
 # callee), pads like the kernel entry; @rarecallee, with 1 run (1024), does
@@ -50,11 +52,11 @@
 # TIEBREAK-NEXT:  5c: vx_rpfx 0x1, 0x1, 0x1, 0x0
 
 # HOT-LABEL: <hot>:
-# HOT-NEXT:  0: addi a2, a0, 0x1
-# HOT-NEXT:  4: vx_rpfx 0x1, 0x1, 0x1, 0x0
-# HOT-NEXT:  8: add s0, s1, a0
-# HOT-NEXT:  c: j
-# HOT-NEXT:  10: vx_rwin 0x0, 0x0, 0x0, 0x0
+# HOT-NEXT:  0: vx_rwin 0x0, 0x0, 0x0, 0x0
+# HOT-NEXT:  4: addi a2, a0, 0x1
+# HOT-NEXT:  8: vx_rpfx 0x1, 0x1, 0x1, 0x0
+# HOT-NEXT:  c: add s0, s1, a0
+# HOT-NEXT:  10: j
 # HOT-NEXT:  14: addi a2, a2, 0x1
 # HOT-NEXT:  18: vx_rpfx 0x1, 0x1, 0x1, 0x0
 # HOT-NEXT:  1c: add s0, s1, a0

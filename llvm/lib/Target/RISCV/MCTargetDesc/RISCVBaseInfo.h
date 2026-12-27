@@ -558,6 +558,10 @@ unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
 // and funct7 alone, with a 3-bit window in the low bits of each of the rd,
 // rs1, rs2 and funct3 (rs3) fields. None for any other 32-bit instruction.
 std::optional<unsigned> getVortexWindowWrite(uint32_t Insn);
+// MCInst flags. VortexWindowRelaxChecked: code generation checked that the
+// linker may relax this instruction in register-window code (see
+// RISCVAsmPrinter), so the object streamer keeps its relax feature.
+enum : unsigned { VortexWindowRelaxChecked = 1u << 0 };
 } // namespace RISCV
 
 namespace RISCVRVC {

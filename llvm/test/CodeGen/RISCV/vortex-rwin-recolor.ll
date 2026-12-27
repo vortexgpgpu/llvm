@@ -38,13 +38,13 @@
 define void @kern(ptr noalias %a, ptr noalias readonly %w, i32 %n) {
 ; BASE-LABEL: kern:
 ; BASE:       # %bb.0: # %entry
+; BASE-NEXT:    vx_rwin 0, 0, 0, 0
 ; BASE-NEXT:    sgtz a4, a2
 ; BASE-NEXT:    vx_split_n a3, a4
 ; BASE-NEXT:    beqz a4, .LBB0_4
 ; BASE-NEXT:  # %bb.1: # %for.body.preheader
 ; BASE-NEXT:    addi sp, sp, -16
 ; BASE-NEXT:    .cfi_def_cfa_offset 16
-; BASE-NEXT:    vx_rwin 0, 0, 0, 0
 ; BASE-NEXT:    sw s0, 12(sp) # 4-byte Folded Spill
 ; BASE-NEXT:    sw s1, 8(sp) # 4-byte Folded Spill
 ; BASE-NEXT:    .cfi_offset s0, -4
@@ -62,7 +62,7 @@ define void @kern(ptr noalias %a, ptr noalias readonly %w, i32 %n) {
 ; BASE-NEXT:    lw t6, 40(a1)
 ; BASE-NEXT:    vx_rpfx 1, 0, 0, 0
 ; BASE-NEXT:    lw x32, 44(a1)
-; BASE-NEXT:    vx_rwin 1, 0, 1, 1
+; BASE-NEXT:    vx_rwin 1, 0, 0, 0
 ; BASE-NEXT:    lw x33, 48(a1)
 ; BASE-NEXT:    lw x34, 52(a1)
 ; BASE-NEXT:    lw x35, 56(a1)
@@ -80,15 +80,17 @@ define void @kern(ptr noalias %a, ptr noalias readonly %w, i32 %n) {
 ; BASE-NEXT:    addi a0, a0, 24
 ; BASE-NEXT:    slli x44, a2, 4
 ; BASE-NEXT:    slli x45, a2, 6
-; BASE-NEXT:    vx_rpfx 0, 0, 0, 0
+; BASE-NEXT:    vx_rwin 0, 0, 0, 0
 ; BASE-NEXT:    csrr a2, tmask
 ; BASE-NEXT:    vx_rpfx 1, 1, 1, 0
 ; BASE-NEXT:    sub x44, x45, x44
+; BASE-NEXT:    vx_rwin 1, 0, 1, 1
 ; BASE-NEXT:    add x44, a0, x44
 ; BASE-NEXT:  .LBB0_2: # %for.body
 ; BASE-NEXT:    # =>This Inner Loop Header: Depth=1
-; BASE-NEXT:    vx_rwin 1, 0, 1, 0
+; BASE-NEXT:    vx_rwin 1, 0, 0, 0
 ; BASE-NEXT:    lw x45, -24(a0)
+; BASE-NEXT:    vx_rwin 1, 0, 1, 0
 ; BASE-NEXT:    lw x46, -20(a0)
 ; BASE-NEXT:    lw x47, -16(a0)
 ; BASE-NEXT:    lw x48, -12(a0)
@@ -173,13 +175,13 @@ define void @kern(ptr noalias %a, ptr noalias readonly %w, i32 %n) {
 ;
 ; RECOLOR-LABEL: kern:
 ; RECOLOR:       # %bb.0: # %entry
+; RECOLOR-NEXT:    vx_rwin 0, 0, 0, 0
 ; RECOLOR-NEXT:    sgtz a4, a2
 ; RECOLOR-NEXT:    vx_split_n a3, a4
 ; RECOLOR-NEXT:    beqz a4, .LBB0_4
 ; RECOLOR-NEXT:  # %bb.1: # %for.body.preheader
 ; RECOLOR-NEXT:    addi sp, sp, -16
 ; RECOLOR-NEXT:    .cfi_def_cfa_offset 16
-; RECOLOR-NEXT:    vx_rwin 0, 0, 0, 0
 ; RECOLOR-NEXT:    sw s0, 12(sp) # 4-byte Folded Spill
 ; RECOLOR-NEXT:    sw s1, 8(sp) # 4-byte Folded Spill
 ; RECOLOR-NEXT:    .cfi_offset s0, -4
