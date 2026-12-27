@@ -13,6 +13,7 @@
 #include "RISCVELFStreamer.h"
 #include "RISCVAsmBackend.h"
 #include "RISCVBaseInfo.h"
+#include "RISCVMCExpr.h"
 #include "RISCVMCTargetDesc.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/MC/MCAsmBackend.h"
@@ -142,6 +143,7 @@ void RISCVELFStreamer::reset() {
   LastEMS = EMS_None;
   VortexCode = false;
   VortexMaxWindow = -1;
+  NoRelaxSTI.clear();
   VortexDataTail.clear();
 }
 
@@ -180,7 +182,70 @@ void RISCVELFStreamer::emitInstruction(const MCInst &Inst,
                                        const MCSubtargetInfo &STI) {
   emitInstructionsMappingSymbol();
   noteVortexInstruction(Inst, STI);
-  MCELFStreamer::emitInstruction(Inst, STI);
+  MCELFStreamer::emitInstruction(Inst, windowRelaxSTI(Inst, STI));
+}
+
+// Whether the linker could relax Inst other than as a call: the hi/lo and
+// TP-relative relocations, and the PC-relative ones a linker may turn
+// gp-relative.
+static bool hasNonCallRelaxation(const MCInst &Inst) {
+  for (const MCOperand &MO : Inst) {
+    if (!MO.isExpr())
+      continue;
+    const auto *Expr = dyn_cast<RISCVMCExpr>(MO.getExpr());
+    if (!Expr)
+      continue;
+    switch (Expr->getKind()) {
+    case RISCVMCExpr::VK_RISCV_HI:
+    case RISCVMCExpr::VK_RISCV_LO:
+    case RISCVMCExpr::VK_RISCV_PCREL_HI:
+    case RISCVMCExpr::VK_RISCV_PCREL_LO:
+    case RISCVMCExpr::VK_RISCV_TPREL_HI:
+    case RISCVMCExpr::VK_RISCV_TPREL_LO:
+    case RISCVMCExpr::VK_RISCV_TPREL_ADD:
+      return true;
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
+// Code built for register windows (-riscv-vortex-max-regs or .vortex_max_regs
+// above 32) lets the linker relax its calls only. A call runs with the windows
+// at 0, and the window placement counts it as the jal it becomes. The other
+// relaxations rewrite a register field to gp or tp (the lo12 of a hi/lo or
+// TP-relative pair) or delete an instruction (its hi20, the tprel add): the
+// field may be under a nonzero window, and the deleted instruction may be the
+// one a vx_rpfx names, whose windows would pass to the next one. Such an
+// instruction is emitted without the relax feature, so it carries no
+// R_RISCV_RELAX and the linker leaves it as it is.
+const MCSubtargetInfo &
+RISCVELFStreamer::windowRelaxSTI(const MCInst &Inst,
+                                 const MCSubtargetInfo &STI) {
+  if (!STI.hasFeature(RISCV::FeatureRelax) ||
+      !STI.hasFeature(RISCV::FeatureVendorXVortex) ||
+      std::max(RISCV::getVortexMaxRegs(), VortexMaxRegs) <= 32)
+    return STI;
+  // An instruction emitted without the relax feature still sits in a section
+  // whose calls the linker shrinks, so its fixups must stay relocations: a
+  // %pcrel_hi to a label in the same section resolved here would be off by
+  // the bytes the linker deletes. The relax feature forces relocations per
+  // fragment; the module's features may lack it (llc without -mattr, LTO)
+  // while the function has it, so force them for the whole object.
+  static_cast<RISCVAsmBackend &>(getAssembler().getBackend()).setForceRelocs();
+  // With compressed instructions a call may become a 2-byte c.jal: nothing
+  // is relaxed.
+  bool RVC = STI.hasFeature(RISCV::FeatureStdExtC) ||
+             STI.hasFeature(RISCV::FeatureStdExtZca);
+  if (!RVC && !hasNonCallRelaxation(Inst))
+    return STI;
+  std::unique_ptr<MCSubtargetInfo> &NoRelax = NoRelaxSTI[&STI];
+  if (!NoRelax) {
+    NoRelax = std::make_unique<MCSubtargetInfo>(STI);
+    NoRelax->ToggleFeature(RISCV::FeatureRelax);
+  }
+  return *NoRelax;
 }
 
 void RISCVELFStreamer::emitBytes(StringRef Data) {

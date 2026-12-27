@@ -640,10 +640,18 @@ void RISCVAsmPrinter::emitStartOfAsmFile(Module &M) {
   if (TM.getTargetTriple().isOSBinFormatELF())
     emitAttributes(SubtargetInfo);
 
-  // Window code must not be relaxed by the linker (the TargetMachine drops
-  // the relax feature); keep it off when this assembly is assembled again.
-  if (RISCV::getVortexMaxRegs(SubtargetInfo) > 32)
-    RTS.emitDirectiveOptionNoRelax();
+  // Window code with compressed instructions must not be relaxed by the
+  // linker (the TargetMachine drops the relax feature); keep it off when this
+  // assembly is assembled again. Without them the fetch-parity planner counts
+  // each call as the jal the linker makes of it, so keep relaxation on when
+  // the assembly is assembled again, whatever the assembler's own features;
+  // the object streamer limits it to calls from the .vortex_max_regs below.
+  if (RISCV::getVortexMaxRegs(SubtargetInfo) > 32) {
+    if (SubtargetInfo.hasFeature(RISCV::FeatureRelax))
+      RTS.emitDirectiveOptionRelax();
+    else
+      RTS.emitDirectiveOptionNoRelax();
+  }
   // The registers the code is built for, for .note.vortex when this assembly
   // is assembled again.
   if (RISCV::getVortexMaxRegs() > 32)

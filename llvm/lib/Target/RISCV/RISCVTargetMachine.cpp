@@ -265,6 +265,16 @@ static bool hasXVortex(const Target &T, const Triple &TT, StringRef CPU,
   return STI && STI->hasFeature(RISCV::FeatureVendorXVortex);
 }
 
+// Whether CPU and FS make an XVortex subtarget with compressed instructions.
+static bool hasXVortexRVC(const Target &T, const Triple &TT, StringRef CPU,
+                          StringRef FS) {
+  std::unique_ptr<MCSubtargetInfo> STI(
+      T.createMCSubtargetInfo(TT.str(), CPU, FS));
+  return STI && STI->hasFeature(RISCV::FeatureVendorXVortex) &&
+         (STI->hasFeature(RISCV::FeatureStdExtC) ||
+          STI->hasFeature(RISCV::FeatureStdExtZca));
+}
+
 bool RISCVTargetMachine::hasXVortex(StringRef CPU, StringRef FS) const {
   auto [It, New] = XVortexMap.try_emplace((CPU + "," + FS).str());
   if (New)
@@ -272,14 +282,22 @@ bool RISCVTargetMachine::hasXVortex(StringRef CPU, StringRef FS) const {
   return It->second;
 }
 
-// Register windows are placed by the compiler, so the linker must not rewrite
-// window code: a relaxed sequence can move gp or ra into a field whose window is
-// nonzero, and deleted instructions break vx_rwin fusion pairs. The features of
-// each function are handled by its subtarget (RISCVSubtarget drops the relax
-// feature there); the TargetMachine's own features drop it too, for what is
-// emitted outside functions.
-static std::string vortexFeatures(bool XVortex, StringRef FS) {
-  if (!XVortex || RISCV::getVortexMaxRegs() <= 32)
+// Register windows are placed by the compiler, so the linker may rewrite window
+// code only where that keeps every register and every fetch slot the compiler
+// planned:
+// - A call is relaxed (auipc + jalr to jal): calls run with the windows at 0,
+//   and the window placement counts a call as the jal it becomes.
+// - Nothing else is (the object streamer marks no other relocation
+//   relaxable): the hi/lo, PC-relative and TP-relative forms move gp or tp
+//   into a field whose window may be nonzero, or delete an instruction a
+//   vx_rpfx names.
+// - With compressed instructions nothing is relaxed: a call may become a
+//   2-byte c.jal and misalign the 32-bit instructions after it.
+// The features of each function are handled by its subtarget (RISCVSubtarget
+// drops the relax feature there); the TargetMachine's own features drop it
+// too, for what is emitted outside functions.
+static std::string vortexFeatures(bool XVortexRVC, StringRef FS) {
+  if (!XVortexRVC || RISCV::getVortexMaxRegs() <= 32)
     return FS.str();
   return FS.empty() ? std::string("-relax") : (FS + ",-relax").str();
 }
@@ -322,7 +340,7 @@ RISCVTargetMachine::RISCVTargetMachine(const Target &T, const Triple &TT,
                                        std::optional<CodeModel::Model> CM,
                                        CodeGenOptLevel OL, bool JIT)
     : CodeGenTargetMachineImpl(T, computeDataLayout(TT, Options), TT, CPU,
-                               vortexFeatures(::hasXVortex(T, TT, CPU, FS), FS),
+                               vortexFeatures(hasXVortexRVC(T, TT, CPU, FS), FS),
                                Options, getEffectiveRelocModel(TT, RM),
                                getEffectiveCodeModel(CM, CodeModel::Small), OL),
       TLOF(std::make_unique<RISCVELFTargetObjectFile>()) {

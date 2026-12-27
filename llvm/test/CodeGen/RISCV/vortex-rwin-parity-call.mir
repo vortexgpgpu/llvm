@@ -1,0 +1,48 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+relax -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak=0 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s \
+# RUN:   -filetype=obj -o %t.relax.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.relax.o \
+# RUN:   | FileCheck %s --check-prefix=RELAX
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak=0 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s \
+# RUN:   -filetype=obj -o %t.norelax.o
+# RUN: llvm-objdump -d --mattr=+xvortex --no-show-raw-insn %t.norelax.o \
+# RUN:   | FileCheck %s --check-prefix=NORELAX
+
+# The fetch slots after a call: with relaxation the linker makes the call a
+# jal, one slot, so the prefix after it would land in an odd slot; a window
+# write before the call (in the object, after the 4-byte alignment padding
+# the linker removes) moves it to an even one. Without relaxation the call
+# keeps its two slots and the prefix is in an even slot already.
+
+# RELAX-LABEL: <cp>:
+# RELAX-NEXT:    vx_rwin 0x0, 0x0, 0x0, 0x0
+# RELAX-NEXT:    auipc ra, 0x0
+# RELAX-NEXT:    jalr ra
+# RELAX-NEXT:    vx_rpfx 0x1, 0x0, 0x0, 0x0
+
+# NORELAX-LABEL: <cp>:
+# NORELAX-NEXT:    auipc ra, 0x0
+# NORELAX-NEXT:    jalr ra
+# NORELAX-NEXT:    vx_rpfx 0x1, 0x0, 0x0, 0x0
+
+--- |
+  declare void @f()
+  define void @cp() { ret void }
+...
+---
+name: cp
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x8, $x9
+    PseudoCALL target-flags(riscv-call) @f, csr_ilp32_lp64, implicit-def $x1
+    $x40 = ADDI $x8, 1
+    $x42 = ADDI $x9, 1
+    $x10 = ADD $x40, $x42
+    PseudoRET implicit $x10
+...

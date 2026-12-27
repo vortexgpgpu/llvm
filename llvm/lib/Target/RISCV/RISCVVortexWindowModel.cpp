@@ -447,6 +447,27 @@ unsigned WindowModel::sizeOf(const MachineInstr &MI, SizeOfFn SizeOf) const {
   return SizeOf ? SizeOf(MI) : TII->getInstSizeInBytes(MI);
 }
 
+// With linker relaxation the linker turns a direct call (auipc + jalr) into a
+// jal: a kernel image is far inside a jal's reach. The call then takes one
+// fetch slot, and the slots after it are counted from the linked code. The
+// count is what the linker does when it relaxes (window objects are linked
+// with relaxation, the default): linked with --no-relax, or calling a target
+// beyond a jal's reach, the code after a call keeps eight bytes per call and
+// its writes may land in the other slot. That costs fetch slots, never
+// correctness. A PseudoJump stays two slots: branch relaxation emits it only
+// for a target beyond a jal's reach, which the linker cannot shrink either.
+unsigned WindowModel::slotSize(const MachineInstr &MI, SizeOfFn SizeOf) const {
+  if (STI->hasFeature(RISCV::FeatureRelax)) {
+    switch (MI.getOpcode()) {
+    case RISCV::PseudoCALL:
+    case RISCV::PseudoCALLReg:
+    case RISCV::PseudoTAIL:
+      return 4;
+    }
+  }
+  return sizeOf(MI, SizeOf);
+}
+
 // Cost[s] is the cheapest set of vx_rwin and vx_rpfx that reaches the current
 // instruction in state s with every earlier requirement met. Without a slot
 // model every write costs 1. With one, the state also holds the parity of the
@@ -479,7 +500,7 @@ BlockDP WindowModel::runBlockDP(ArrayRef<std::pair<MachineInstr *, Req>> Reqs,
     const MachineInstr &MI = *Reqs[I].first;
     const Req &R = Reqs[I].second;
     if (Par)
-      DP.Sz[I] = (sizeOf(MI, SizeOf) / 4) & 1;
+      DP.Sz[I] = (slotSize(MI, SizeOf) / 4) & 1;
     unsigned Best[2] = {0, 0};
     for (unsigned P = 0; P < NP; ++P) {
       for (unsigned S = 1; S <= NS; ++S)
@@ -771,12 +792,18 @@ void WindowModel::planParity(
     AloneCostFn AloneOf) const {
   auto &Plans = FP.Plans;
   // Bytes of each block: its instructions, the prologue in the entry block.
-  DenseMap<const MachineBasicBlock *, unsigned> Size, Grow;
+  // Size is the code the branch relaxation sees; Slots, the instructions'
+  // bytes in the linked code, which set the fetch parity (slotSize).
+  DenseMap<const MachineBasicBlock *, unsigned> Size, Slots, Grow;
   for (const MachineBasicBlock &MBB : MF) {
     unsigned B = (&MBB == &MF.front()) ? 4 * PrologueWords : 0;
-    for (const MachineInstr &MI : MBB)
+    unsigned L = 0;
+    for (const MachineInstr &MI : MBB) {
       B += sizeOf(MI, SizeOf);
+      L += slotSize(MI, SizeOf);
+    }
     Size[&MBB] = B;
+    Slots[&MBB] = L;
   }
   auto Ops = [&](const MachineBasicBlock &MBB) -> unsigned {
     auto It = Plans.find(&MBB);
@@ -827,8 +854,7 @@ void WindowModel::planParity(
         FP.Steps += planSteps(R.size(), /*Parity=*/true);
         Slot ^= Ops(MBB) & 1;
       }
-      unsigned Body = Size[&MBB] - (&MBB == &MF.front() ? 4 * PrologueWords : 0);
-      Slot ^= ((Body + Grow.lookup(&MBB)) / 4) & 1;
+      Slot ^= ((Slots[&MBB] + Grow.lookup(&MBB)) / 4) & 1;
     }
   };
   // The relaxation is estimated with the writes of the dataflow's plan, the

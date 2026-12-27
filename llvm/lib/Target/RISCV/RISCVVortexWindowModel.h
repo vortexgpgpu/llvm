@@ -295,6 +295,9 @@ public:
 private:
   /// Size of MI in bytes: SizeOf's if given, else the instruction info's.
   unsigned sizeOf(const MachineInstr &MI, SizeOfFn SizeOf) const;
+  /// Bytes MI takes in the linked code: sizeOf, except a call the linker
+  /// relaxes to a jal.
+  unsigned slotSize(const MachineInstr &MI, SizeOfFn SizeOf) const;
   /// Bytes the branch relaxation adds to MBB, which ends at End, with every
   /// block starting at Start.
   unsigned
