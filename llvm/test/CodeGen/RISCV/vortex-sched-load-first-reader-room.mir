@@ -1,0 +1,179 @@
+# RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -mcpu=vortex-rv32 \
+# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-critical-first=0 \
+# RUN:   -riscv-vortex-window-sched-gate=0 -run-pass=machine-scheduler \
+# RUN:   -verify-machineinstrs %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=ROOM,FULL
+# RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -mcpu=vortex-rv32 \
+# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-critical-first=0 \
+# RUN:   -riscv-vortex-window-sched-gate=0 -riscv-vortex-sched-load-first=0 \
+# RUN:   -run-pass=machine-scheduler -verify-machineinstrs %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=OFF,FULL
+# RUN: %if asserts %{ llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex \
+# RUN:   -mcpu=vortex-rv32 -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-sched-critical-first=0 -riscv-vortex-window-sched-gate=0 \
+# RUN:   -run-pass=machine-scheduler \
+# RUN:   -debug-only=riscv-vortex-window-sched,riscv-vortex-load-first \
+# RUN:   %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=DEBUG %}
+
+# Load-first's reader rule: top-down in level order, a ready load goes before
+# a ready reader of another load. Like level order itself, it widens the live
+# set, so it applies only while the integer registers are under three
+# quarters full. Level order is forced and critical-first is off, so that
+# only the reader rule moves the loads.
+#
+# Two chains, each a load from in[i] read by a multiply alone and a load from
+# a computed address (three ALU steps) whose value the chain's second
+# multiply reads. Level order alone can put the readers of the in[] loads
+# ahead of the computed-address loads.
+#
+# @room: with the rule both computed-address loads issue ahead of the readers
+# of the in[] loads; without it (OFF) the readers go first, and a miss on
+# in[0] would hold the computed-address loads behind it.
+#
+# @full: the same chains with 40 values live across them (defined in bb.0,
+# read by the return): the registers are past three quarters full, the rule
+# does not apply, and the readers go first with and without it.
+
+# ROOM-LABEL: name: room
+# ROOM:       [[X0:%[0-9]+]]:gprf32 = LW_INX [[IN:%[0-9]+]], 0 ::
+# ROOM:       [[X1:%[0-9]+]]:gprf32 = LW_INX [[IN]], 4 ::
+# ROOM-NOT:   FMUL_S_INX
+# ROOM:       = LW_INX {{%[0-9]+}}, 0 ::
+# ROOM-NEXT:  = LW_INX {{%[0-9]+}}, 0 ::
+# ROOM-NEXT:  = nofpexcept FMUL_S_INX [[X0]],
+# ROOM-NEXT:  = nofpexcept FMUL_S_INX [[X1]],
+
+# OFF-LABEL:  name: room
+# OFF:        [[X0:%[0-9]+]]:gprf32 = LW_INX [[IN:%[0-9]+]], 0 ::
+# OFF:        [[X1:%[0-9]+]]:gprf32 = LW_INX [[IN]], 4 ::
+# OFF-NOT:    LW_INX
+# OFF:        = nofpexcept FMUL_S_INX [[X0]],
+# OFF-NOT:    LW_INX
+# OFF:        = nofpexcept FMUL_S_INX [[X1]],
+# OFF-NEXT:   = LW_INX {{%[0-9]+}}, 0 ::
+# OFF-NEXT:   = LW_INX {{%[0-9]+}}, 0 ::
+
+# FULL-LABEL: name: full
+# FULL:       bb.1:
+# FULL:       [[X0:%[0-9]+]]:gprf32 = LW_INX [[IN:%[0-9]+]], 0 ::
+# FULL:       [[X1:%[0-9]+]]:gprf32 = LW_INX [[IN]], 4 ::
+# FULL-NOT:   LW_INX
+# FULL:       = nofpexcept FMUL_S_INX [[X0]],
+# FULL-NOT:   LW_INX
+# FULL:       = nofpexcept FMUL_S_INX [[X1]],
+# FULL:       = LW_INX {{%[0-9]+}}, 0 ::
+# FULL:       = LW_INX {{%[0-9]+}}, 0 ::
+# FULL:       PseudoRET
+
+# DEBUG:      Vortex load first before a reader of a load
+# DEBUG:      Vortex schedule of %bb.0 (23 instrs){{$}}
+# DEBUG-NEXT: Vortex schedule of %bb.0 (45 instrs){{$}}
+# DEBUG-NOT:  before a reader of a load
+# DEBUG:      Vortex schedule of %bb.1 (18 instrs){{$}}
+
+---
+name: room
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11, $x12, $x13, $x14_w
+
+    %0:gprf32 = COPY $x14_w
+    %1:gpr = COPY $x13
+    %2:gpr = COPY $x12
+    %3:gpr = COPY $x11
+    %4:gpr = COPY $x10
+    %5:gprf32 = LW_INX %4, 0 :: (load (s32))
+    %6:gprf32 = nofpexcept FMUL_S_INX %5, %0, 7, implicit $frm
+    %7:gpr = SLLI %1, 1
+    %8:gpr = ADD %7, %1
+    %9:gpr = ADD %3, %8
+    %10:gprf32 = LW_INX %9, 0 :: (load (s32))
+    %11:gprf32 = nofpexcept FMUL_S_INX %6, %10, 7, implicit $frm
+    %12:gpr = nofpexcept FCVT_W_S_INX %11, 1
+    %13:gprf32 = LW_INX %4, 4 :: (load (s32))
+    %14:gprf32 = nofpexcept FMUL_S_INX %13, %0, 7, implicit $frm
+    %15:gpr = SLLI %1, 2
+    %16:gpr = ADD %15, %1
+    %17:gpr = ADD %3, %16
+    %18:gprf32 = LW_INX %17, 0 :: (load (s32))
+    %19:gprf32 = nofpexcept FMUL_S_INX %14, %18, 7, implicit $frm
+    %20:gpr = nofpexcept FCVT_W_S_INX %19, 1
+    SW %12, %2, 0 :: (store (s32))
+    SW %20, %2, 4 :: (store (s32))
+    PseudoRET
+...
+---
+name: full
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11, $x12, $x13, $x14_w
+
+    %0:gprf32 = COPY $x14_w
+    %1:gpr = COPY $x13
+    %2:gpr = COPY $x12
+    %3:gpr = COPY $x11
+    %4:gpr = COPY $x10
+    %5:gpr = ADDI %1, 1
+    %6:gpr = ADDI %1, 2
+    %7:gpr = ADDI %1, 3
+    %8:gpr = ADDI %1, 4
+    %9:gpr = ADDI %1, 5
+    %10:gpr = ADDI %1, 6
+    %11:gpr = ADDI %1, 7
+    %12:gpr = ADDI %1, 8
+    %13:gpr = ADDI %1, 9
+    %14:gpr = ADDI %1, 10
+    %15:gpr = ADDI %1, 11
+    %16:gpr = ADDI %1, 12
+    %17:gpr = ADDI %1, 13
+    %18:gpr = ADDI %1, 14
+    %19:gpr = ADDI %1, 15
+    %20:gpr = ADDI %1, 16
+    %21:gpr = ADDI %1, 17
+    %22:gpr = ADDI %1, 18
+    %23:gpr = ADDI %1, 19
+    %24:gpr = ADDI %1, 20
+    %25:gpr = ADDI %1, 21
+    %26:gpr = ADDI %1, 22
+    %27:gpr = ADDI %1, 23
+    %28:gpr = ADDI %1, 24
+    %29:gpr = ADDI %1, 25
+    %30:gpr = ADDI %1, 26
+    %31:gpr = ADDI %1, 27
+    %32:gpr = ADDI %1, 28
+    %33:gpr = ADDI %1, 29
+    %34:gpr = ADDI %1, 30
+    %35:gpr = ADDI %1, 31
+    %36:gpr = ADDI %1, 32
+    %37:gpr = ADDI %1, 33
+    %38:gpr = ADDI %1, 34
+    %39:gpr = ADDI %1, 35
+    %40:gpr = ADDI %1, 36
+    %41:gpr = ADDI %1, 37
+    %42:gpr = ADDI %1, 38
+    %43:gpr = ADDI %1, 39
+    %44:gpr = ADDI %1, 40
+
+  bb.1:
+    %45:gprf32 = LW_INX %4, 0 :: (load (s32))
+    %46:gprf32 = nofpexcept FMUL_S_INX %45, %0, 7, implicit $frm
+    %47:gpr = SLLI %1, 1
+    %48:gpr = ADD %47, %1
+    %49:gpr = ADD %3, %48
+    %50:gprf32 = LW_INX %49, 0 :: (load (s32))
+    %51:gprf32 = nofpexcept FMUL_S_INX %46, %50, 7, implicit $frm
+    %52:gpr = nofpexcept FCVT_W_S_INX %51, 1
+    %53:gprf32 = LW_INX %4, 4 :: (load (s32))
+    %54:gprf32 = nofpexcept FMUL_S_INX %53, %0, 7, implicit $frm
+    %55:gpr = SLLI %1, 2
+    %56:gpr = ADD %55, %1
+    %57:gpr = ADD %3, %56
+    %58:gprf32 = LW_INX %57, 0 :: (load (s32))
+    %59:gprf32 = nofpexcept FMUL_S_INX %54, %58, 7, implicit $frm
+    %60:gpr = nofpexcept FCVT_W_S_INX %59, 1
+    SW %52, %2, 0 :: (store (s32))
+    SW %60, %2, 4 :: (store (s32))
+    PseudoRET implicit %5, implicit %6, implicit %7, implicit %8, implicit %9, implicit %10, implicit %11, implicit %12, implicit %13, implicit %14, implicit %15, implicit %16, implicit %17, implicit %18, implicit %19, implicit %20, implicit %21, implicit %22, implicit %23, implicit %24, implicit %25, implicit %26, implicit %27, implicit %28, implicit %29, implicit %30, implicit %31, implicit %32, implicit %33, implicit %34, implicit %35, implicit %36, implicit %37, implicit %38, implicit %39, implicit %40, implicit %41, implicit %42, implicit %43, implicit %44
+...

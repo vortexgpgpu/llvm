@@ -75,6 +75,12 @@ static cl::opt<bool> CriticalFirst(
              "the longest remaining path before clustering and "
              "register-pressure ties"));
 
+static cl::opt<bool> LoadFirst(
+    "riscv-vortex-sched-load-first", cl::Hidden, cl::init(true),
+    cl::desc("Vortex: a load is not put after an instruction that the model "
+             "finds no more critical (equal depth and height, clustering "
+             "deciding) or, in level order, after a reader of a load"));
+
 // A heuristic threshold, not a measured one: the integer pressure, in
 // percent of a GPR pressure set's limit, from which a region with live
 // register groups keeps its original order if its schedule raises the
@@ -109,9 +115,11 @@ class VortexWindowSchedStrategy : public GenericScheduler {
   // Increase above LowLimits of each candidate, per direction, until the
   // next node is scheduled.
   mutable DenseMap<const SUnit *, int> LowExcess[2];
-  // Candidate orders the critical-first pick decided in this region.
+  // Candidate orders the rules that widen the live set decided in this
+  // region: the critical-first pick and load-first's reader rule.
   mutable unsigned CriticalFirstPicks = 0;
-  bool CriticalFirstOff = false;
+  mutable unsigned ReaderFirstPicks = 0;
+  bool WideningRulesOff = false;
 
   void computeLowLimits() {
     const MachineFunction &MF = DAG->MF;
@@ -195,8 +203,10 @@ class VortexWindowSchedStrategy : public GenericScheduler {
   // keep the pressure within the registers precede it.
   bool tryCriticalFirst(SchedCandidate &Cand, SchedCandidate &TryCand,
                         SchedBoundary *Zone) const {
-    if (CriticalFirst && !CriticalFirstOff && Zone && Cand.isValid() &&
-        (TryCand.Policy.ReduceLatency || !Zone->Pending.empty()) &&
+    bool Waiting =
+        CriticalFirst && !WideningRulesOff &&
+        (TryCand.Policy.ReduceLatency || (Zone && !Zone->Pending.empty()));
+    if ((Waiting || LoadFirst) && Zone && Cand.isValid() &&
         biasPhysReg(TryCand.SU, TryCand.AtTop) ==
             biasPhysReg(Cand.SU, Cand.AtTop)) {
       SchedCandidate T = TryCand, C = Cand;
@@ -206,22 +216,112 @@ class VortexWindowSchedStrategy : public GenericScheduler {
                       tryPressure(T.RPDelta.CriticalMax, C.RPDelta.CriticalMax,
                                   T, C, RegCritical, TRI, DAG->MF));
       bool Top = Zone->isTop();
-      if (!Decided &&
+      if (!Decided && Waiting &&
           tryGreater(Top ? TryCand.SU->getHeight() : TryCand.SU->getDepth(),
                      Top ? Cand.SU->getHeight() : Cand.SU->getDepth(), TryCand,
                      Cand, Top ? TopPathReduce : BotPathReduce)) {
         ++CriticalFirstPicks;
         return TryCand.Reason != NoCand;
       }
+      // Load-first is a rule of its own, not part of critical-first; when a
+      // rejected region is scheduled again, its tie rule stays on and its
+      // reader rule is off (see tryLoadFirst).
+      if (!Decided && LoadFirst && tryLoadFirst(Cand, TryCand, Top))
+        return TryCand.Reason != NoCand;
     }
     return GenericScheduler::tryCandidate(Cand, TryCand, Zone);
   }
 
+  // A load the latency model counts at its cache-hit latency, a lower bound:
+  // a miss takes many times longer. Not inline assembly, whose memory flag
+  // only orders it (the CSR reads).
+  static bool isLoad(const SUnit *SU) {
+    const MachineInstr *MI = SU->getInstr();
+    return MI->mayLoad() && !MI->mayStore() && !MI->isInlineAsm();
+  }
+
+  static bool readsLoad(const SUnit *SU) {
+    for (const SDep &D : SU->Preds)
+      if (D.getKind() == SDep::Data && D.getSUnit()->isInstr() &&
+          isLoad(D.getSUnit()))
+        return true;
+    return false;
+  }
+
+  // A load's modeled latency is its least, a cache hit; a miss takes many
+  // times longer, and the warp, issuing in order, stops at the first reader
+  // of a load that has not returned. Two orders the model cannot tell apart
+  // must therefore not put a load after another instruction:
+  // - Equally critical: at the same depth and height, one a load, ld/st
+  //   clustering must not be what puts the load after the other. Clustering
+  //   keeps memory operations together for later peepholes; the generic
+  //   heuristics apply it before latency, so it breaks such ties. Picking its
+  //   pair's partner from the bottom places a load below the equally
+  //   critical instructions, and from the top a store ahead of an equally
+  //   critical load. With either order equal in the model, starting the load
+  //   first is never worse. Ties clustering does not decide keep the generic
+  //   order.
+  // - Level order, top-down: one step of every chain before the next ranks a
+  //   load's reader by the load's hit latency, so it can come before a load
+  //   of another chain whose address takes longer to compute. Issued first,
+  //   the reader holds that load behind the first one: on a miss the two
+  //   misses serialize instead of overlapping. A ready load goes before a
+  //   ready reader of a load. This can start every load of a region ahead of
+  //   its readers, so it is off when a rejected region is scheduled again to
+  //   keep the pressure down (see VortexScheduleDAGMILive::schedule); the tie
+  //   rule, which only swaps two equally critical instructions, stays on.
+  // Top-down the load is picked first, bottom-up last.
+  bool decideLoadFirst(SchedCandidate &Cand, SchedCandidate &TryCand, bool Top,
+                       const char *Why) const {
+    bool TryLoad = isLoad(TryCand.SU), CandLoad = !TryLoad;
+    DEBUG_WITH_TYPE("riscv-vortex-load-first",
+                    dbgs() << "Vortex load first " << Why << ": SU("
+                           << (TryLoad ? TryCand.SU : Cand.SU)->NodeNum << ") "
+                           << (Top ? "before" : "after") << " SU("
+                           << (TryLoad ? Cand.SU : TryCand.SU)->NodeNum
+                           << ")\n");
+    return tryGreater(Top ? TryLoad : CandLoad, Top ? CandLoad : TryLoad,
+                      TryCand, Cand, Top ? TopPathReduce : BotPathReduce);
+  }
+
+  bool tryLoadFirst(SchedCandidate &Cand, SchedCandidate &TryCand,
+                    bool Top) const {
+    const SUnit *T = TryCand.SU, *C = Cand.SU;
+    bool TryLoad = isLoad(T), CandLoad = isLoad(C);
+    if (TryLoad == CandLoad)
+      return false;
+    // The reader rule starts loads ahead of the readers of earlier ones, so,
+    // like level order, it applies only while the registers have room.
+    if (LevelOrder && Top && !WideningRulesOff && haveRoom() &&
+        readsLoad(TryLoad ? C : T)) {
+      ++ReaderFirstPicks;
+      return decideLoadFirst(Cand, TryCand, Top, "before a reader of a load");
+    }
+    if (T->getDepth() != C->getDepth() || T->getHeight() != C->getHeight())
+      return false;
+    const SUnit *Next =
+        Top ? DAG->getNextClusterSucc() : DAG->getNextClusterPred();
+    bool TryNext = T == Next, CandNext = C == Next;
+    if (TryNext == CandNext)
+      return false;
+    // The pick clustering makes agrees with the load going first.
+    bool NextLoad = TryNext ? TryLoad : CandLoad;
+    if (Top == NextLoad)
+      return false;
+    return decideLoadFirst(Cand, TryCand, Top, "on an equally critical tie");
+  }
+
 public:
-  // Whether the critical-first pick decided any candidate order in the
-  // region last scheduled, and a switch to schedule a region without it.
-  bool usedCriticalFirst() const { return CriticalFirstPicks != 0; }
-  void setCriticalFirstOff(bool Off) { CriticalFirstOff = Off; }
+  // Whether a rule that widens the live set decided any candidate order in
+  // the region last scheduled, and a switch to schedule a region without
+  // them. The reader rule starts loads ahead of the readers of earlier ones
+  // as critical-first starts the longest paths: a schedule either shaped
+  // that is rejected is scheduled again without both (see
+  // VortexScheduleDAGMILive::schedule).
+  bool widenedLiveSet() const {
+    return CriticalFirstPicks != 0 || ReaderFirstPicks != 0;
+  }
+  void setWideningRulesOff(bool Off) { WideningRulesOff = Off; }
 
   VortexWindowSchedStrategy(const MachineSchedContext *C)
       : GenericScheduler(C), RCI(C->RegClassInfo) {}
@@ -229,6 +329,7 @@ public:
   void initialize(ScheduleDAGMI *Dag) override {
     GenericScheduler::initialize(Dag);
     CriticalFirstPicks = 0;
+    ReaderFirstPicks = 0;
     HaveLast = false;
     // The pressure of the original order is known once the DAG is built,
     // after initPolicy chose the direction.
@@ -281,6 +382,8 @@ protected:
       if (DAG->isTrackingPressure() &&
           tryPressure(TryCand.RPDelta.Excess, Cand.RPDelta.Excess, TryCand,
                       Cand, RegExcess, TRI, DAG->MF))
+        return TryCand.Reason != NoCand;
+      if (LoadFirst && Zone && tryLoadFirst(Cand, TryCand, Zone->isTop()))
         return TryCand.Reason != NoCand;
       // One step of every independent chain before the next step: lowest
       // level (depth top-down, height bottom-up) first.
@@ -370,7 +473,7 @@ public:
     SlotIndexes::RangeCheckpoint Checkpoint;
     Indexes.checkpointRange(BB, RegionBegin, RegionEnd, Checkpoint);
     ScheduleDAGMILive::schedule();
-    bool Retry = Vortex && Vortex->usedCriticalFirst();
+    bool Retry = Vortex && Vortex->widenedLiveSet();
     if (!rejects(NumInstrs, Before, BeforeMax, Tight, HalfFull, "",
                  Retry ? ", scheduled again without critical-first"
                        : ", original order kept")) {
@@ -388,9 +491,9 @@ public:
     if (!Retry)
       return;
     Indexes.checkpointRange(BB, RegionBegin, RegionEnd, Checkpoint);
-    Vortex->setCriticalFirstOff(true);
+    Vortex->setWideningRulesOff(true);
     ScheduleDAGMILive::schedule();
-    Vortex->setCriticalFirstOff(false);
+    Vortex->setWideningRulesOff(false);
     if (rejects(NumInstrs, Before, BeforeMax, Tight, HalfFull,
                 " without critical-first", ", original order kept"))
       restore(Orig, Checkpoint);
