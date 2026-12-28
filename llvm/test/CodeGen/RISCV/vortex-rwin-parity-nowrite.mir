@@ -1,0 +1,66 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
+# RUN:   -verify-machineinstrs -start-before=riscv-vortex-reg-window %s -o - \
+# RUN:   | FileCheck %s
+
+# The fetch parity aligns a function to 8 bytes so that its window writes
+# fuse. A function the placement gives no window write, and that holds none,
+# has nothing to fuse: it keeps the 4-byte alignment, as with 32 registers,
+# instead of moving 4 bytes against the instruction cache lines. A function
+# with a window write, placed (@win) or already in the code (@has_rwin),
+# is still 8-byte aligned.
+
+# CHECK-LABEL:   .globl plain
+# CHECK-NOT:     .p2align 3
+# CHECK:       plain:
+# CHECK-NOT:     vx_rwin
+# CHECK-NOT:     vx_rpfx
+# CHECK:         ret
+
+# CHECK:         .p2align 3
+# CHECK-NEXT:    .type win,@function
+# CHECK-NEXT:  win:
+# CHECK:         add x40, x41, x42
+
+# CHECK:         .p2align 3
+# CHECK-NEXT:    .type has_rwin,@function
+# CHECK-NEXT:  has_rwin:
+# CHECK:         vx_rwin 0, 0, 0, 0
+
+--- |
+  define void @plain() { ret void }
+  define void @win() { ret void }
+  define void @has_rwin() { ret void }
+...
+---
+name: plain
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11
+    $x12 = ADDI $x10, 1
+    $x13 = ADDI $x11, 1
+    $x10 = ADD $x12, $x13
+    PseudoRET implicit $x10
+...
+---
+name: win
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11, $x41, $x42
+    $x12 = ADDI $x10, 1
+    $x40 = ADD $x41, $x42
+    $x10 = ADD $x12, $x11
+    PseudoRET implicit $x10
+...
+---
+name: has_rwin
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11
+    VX_RWIN 0, 0, 0, 0
+    $x10 = ADD $x10, $x11
+    PseudoRET implicit $x10
+...

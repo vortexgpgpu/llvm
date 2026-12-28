@@ -304,6 +304,19 @@ void WindowDAG::placeDebugValues(MachineBasicBlock &MBB) {
   FirstDbgValue = nullptr;
 }
 
+// Whether MF will hold a window write: one the plan places, or one already in
+// the code (the window intrinsics).
+static bool hasWindowWrites(const MachineFunction &MF, const FunctionPlan &FP) {
+  for (const auto &[MBB, P] : FP.Plans)
+    if (P.numOps())
+      return true;
+  for (const MachineBasicBlock &MBB : MF)
+    for (const MachineInstr &MI : MBB)
+      if (MI.getOpcode() == RISCV::VX_RWIN || MI.getOpcode() == RISCV::VX_RPFX)
+        return true;
+  return false;
+}
+
 bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
   const auto &ST = MF.getSubtarget<RISCVSubtarget>();
   unsigned MaxRegs = RISCV::getVortexMaxRegs(ST);
@@ -334,7 +347,10 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
 
   // Fetch parity: with entries and exits fixed, replan every block in layout
   // order from the parity of its first slot (WindowModel::planParity).
-  if (FetchParity && Model->parityKnown(MF))
+  // A function without a window write has nothing to fuse: it keeps its
+  // plain alignment and layout, which the 8-byte alignment would only shift
+  // against the instruction cache lines.
+  if (FetchParity && hasWindowWrites(MF, FP) && Model->parityKnown(MF))
     planFetchParity(MF, Reqs, FP);
 
   bool Modified = false;
