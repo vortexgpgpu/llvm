@@ -1,27 +1,35 @@
 # REQUIRES: asserts
 # RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
-# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-revert-all \
+# RUN:   -riscv-vortex-max-regs=64 -run-pass=machine-scheduler \
+# RUN:   -print-after=machine-scheduler -debug-only=riscv-vortex-window-sched \
+# RUN:   -verify-machineinstrs %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=CHECK,TWICE
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -run-pass=mir-debugify,machine-scheduler \
+# RUN:   -print-after=machine-scheduler -debug-only=riscv-vortex-window-sched \
+# RUN:   -verify-machineinstrs %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=CHECK,TWICE
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-critical-first=false \
 # RUN:   -run-pass=machine-scheduler \
 # RUN:   -print-after=machine-scheduler -debug-only=riscv-vortex-window-sched \
 # RUN:   -verify-machineinstrs %s -o /dev/null 2>&1 \
-# RUN:   | FileCheck %s --check-prefix=CHECK
-# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
-# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-revert-all \
-# RUN:   -run-pass=mir-debugify,machine-scheduler \
-# RUN:   -print-after=machine-scheduler -debug-only=riscv-vortex-window-sched \
-# RUN:   -verify-machineinstrs %s -o /dev/null 2>&1 \
-# RUN:   | FileCheck %s --check-prefix=CHECK
+# RUN:   | FileCheck %s --check-prefixes=CHECK,ONCE
 
 # A region whose schedule is not kept leaves no trace in the slot indexes.
 # The K-loop preheader of vortex-sched-revert-group-build.mir is scheduled
-# and put back in its order (-riscv-vortex-sched-revert-all). Its
-# instructions keep the indexes they were given before the scheduler, 16
-# apart, and so does the block after it: the moves there and back would
-# otherwise renumber the region, and the allocator, which measures live
-# ranges in slot indexes, would allocate the function as it does for neither
-# order. With debug values (the second RUN line, debugify), which have no
-# index, the indexes are the same.
+# twice, with and without critical-first, and both schedules are undone
+# (TWICE), or once without critical-first (ONCE). Its instructions keep the
+# indexes they were given before the scheduler, 16 apart, and so does the
+# block after it: the moves there and back would otherwise renumber the
+# region, and the allocator, which measures live ranges in slot indexes,
+# would allocate the function as it does for neither order. With debug values
+# (the second RUN line, debugify), which have no index, the indexes are the
+# same.
 
+# TWICE:      Vortex schedule of %bb.1 ({{[0-9]+}} instrs, builds a group): raises the pressure, scheduled again without critical-first
+# TWICE-NEXT: Vortex schedule without critical-first of %bb.1 ({{[0-9]+}} instrs, builds a group): raises the pressure, original order kept
+# ONCE:       Vortex schedule of %bb.1 ({{[0-9]+}} instrs, builds a group): raises the pressure, original order kept
 # CHECK-LABEL: IR Dump After Machine Instruction Scheduler
 # CHECK:      96B	bb.1:
 # CHECK:      112B	  %{{[0-9]+}}:gpr = SRLI

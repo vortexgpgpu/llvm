@@ -23,16 +23,17 @@
 # fragments and the accumulator are octets and the stage values quads, and
 # the inline assembly operands can only be in x0..x31.
 #
-# The schedule moves the counter increment and an address computation (a copy
-# and an inline-asm add) above the first vx_wmma. That raises the integer and
-# the window-0 pressure and stays under both limits, so the over-the-limit
-# check keeps it; but the pressure sets ignore group alignment, and with the
-# octet the allocator puts in window 0, the window-0 operands no longer fit
-# and the loop reloads values every iteration. With a group live and the
-# integer registers half full, a schedule that raises the integer or window-0
-# pressure is not kept (KEPT). Without the check (MOVED), with 256 registers,
-# where the loop is far from half full, or with the threshold raised to full
-# (-riscv-vortex-sched-group-guard-percent=100), the schedule stays.
+# The schedule moves two address computations (a copy and two inline-asm
+# adds) above the first vx_wmma. That raises the integer and the window-0
+# pressure and stays under both limits, so the over-the-limit check keeps
+# it; but the pressure sets ignore group alignment, and with the octet the
+# allocator puts in window 0, the window-0 operands no longer fit and the
+# loop reloads values every iteration. With a group live and the integer
+# registers half full, a schedule that raises the integer or window-0
+# pressure is not kept (KEPT). Without the check (MOVED), with 256
+# registers, where the loop is far from half full, or with the threshold
+# raised to full (-riscv-vortex-sched-group-guard-percent=100), the
+# schedule stays.
 
 # KEPT-LABEL:  bb.1:
 # KEPT:        VX_LDM8_J2
@@ -47,13 +48,15 @@
 # MOVED-LABEL: bb.1:
 # MOVED:       VX_LDM8_J2
 # MOVED-NEXT:  VX_LDM8_J2
-# MOVED-NEXT:  ADDI
 # MOVED-NEXT:  COPY
 # MOVED-NEXT:  INLINEASM &"add $0, $1, $2"
-# MOVED:       VX_WMMA
+# MOVED-NOT:   VX_WMMA
+# MOVED:       INLINEASM &"add $0, $0, $1"
+# MOVED-NEXT:  VX_WMMA
 # MOVED:       BLTU
 
-# DEBUG: Vortex schedule of %bb.1 ({{[0-9]+}} instrs, groups live, half full): raises the pressure, original order kept
+# DEBUG:      Vortex schedule of %bb.1 ({{[0-9]+}} instrs, groups live, half full): raises the pressure, scheduled again without critical-first
+# DEBUG-NEXT: Vortex schedule without critical-first of %bb.1 ({{[0-9]+}} instrs, groups live, half full): raises the pressure, original order kept
 
 ---
 name:            stcu_k_loop

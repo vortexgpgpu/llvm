@@ -69,6 +69,12 @@ static cl::opt<bool> RevertAll(
     cl::desc("Vortex (testing): put every region back in its original order "
              "after scheduling it, as if no schedule were kept"));
 
+static cl::opt<bool> CriticalFirst(
+    "riscv-vortex-sched-critical-first", cl::Hidden, cl::init(true),
+    cl::desc("Vortex: while instructions wait on a latency, pick the one on "
+             "the longest remaining path before clustering and "
+             "register-pressure ties"));
+
 // A heuristic threshold, not a measured one: the integer pressure, in
 // percent of a GPR pressure set's limit, from which a region with live
 // register groups keeps its original order if its schedule raises the
@@ -103,6 +109,9 @@ class VortexWindowSchedStrategy : public GenericScheduler {
   // Increase above LowLimits of each candidate, per direction, until the
   // next node is scheduled.
   mutable DenseMap<const SUnit *, int> LowExcess[2];
+  // Candidate orders the critical-first pick decided in this region.
+  mutable unsigned CriticalFirstPicks = 0;
+  bool CriticalFirstOff = false;
 
   void computeLowLimits() {
     const MachineFunction &MF = DAG->MF;
@@ -173,12 +182,53 @@ class VortexWindowSchedStrategy : public GenericScheduler {
     return true;
   }
 
+  // The warp issues in order, so a dependent chain whose next instruction
+  // waits on a latency stalls the warp unless independent instructions fill
+  // the wait. A list scheduler that gives the issue slot to a clustered load
+  // or a register-pressure tie instead of the chain's next instruction pushes
+  // the chain toward the end of the zone, where nothing is left to fill its
+  // latencies and the chain's instructions issue back to back, each waiting
+  // on the last. So while some instruction is waiting on a latency (the
+  // zone's Pending queue is not empty) or the zone is latency limited, the
+  // instruction with the longest path still to schedule (its depth
+  // bottom-up, its height top-down) goes first. Only the generic checks that
+  // keep the pressure within the registers precede it.
+  bool tryCriticalFirst(SchedCandidate &Cand, SchedCandidate &TryCand,
+                        SchedBoundary *Zone) const {
+    if (CriticalFirst && !CriticalFirstOff && Zone && Cand.isValid() &&
+        (TryCand.Policy.ReduceLatency || !Zone->Pending.empty()) &&
+        biasPhysReg(TryCand.SU, TryCand.AtTop) ==
+            biasPhysReg(Cand.SU, Cand.AtTop)) {
+      SchedCandidate T = TryCand, C = Cand;
+      bool Decided = DAG->isTrackingPressure() &&
+                     (tryPressure(T.RPDelta.Excess, C.RPDelta.Excess, T, C,
+                                  RegExcess, TRI, DAG->MF) ||
+                      tryPressure(T.RPDelta.CriticalMax, C.RPDelta.CriticalMax,
+                                  T, C, RegCritical, TRI, DAG->MF));
+      bool Top = Zone->isTop();
+      if (!Decided &&
+          tryGreater(Top ? TryCand.SU->getHeight() : TryCand.SU->getDepth(),
+                     Top ? Cand.SU->getHeight() : Cand.SU->getDepth(), TryCand,
+                     Cand, Top ? TopPathReduce : BotPathReduce)) {
+        ++CriticalFirstPicks;
+        return TryCand.Reason != NoCand;
+      }
+    }
+    return GenericScheduler::tryCandidate(Cand, TryCand, Zone);
+  }
+
 public:
+  // Whether the critical-first pick decided any candidate order in the
+  // region last scheduled, and a switch to schedule a region without it.
+  bool usedCriticalFirst() const { return CriticalFirstPicks != 0; }
+  void setCriticalFirstOff(bool Off) { CriticalFirstOff = Off; }
+
   VortexWindowSchedStrategy(const MachineSchedContext *C)
       : GenericScheduler(C), RCI(C->RegClassInfo) {}
 
   void initialize(ScheduleDAGMI *Dag) override {
     GenericScheduler::initialize(Dag);
+    CriticalFirstPicks = 0;
     HaveLast = false;
     // The pressure of the original order is known once the DAG is built,
     // after initPolicy chose the direction.
@@ -223,11 +273,11 @@ protected:
           tryLess(lowExcess(TryCand), lowExcess(Cand), TryCand, Cand,
                   RegExcess))
         return TryCand.Reason != NoCand;
-      return GenericScheduler::tryCandidate(Cand, TryCand, Zone);
+      return tryCriticalFirst(Cand, TryCand, Zone);
     }
     if (Cand.isValid() && HaveLast) {
       if (!haveRoom())
-        return GenericScheduler::tryCandidate(Cand, TryCand, Zone);
+        return tryCriticalFirst(Cand, TryCand, Zone);
       if (DAG->isTrackingPressure() &&
           tryPressure(TryCand.RPDelta.Excess, Cand.RPDelta.Excess, TryCand,
                       Cand, RegExcess, TRI, DAG->MF))
@@ -246,7 +296,7 @@ protected:
       if (tryGreater(TrySame, CandSame, TryCand, Cand, Cluster))
         return TryCand.Reason != NoCand;
     }
-    return GenericScheduler::tryCandidate(Cand, TryCand, Zone);
+    return tryCriticalFirst(Cand, TryCand, Zone);
   }
 };
 
@@ -286,8 +336,12 @@ class VortexScheduleDAGMILive : public ScheduleDAGMILive {
   SmallVector<Register, 8> Groups;
   bool GroupsKnown = false;
 
+  // The Vortex strategy, when the DAG schedules with it.
+  VortexWindowSchedStrategy *Vortex = nullptr;
+
 public:
   using ScheduleDAGMILive::ScheduleDAGMILive;
+  void setVortexStrategy(VortexWindowSchedStrategy *S) { Vortex = S; }
 
   void schedule() override {
     if (!RevertOverPressure) {
@@ -316,28 +370,59 @@ public:
     SlotIndexes::RangeCheckpoint Checkpoint;
     Indexes.checkpointRange(BB, RegionBegin, RegionEnd, Checkpoint);
     ScheduleDAGMILive::schedule();
-    std::vector<unsigned> AfterMax;
-    std::vector<unsigned> After = maxExcess(AfterMax);
-    bool OverLimit = raisesExcess(Before, After);
-    bool Raised = Tight && raisesIntegerPressure(BeforeMax, AfterMax);
-    LLVM_DEBUG(dbgs() << "Vortex schedule of " << printMBBReference(*BB) << " ("
-                      << NumInstrs << " instrs"
-                      << (!Tight     ? ""
-                          : HalfFull ? ", groups live, half full"
-                                     : ", builds a group")
-                      << ")"
-                      << (OverLimit ? ": over the limit, original order kept"
-                          : Raised  ? ": raises the pressure, original order "
-                                      "kept"
-                                    : "")
-                      << "\n");
-    if (OverLimit || Raised || RevertAll)
+    bool Retry = Vortex && Vortex->usedCriticalFirst();
+    if (!rejects(NumInstrs, Before, BeforeMax, Tight, HalfFull, "",
+                 Retry ? ", scheduled again without critical-first"
+                       : ", original order kept")) {
+      Indexes.discardCheckpoint(Checkpoint);
+      return;
+    }
+    restore(Orig, Checkpoint);
+    // The critical-first pick starts every chain's longest path early, which
+    // can take more registers than the region has where many independent
+    // chains are ready at once (unrolled transcendental chains). A schedule
+    // it shaped that is not kept falls back to the order the other
+    // heuristics give, which keep the pressure down, before the original
+    // order: an over-the-limit original order with no interleaving can stall
+    // the warp on every instruction.
+    if (!Retry)
+      return;
+    Indexes.checkpointRange(BB, RegionBegin, RegionEnd, Checkpoint);
+    Vortex->setCriticalFirstOff(true);
+    ScheduleDAGMILive::schedule();
+    Vortex->setCriticalFirstOff(false);
+    if (rejects(NumInstrs, Before, BeforeMax, Tight, HalfFull,
+                " without critical-first", ", original order kept"))
       restore(Orig, Checkpoint);
     else
       Indexes.discardCheckpoint(Checkpoint);
   }
 
 private:
+  // Whether the schedule of the region, as it stands, is not kept: it raises
+  // the excess over the allocatable limit, or, in a tight region with groups,
+  // the integer pressure at all.
+  bool rejects(unsigned NumInstrs, ArrayRef<unsigned> Before,
+               ArrayRef<unsigned> BeforeMax, bool Tight, bool HalfFull,
+               const char *What, const char *Then) {
+    std::vector<unsigned> AfterMax;
+    std::vector<unsigned> After = maxExcess(AfterMax);
+    bool OverLimit = raisesExcess(Before, After);
+    bool Raised = Tight && raisesIntegerPressure(BeforeMax, AfterMax);
+    LLVM_DEBUG(dbgs() << "Vortex schedule" << What << " of "
+                      << printMBBReference(*BB) << " (" << NumInstrs
+                      << " instrs"
+                      << (!Tight     ? ""
+                          : HalfFull ? ", groups live, half full"
+                                     : ", builds a group")
+                      << ")"
+                      << (OverLimit ? ": over the limit"
+                          : Raised  ? ": raises the pressure"
+                                    : "")
+                      << (OverLimit || Raised ? Then : "") << "\n");
+    return OverLimit || Raised || RevertAll;
+  }
+
   // Maximum excess per pressure set over its allocatable limit, over the
   // region as it stands: walk it bottom up from the live-outs, the region
   // boundary included, as buildDAGWithRegPressure counts it. Max gets the
@@ -625,8 +710,10 @@ static void addLoopCarriedLatency(ScheduleDAGMILive *DAG) {
 }
 
 ScheduleDAGMILive *llvm::createVortexWindowSchedLive(MachineSchedContext *C) {
-  ScheduleDAGMILive *DAG = new VortexScheduleDAGMILive(
-      C, std::make_unique<VortexWindowSchedStrategy>(C));
+  auto Strategy = std::make_unique<VortexWindowSchedStrategy>(C);
+  VortexWindowSchedStrategy *S = Strategy.get();
+  auto *DAG = new VortexScheduleDAGMILive(C, std::move(Strategy));
+  DAG->setVortexStrategy(S);
   DAG->addMutation(createCopyConstrainDAGMutation(DAG->TII, DAG->TRI));
   addLoopCarriedLatency(DAG);
   return DAG;

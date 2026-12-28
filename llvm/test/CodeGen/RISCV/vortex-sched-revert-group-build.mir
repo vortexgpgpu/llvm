@@ -34,7 +34,8 @@
 # MOVED:       undef %{{[0-9]+}}.sub_gpr_lane3_then_sub_32:vxtcuacc8 = COPY $x0_w
 # MOVED:       SRLI
 
-# DEBUG: Vortex schedule of %bb.1 ({{[0-9]+}} instrs, builds a group): raises the pressure, original order kept
+# DEBUG:      Vortex schedule of %bb.1 ({{[0-9]+}} instrs, builds a group): raises the pressure, scheduled again without critical-first
+# DEBUG-NEXT: Vortex schedule without critical-first of %bb.1 ({{[0-9]+}} instrs, builds a group): raises the pressure, original order kept
 
 # build_quad: a quad loaded lane by lane next to a chain of adds, the region
 # far from half full. Without the issue-slot model the schedule started the

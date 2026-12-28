@@ -1,8 +1,11 @@
 ; REQUIRES: asserts
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   -riscv-vortex-sched-critical-first=0 \
 ; RUN:   -riscv-vortex-max-regs=64 -o /dev/null \
 ; RUN:   -debug-only=riscv-vortex-window-recolor < %s 2>&1 \
 ; RUN:   | FileCheck %s
+; The scheduler's critical-first pick is off so that the allocation these
+; checks follow does not move with the scheduling heuristics.
 
 ; Ten <8 x i32> accumulators do not fit in 64 registers: the allocator spills
 ; groups of eight with PseudoVX_GPRG8_SPILL and reloads them. The recoloring

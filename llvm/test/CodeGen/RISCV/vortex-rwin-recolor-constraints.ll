@@ -1,8 +1,10 @@
 ; REQUIRES: asserts
-; The other register-window defaults are off in these RUN lines.
+; The other register-window defaults and the scheduler's critical-first
+; pick are off in these RUN lines.
 ; DEFINE: %{rwin-off} = -riscv-vortex-rwin-reorder-latency=0 \
 ; DEFINE:   -riscv-vortex-rwin-parity-tiebreak=0 \
-; DEFINE:   -riscv-vortex-window-sched-gate=0
+; DEFINE:   -riscv-vortex-window-sched-gate=0 \
+; DEFINE:   -riscv-vortex-sched-critical-first=0
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
 ; RUN:   %{rwin-off} -riscv-vortex-rwin-recolor=0 \
 ; RUN:   -riscv-vortex-max-regs=64 < %s | FileCheck %s
