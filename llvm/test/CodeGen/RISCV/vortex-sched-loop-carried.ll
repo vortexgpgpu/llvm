@@ -17,10 +17,11 @@ define float @dot(ptr %a, ptr %b, ptr %e, i32 %stride) {
 ; CHECK-NEXT:    lw [[X:[a-z0-9]+]], 0(
 ; CHECK-NEXT:    lw [[Y:[a-z0-9]+]], 0(
 ; CARRIED-NEXT:  addi
+; CARRIED-NEXT:  add
 ; CARRIED-NEXT:  fmadd.s a0, [[X]], [[Y]], a0
 ; EXIT-NEXT:     fmadd.s a0, [[X]], [[Y]], a0
 ; EXIT-NEXT:     addi
-; CHECK-NEXT:    add
+; EXIT-NEXT:     add
 ; CHECK-NEXT:    bne
 entry:
   br label %loop

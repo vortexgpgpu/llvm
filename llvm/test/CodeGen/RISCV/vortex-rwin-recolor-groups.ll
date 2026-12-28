@@ -38,10 +38,8 @@ define void @acc(ptr %a, ptr %out, i32 %n) {
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUPS-NEXT:    li a3, 0
 ; GROUPS-NEXT:    addi a4, a0, 32
-; GROUPS-NEXT:    csrr a0, tmask
-; GROUPS-NEXT:    vx_rpfx 1, 1, 0, 0
-; GROUPS-NEXT:    mv x40, x36
 ; GROUPS-NEXT:    vx_rwin 1, 1, 0, 0
+; GROUPS-NEXT:    mv x40, x36
 ; GROUPS-NEXT:    mv x41, x37
 ; GROUPS-NEXT:    mv x42, x38
 ; GROUPS-NEXT:    mv x43, x39
@@ -53,11 +51,11 @@ define void @acc(ptr %a, ptr %out, i32 %n) {
 ; GROUPS-NEXT:    mv x45, x37
 ; GROUPS-NEXT:    mv x46, x38
 ; GROUPS-NEXT:    mv x47, x39
+; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
+; GROUPS-NEXT:    csrr a0, tmask
 ; GROUPS-NEXT:  .LBB0_1: # %loop
 ; GROUPS-NEXT:    # =>This Inner Loop Header: Depth=1
-; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUPS-NEXT:    lw a5, -20(a4)
-; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUPS-NEXT:    lw t5, -24(a4)
 ; GROUPS-NEXT:    lw s1, -28(a4)
 ; GROUPS-NEXT:    lw s0, -32(a4)
@@ -93,17 +91,16 @@ define void @acc(ptr %a, ptr %out, i32 %n) {
 ; GROUPS-NEXT:    add x47, x47, t6
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUPS-NEXT:    addi a5, a4, 16
-; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUPS-NEXT:    lw t5, 24(a4)
 ; GROUPS-NEXT:    lw s1, 20(a4)
 ; GROUPS-NEXT:    lw s0, 16(a4)
 ; GROUPS-NEXT:    addi a3, a3, 1
-; GROUPS-NEXT:    sltu a6, a3, a2
 ; GROUPS-NEXT:    vx_rwin 1, 1, 0, 0
 ; GROUPS-NEXT:    add x46, x46, t5
 ; GROUPS-NEXT:    add x45, x45, s1
 ; GROUPS-NEXT:    add x44, x44, s0
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
+; GROUPS-NEXT:    sltu a6, a3, a2
 ; GROUPS-NEXT:    vx_pred a6, a0
 ; GROUPS-NEXT:    mv a4, a5
 ; GROUPS-NEXT:    bnez a6, .LBB0_1
@@ -125,8 +122,8 @@ define void @acc(ptr %a, ptr %out, i32 %n) {
 ; GROUPS-NEXT:    sw x45, 52(a1)
 ; GROUPS-NEXT:    sw x46, 56(a1)
 ; GROUPS-NEXT:    sw x47, 60(a1)
-; GROUPS-NEXT:    lw s0, 12(sp) # 4-byte Folded Reload
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
+; GROUPS-NEXT:    lw s0, 12(sp) # 4-byte Folded Reload
 ; GROUPS-NEXT:    lw s1, 8(sp) # 4-byte Folded Reload
 ; GROUPS-NEXT:    .cfi_restore s0
 ; GROUPS-NEXT:    .cfi_restore s1

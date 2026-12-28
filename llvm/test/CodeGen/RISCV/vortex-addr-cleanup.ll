@@ -20,43 +20,43 @@ define i32 @stencil(ptr %I, i32 %x, i32 %y, i32 %w) {
 ; BASE-LABEL: stencil:
 ; BASE:       # %bb.0: # %entry
 ; BASE-NEXT:    addi a4, a2, -1
-; BASE-NEXT:    mul a4, a4, a3
 ; BASE-NEXT:    slli a1, a1, 2
-; BASE-NEXT:    mul a7, a3, a2
-; BASE-NEXT:    addi t2, a1, 4
-; BASE-NEXT:    slli a5, a4, 2
-; BASE-NEXT:    add a4, a0, a5
+; BASE-NEXT:    mul a4, a4, a3
 ; BASE-NEXT:    addi a5, a1, -4
+; BASE-NEXT:    slli a4, a4, 2
+; BASE-NEXT:    addi t0, a1, 4
+; BASE-NEXT:    add a4, a0, a4
+; BASE-NEXT:    mul t1, a3, a2
 ; BASE-NEXT:    add a6, a4, a5
-; BASE-NEXT:    add t0, a4, a1
-; BASE-NEXT:    add a4, a4, t2
-; BASE-NEXT:    slli a7, a7, 2
-; BASE-NEXT:    add a7, a0, a7
+; BASE-NEXT:    add a7, a4, a1
+; BASE-NEXT:    add a4, a4, t0
+; BASE-NEXT:    slli t1, t1, 2
 ; BASE-NEXT:    addi a2, a2, 1
+; BASE-NEXT:    add t1, a0, t1
 ; BASE-NEXT:    mul a2, a2, a3
-; BASE-NEXT:    add a3, a7, a5
-; BASE-NEXT:    add t1, a7, a1
-; BASE-NEXT:    add a7, a7, t2
+; BASE-NEXT:    add a3, t1, a5
 ; BASE-NEXT:    slli a2, a2, 2
+; BASE-NEXT:    add t2, t1, a1
 ; BASE-NEXT:    add a0, a0, a2
+; BASE-NEXT:    add t1, t1, t0
 ; BASE-NEXT:    add a5, a0, a5
 ; BASE-NEXT:    add a1, a0, a1
+; BASE-NEXT:    add a0, a0, t0
 ; BASE-NEXT:    lw a2, 0(a6)
-; BASE-NEXT:    lw t0, 0(t0)
+; BASE-NEXT:    lw a7, 0(a7)
 ; BASE-NEXT:    lw a4, 0(a4)
 ; BASE-NEXT:    lw a3, 0(a3)
-; BASE-NEXT:    lw a6, 0(t1)
-; BASE-NEXT:    lw a7, 0(a7)
+; BASE-NEXT:    lw a6, 0(t2)
+; BASE-NEXT:    lw t0, 0(t1)
 ; BASE-NEXT:    lw a5, 0(a5)
 ; BASE-NEXT:    lw a1, 0(a1)
-; BASE-NEXT:    add a0, a0, t2
 ; BASE-NEXT:    lw a0, 0(a0)
-; BASE-NEXT:    add a2, a2, t0
+; BASE-NEXT:    add a2, a2, a7
+; BASE-NEXT:    add a6, a6, t0
 ; BASE-NEXT:    add a3, a4, a3
+; BASE-NEXT:    add a4, a6, a5
 ; BASE-NEXT:    add a2, a2, a3
-; BASE-NEXT:    add a6, a6, a7
-; BASE-NEXT:    add a3, a6, a5
-; BASE-NEXT:    add a1, a3, a1
+; BASE-NEXT:    add a1, a4, a1
 ; BASE-NEXT:    add a1, a2, a1
 ; BASE-NEXT:    add a0, a1, a0
 ; BASE-NEXT:    ret
@@ -64,33 +64,33 @@ define i32 @stencil(ptr %I, i32 %x, i32 %y, i32 %w) {
 ; CLEAN-LABEL: stencil:
 ; CLEAN:       # %bb.0: # %entry
 ; CLEAN-NEXT:    addi a4, a2, -1
-; CLEAN-NEXT:    mul a4, a4, a3
 ; CLEAN-NEXT:    mul a2, a3, a2
+; CLEAN-NEXT:    mul a4, a4, a3
 ; CLEAN-NEXT:    slli a1, a1, 2
-; CLEAN-NEXT:    add a5, a0, a1
 ; CLEAN-NEXT:    slli a4, a4, 2
-; CLEAN-NEXT:    add a4, a5, a4
 ; CLEAN-NEXT:    slli a2, a2, 2
-; CLEAN-NEXT:    add a0, a0, a1
-; CLEAN-NEXT:    add a0, a0, a2
+; CLEAN-NEXT:    add a5, a0, a1
+; CLEAN-NEXT:    add a1, a0, a1
+; CLEAN-NEXT:    add a2, a5, a2
 ; CLEAN-NEXT:    slli a3, a3, 2
-; CLEAN-NEXT:    add a3, a0, a3
-; CLEAN-NEXT:    lw a1, 0(a0)
-; CLEAN-NEXT:    lw a2, 4(a0)
-; CLEAN-NEXT:    lw a5, -4(a4)
-; CLEAN-NEXT:    lw a6, 0(a4)
-; CLEAN-NEXT:    lw a4, 4(a4)
-; CLEAN-NEXT:    lw a7, -4(a0)
-; CLEAN-NEXT:    lw a0, -4(a3)
+; CLEAN-NEXT:    add a0, a1, a4
+; CLEAN-NEXT:    add a3, a2, a3
+; CLEAN-NEXT:    lw a1, -4(a0)
+; CLEAN-NEXT:    lw a4, 0(a0)
+; CLEAN-NEXT:    lw a0, 4(a0)
+; CLEAN-NEXT:    lw a5, -4(a2)
+; CLEAN-NEXT:    lw a6, 0(a2)
+; CLEAN-NEXT:    lw a7, 4(a2)
+; CLEAN-NEXT:    lw a2, -4(a3)
 ; CLEAN-NEXT:    lw t0, 0(a3)
 ; CLEAN-NEXT:    lw a3, 4(a3)
-; CLEAN-NEXT:    add a1, a1, a2
-; CLEAN-NEXT:    add a5, a5, a6
-; CLEAN-NEXT:    add a4, a4, a7
+; CLEAN-NEXT:    add a1, a1, a4
+; CLEAN-NEXT:    add a4, a6, a7
+; CLEAN-NEXT:    add a0, a0, a5
+; CLEAN-NEXT:    add a2, a4, a2
 ; CLEAN-NEXT:    add a0, a1, a0
-; CLEAN-NEXT:    add a1, a5, a4
-; CLEAN-NEXT:    add a0, a0, t0
-; CLEAN-NEXT:    add a0, a1, a0
+; CLEAN-NEXT:    add a2, a2, t0
+; CLEAN-NEXT:    add a0, a0, a2
 ; CLEAN-NEXT:    add a0, a0, a3
 ; CLEAN-NEXT:    ret
 ;
@@ -184,11 +184,11 @@ define i32 @volatile_atomic(ptr %p, i32 %x) {
 ; BASE-LABEL: volatile_atomic:
 ; BASE:       # %bb.0: # %entry
 ; BASE-NEXT:    slli a2, a1, 2
+; BASE-NEXT:    addi a1, a1, 2
 ; BASE-NEXT:    add a2, a2, a0
 ; BASE-NEXT:    lw a0, 4(a2)
 ; BASE-NEXT:    lw a3, 4(a2)
 ; BASE-NEXT:    lw a4, 8(a2)
-; BASE-NEXT:    addi a1, a1, 2
 ; BASE-NEXT:    sw a1, 8(a2)
 ; BASE-NEXT:    add a3, a0, a3
 ; BASE-NEXT:    add a0, a3, a4
@@ -197,11 +197,11 @@ define i32 @volatile_atomic(ptr %p, i32 %x) {
 ; CLEAN-LABEL: volatile_atomic:
 ; CLEAN:       # %bb.0: # %entry
 ; CLEAN-NEXT:    slli a2, a1, 2
+; CLEAN-NEXT:    addi a1, a1, 2
 ; CLEAN-NEXT:    add a2, a0, a2
 ; CLEAN-NEXT:    lw a0, 4(a2)
 ; CLEAN-NEXT:    lw a3, 4(a2)
 ; CLEAN-NEXT:    lw a4, 8(a2)
-; CLEAN-NEXT:    addi a1, a1, 2
 ; CLEAN-NEXT:    sw a1, 8(a2)
 ; CLEAN-NEXT:    add a3, a0, a3
 ; CLEAN-NEXT:    add a0, a3, a4

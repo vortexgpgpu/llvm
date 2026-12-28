@@ -61,18 +61,18 @@ define void @move8(<4 x i32> %src, <4 x i32> %dst) {
 ;
 ; TU-LABEL: move8:
 ; TU:       # %bb.0:
-; TU-NEXT:    lw a5, 12(a0)
-; TU-NEXT:    lw a4, 8(a0)
-; TU-NEXT:    lw a3, 4(a0)
-; TU-NEXT:    lw a2, 0(a0)
-; TU-NEXT:    lw t6, 12(a1)
-; TU-NEXT:    lw t5, 8(a1)
-; TU-NEXT:    lw t4, 4(a1)
-; TU-NEXT:    lw t3, 0(a1)
+; TU-NEXT:    lw a5, 12(a1)
+; TU-NEXT:    lw t6, 12(a0)
+; TU-NEXT:    lw t5, 8(a0)
+; TU-NEXT:    lw t4, 4(a0)
+; TU-NEXT:    lw t3, 0(a0)
+; TU-NEXT:    lw a4, 8(a1)
+; TU-NEXT:    lw a3, 4(a1)
+; TU-NEXT:    lw a2, 0(a1)
 ; TU-NEXT:    vx_rpfx 1, 0, 0, 0
-; TU-NEXT:    vx_ldm x32, 36(a2)
+; TU-NEXT:    vx_ldm x32, 36(t3)
 ; TU-NEXT:    vx_rpfx 0, 0, 1, 0
-; TU-NEXT:    vx_stm x32, 36(t3)
+; TU-NEXT:    vx_stm x32, 36(a2)
 ; TU-NEXT:    ret
   %f = call <8 x i32> @llvm.riscv.vx.ldm.v8i32.v4i32(<4 x i32> %src, i32 36)
   call void @llvm.riscv.vx.stm.v8i32.v4i32(<8 x i32> %f, <4 x i32> %dst, i32 36)

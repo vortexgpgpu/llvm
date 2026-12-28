@@ -2,12 +2,12 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
 ; RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 ; RUN:   -riscv-vortex-window-sched=0 < %s \
-; RUN:   | FileCheck %s --check-prefixes=VORTEX,VORTEX-XV
+; RUN:   | FileCheck %s --check-prefix=VORTEX
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex < %s | FileCheck %s --check-prefix=GENERIC
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -mcpu=vortex-rv32 < %s \
-; RUN:   | FileCheck %s --check-prefixes=VORTEX,VORTEX-XV
+; RUN:   | FileCheck %s --check-prefix=VORTEX
 ; RUN: llc -mtriple=riscv32 -mattr=+m -mcpu=vortex-rv32 < %s \
-; RUN:   | FileCheck %s --check-prefixes=VORTEX,VORTEX-NOXV
+; RUN:   | FileCheck %s --check-prefix=VORTEX
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+xvortex -riscv-vortex-max-regs=64 \
 ; RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 ; RUN:   -riscv-vortex-window-sched=0 -riscv-vortex-default-tune=false < %s \
@@ -17,27 +17,101 @@
 ; RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 ; RUN:   -riscv-vortex-window-sched=0 < %s \
 ; RUN:   | FileCheck %s --check-prefix=VORTEX64
+; RUN: llc -mtriple=riscv64 -mattr=+m,+xvortex -mcpu=vortex-rv64 < %s \
+; RUN:   | FileCheck %s --check-prefix=VORTEX64
+; RUN: llc -mtriple=riscv64 -mattr=+m -mcpu=vortex-rv64 < %s \
+; RUN:   | FileCheck %s --check-prefix=VORTEX64-NOXV
 
 ; Vortex code with register windows is tuned for the Vortex core of its XLEN
 ; unless a CPU or a tuning is named; 32-register code keeps generic tuning
-; unless it names the core. The in-order model issues the independent
-; multiply in the shadow of the 24-cycle load (25 at XLEN 64) before the add
-; that waits for it, where generic tuning, which has no model, keeps the
-; source order. A function that names its tuning keeps it. (The window
-; scheduler is off so that the generic scheduler orders both.) With XVortex
-; the bank hints give the add a register that keeps the second multiply's
-; sources in different register-file banks (a1, a4 rather than a0, a4).
+; unless it names the core. A function that names its tuning keeps it. (The
+; window scheduler is off so that the generic scheduler orders the code.)
+;
+; @div: the in-order model gives the divide eight issue slots (fourteen at
+; XLEN 64) and the load four (five at XLEN 64), so the divide issues first and the independent
+; multiply, xor and adds fill its latency before the add that reads it.
+; Generic tuning, which has no model (latency 1, a load 4), issues the load
+; first and the divide's reader right behind it.
+;
+; @f: at XLEN 64 the model issues the independent multiply (three slots) in
+; the shadow of the load before the add that waits for it. With XVortex the
+; bank hints then give that add a register that keeps the second multiply's
+; sources in different register-file banks (a1 and a4 rather than a0 and a4).
+
+define i32 @div(ptr %p, i32 %a, i32 %b, i32 %c) {
+; VORTEX-LABEL: div:
+; VORTEX:       # %bb.0:
+; VORTEX-NEXT:    divu a4, a1, a2
+; VORTEX-NEXT:    lw a0, 0(a0)
+; VORTEX-NEXT:    add a0, a0, a1
+; VORTEX-NEXT:    mul a1, a2, a3
+; VORTEX-NEXT:    xor a2, a2, a3
+; VORTEX-NEXT:    mul a0, a0, a1
+; VORTEX-NEXT:    add a3, a4, a3
+; VORTEX-NEXT:    add a0, a0, a2
+; VORTEX-NEXT:    add a0, a0, a3
+; VORTEX-NEXT:    ret
+;
+; GENERIC-LABEL: div:
+; GENERIC:       # %bb.0:
+; GENERIC-NEXT:    lw a0, 0(a0)
+; GENERIC-NEXT:    divu a4, a1, a2
+; GENERIC-NEXT:    mul a5, a2, a3
+; GENERIC-NEXT:    xor a2, a2, a3
+; GENERIC-NEXT:    add a3, a4, a3
+; GENERIC-NEXT:    add a0, a0, a1
+; GENERIC-NEXT:    mul a0, a0, a5
+; GENERIC-NEXT:    add a2, a2, a3
+; GENERIC-NEXT:    add a0, a0, a2
+; GENERIC-NEXT:    ret
+;
+; VORTEX64-LABEL: div:
+; VORTEX64:       # %bb.0:
+; VORTEX64-NEXT:    divuw a4, a1, a2
+; VORTEX64-NEXT:    lw a0, 0(a0)
+; VORTEX64-NEXT:    mul a5, a2, a3
+; VORTEX64-NEXT:    add a0, a0, a1
+; VORTEX64-NEXT:    mul a0, a0, a5
+; VORTEX64-NEXT:    xor a2, a2, a3
+; VORTEX64-NEXT:    add a3, a4, a3
+; VORTEX64-NEXT:    add a0, a0, a2
+; VORTEX64-NEXT:    addw a0, a0, a3
+; VORTEX64-NEXT:    ret
+;
+; VORTEX64-NOXV-LABEL: div:
+; VORTEX64-NOXV:       # %bb.0:
+; VORTEX64-NOXV-NEXT:    divuw a4, a1, a2
+; VORTEX64-NOXV-NEXT:    lw a0, 0(a0)
+; VORTEX64-NOXV-NEXT:    mul a5, a2, a3
+; VORTEX64-NOXV-NEXT:    add a0, a0, a1
+; VORTEX64-NOXV-NEXT:    mul a0, a0, a5
+; VORTEX64-NOXV-NEXT:    xor a2, a2, a3
+; VORTEX64-NOXV-NEXT:    add a3, a4, a3
+; VORTEX64-NOXV-NEXT:    add a0, a0, a2
+; VORTEX64-NOXV-NEXT:    addw a0, a0, a3
+; VORTEX64-NOXV-NEXT:    ret
+  %x = load i32, ptr %p
+  %q = udiv i32 %a, %b
+  %y = add i32 %x, %a
+  %r = add i32 %q, %c
+  %m = mul i32 %b, %c
+  %z = mul i32 %y, %m
+  %u = xor i32 %b, %c
+  %w = add i32 %z, %u
+  %v = add i32 %w, %r
+  ret i32 %v
+}
 
 define i32 @f(ptr %p, i32 %a, i32 %b, i32 %c) {
-; VORTEX-XV-LABEL: f:
-; VORTEX-XV:       # %bb.0:
-; VORTEX-XV-NEXT:    lw a0, 0(a0)
-; VORTEX-XV-NEXT:    mul a4, a2, a3
-; VORTEX-XV-NEXT:    add a1, a0, a1
-; VORTEX-XV-NEXT:    mul a0, a1, a4
-; VORTEX-XV-NEXT:    xor a2, a2, a3
-; VORTEX-XV-NEXT:    add a0, a0, a2
-; VORTEX-XV-NEXT:    ret
+; VORTEX-LABEL: f:
+; VORTEX:       # %bb.0:
+; VORTEX-NEXT:    lw a0, 0(a0)
+; VORTEX-NEXT:    add a0, a0, a1
+; VORTEX-NEXT:    mul a1, a2, a3
+; VORTEX-NEXT:    mul a0, a0, a1
+; VORTEX-NEXT:    xor a2, a2, a3
+; VORTEX-NEXT:    add a0, a0, a2
+; VORTEX-NEXT:    ret
 ;
 ; GENERIC-LABEL: f:
 ; GENERIC:       # %bb.0:
@@ -49,16 +123,6 @@ define i32 @f(ptr %p, i32 %a, i32 %b, i32 %c) {
 ; GENERIC-NEXT:    add a0, a0, a2
 ; GENERIC-NEXT:    ret
 ;
-; VORTEX-NOXV-LABEL: f:
-; VORTEX-NOXV:       # %bb.0:
-; VORTEX-NOXV-NEXT:    lw a0, 0(a0)
-; VORTEX-NOXV-NEXT:    mul a4, a2, a3
-; VORTEX-NOXV-NEXT:    add a0, a0, a1
-; VORTEX-NOXV-NEXT:    mul a0, a0, a4
-; VORTEX-NOXV-NEXT:    xor a2, a2, a3
-; VORTEX-NOXV-NEXT:    add a0, a0, a2
-; VORTEX-NOXV-NEXT:    ret
-;
 ; VORTEX64-LABEL: f:
 ; VORTEX64:       # %bb.0:
 ; VORTEX64-NEXT:    lw a0, 0(a0)
@@ -68,6 +132,16 @@ define i32 @f(ptr %p, i32 %a, i32 %b, i32 %c) {
 ; VORTEX64-NEXT:    xor a2, a2, a3
 ; VORTEX64-NEXT:    addw a0, a0, a2
 ; VORTEX64-NEXT:    ret
+;
+; VORTEX64-NOXV-LABEL: f:
+; VORTEX64-NOXV:       # %bb.0:
+; VORTEX64-NOXV-NEXT:    lw a0, 0(a0)
+; VORTEX64-NOXV-NEXT:    mul a4, a2, a3
+; VORTEX64-NOXV-NEXT:    add a0, a0, a1
+; VORTEX64-NOXV-NEXT:    mul a0, a0, a4
+; VORTEX64-NOXV-NEXT:    xor a2, a2, a3
+; VORTEX64-NOXV-NEXT:    addw a0, a0, a2
+; VORTEX64-NOXV-NEXT:    ret
   %x = load i32, ptr %p
   %y = add i32 %x, %a
   %m = mul i32 %b, %c
@@ -81,37 +155,62 @@ define i32 @tuned(ptr %p, i32 %a, i32 %b, i32 %c) "tune-cpu"="generic" {
 ; VORTEX-LABEL: tuned:
 ; VORTEX:       # %bb.0:
 ; VORTEX-NEXT:    lw a0, 0(a0)
-; VORTEX-NEXT:    add a0, a0, a1
-; VORTEX-NEXT:    mul a1, a2, a3
-; VORTEX-NEXT:    mul a0, a0, a1
+; VORTEX-NEXT:    divu a4, a1, a2
+; VORTEX-NEXT:    mul a5, a2, a3
 ; VORTEX-NEXT:    xor a2, a2, a3
+; VORTEX-NEXT:    add a3, a4, a3
+; VORTEX-NEXT:    add a0, a0, a1
+; VORTEX-NEXT:    mul a0, a0, a5
+; VORTEX-NEXT:    add a2, a2, a3
 ; VORTEX-NEXT:    add a0, a0, a2
 ; VORTEX-NEXT:    ret
 ;
 ; GENERIC-LABEL: tuned:
 ; GENERIC:       # %bb.0:
 ; GENERIC-NEXT:    lw a0, 0(a0)
-; GENERIC-NEXT:    add a0, a0, a1
-; GENERIC-NEXT:    mul a1, a2, a3
-; GENERIC-NEXT:    mul a0, a0, a1
+; GENERIC-NEXT:    divu a4, a1, a2
+; GENERIC-NEXT:    mul a5, a2, a3
 ; GENERIC-NEXT:    xor a2, a2, a3
+; GENERIC-NEXT:    add a3, a4, a3
+; GENERIC-NEXT:    add a0, a0, a1
+; GENERIC-NEXT:    mul a0, a0, a5
+; GENERIC-NEXT:    add a2, a2, a3
 ; GENERIC-NEXT:    add a0, a0, a2
 ; GENERIC-NEXT:    ret
 ;
 ; VORTEX64-LABEL: tuned:
 ; VORTEX64:       # %bb.0:
 ; VORTEX64-NEXT:    lw a0, 0(a0)
-; VORTEX64-NEXT:    add a0, a0, a1
-; VORTEX64-NEXT:    mul a1, a2, a3
-; VORTEX64-NEXT:    mul a0, a0, a1
+; VORTEX64-NEXT:    divuw a4, a1, a2
+; VORTEX64-NEXT:    mul a5, a2, a3
 ; VORTEX64-NEXT:    xor a2, a2, a3
+; VORTEX64-NEXT:    add a3, a4, a3
+; VORTEX64-NEXT:    add a0, a0, a1
+; VORTEX64-NEXT:    mul a0, a0, a5
+; VORTEX64-NEXT:    add a2, a2, a3
 ; VORTEX64-NEXT:    addw a0, a0, a2
 ; VORTEX64-NEXT:    ret
+;
+; VORTEX64-NOXV-LABEL: tuned:
+; VORTEX64-NOXV:       # %bb.0:
+; VORTEX64-NOXV-NEXT:    lw a0, 0(a0)
+; VORTEX64-NOXV-NEXT:    divuw a4, a1, a2
+; VORTEX64-NOXV-NEXT:    mul a5, a2, a3
+; VORTEX64-NOXV-NEXT:    xor a2, a2, a3
+; VORTEX64-NOXV-NEXT:    add a3, a4, a3
+; VORTEX64-NOXV-NEXT:    add a0, a0, a1
+; VORTEX64-NOXV-NEXT:    mul a0, a0, a5
+; VORTEX64-NOXV-NEXT:    add a2, a2, a3
+; VORTEX64-NOXV-NEXT:    addw a0, a0, a2
+; VORTEX64-NOXV-NEXT:    ret
   %x = load i32, ptr %p
+  %q = udiv i32 %a, %b
   %y = add i32 %x, %a
+  %r = add i32 %q, %c
   %m = mul i32 %b, %c
   %z = mul i32 %y, %m
   %u = xor i32 %b, %c
-  %v = add i32 %z, %u
+  %w = add i32 %z, %u
+  %v = add i32 %w, %r
   ret i32 %v
 }

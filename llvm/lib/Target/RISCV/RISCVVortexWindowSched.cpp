@@ -250,10 +250,11 @@ protected:
   }
 };
 
-// Vortex issues in order and its latencies are long (24 cycles for a load),
-// so the scheduler hides them by starting independent work early, which keeps
-// more values live. Where that overflows the registers the allocator has, the
-// spill code costs more than the latency saved. After scheduling a region,
+// Vortex issues in order and its long-latency operations (loads, multiplies,
+// FP) take several issue slots, so the scheduler hides them by starting
+// independent work early, which keeps more values live. Where that overflows
+// the registers the allocator has, the spill code costs more than the latency
+// saved. After scheduling a region,
 // if any pressure set exceeds its allocatable limit by more than in the
 // region's original order, the original order is restored.
 //

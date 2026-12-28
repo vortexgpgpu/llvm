@@ -48,9 +48,9 @@ define void @gemm_loop(ptr %a, ptr %b, ptr %c, i32 %n) {
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
 ; CHECK-NEXT:    addi a3, a3, -1
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
-; CHECK-NEXT:    seqz a5, a3
 ; CHECK-NEXT:    addi a1, a1, 32
 ; CHECK-NEXT:    addi a0, a0, 32
+; CHECK-NEXT:    seqz a5, a3
 ; CHECK-NEXT:    vx_rpfx 1, 1, 1, 0
 ; CHECK-NEXT:    vx_wmma x32, x42, x52, 2, 0
 ; CHECK-NEXT:    vx_pred_n a5, a2

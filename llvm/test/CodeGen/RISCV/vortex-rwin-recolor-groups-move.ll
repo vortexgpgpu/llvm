@@ -9,20 +9,20 @@
 
 ; The recoloring moves of <4 x i32> values, each a group of four registers:
 ; a group alone into a free aligned group of another window (value_move:
-; x28..x31 -> x92..x95), and a field's values moved together, groups and a
+; x52..x55 -> x92..x95), and a field's values moved together, groups and a
 ; scalar (group_move). An exchange of two aligned blocks moves every value in
-; them, a scalar inside the block with the groups (group_move: x49 -> x29 with
-; x48..x51 -> x28..x31).
+; them, the scalars inside a block with the group (group_move: x12, x14 and
+; x15 -> x32, x34 and x35 with x32..x35 -> x12..x15).
 
 ; CHECK:      Recolor exchange of 4 from 28 and 60
 ; CHECK:      Recolor value to window 2
-; CHECK-NEXT: Recolor gain 2.000000e+00: %{{[0-9]+}} $x28_x29_x30_x31->$x92_x93_x94_x95{{$}}
-; CHECK:      Recolor value_move: cost 5.800000e+01 -> 4.900000e+01, 7 values moved
+; CHECK-NEXT: Recolor gain 2.000000e+00: %{{[0-9]+}} $x52_x53_x54_x55->$x92_x93_x94_x95{{$}}
+; CHECK:      Recolor value_move: cost 6.000000e+01 -> 4.900000e+01, 7 values moved
 ; CHECK:      Recolor group to window 1
 ; CHECK-NEXT: Recolor gain 2.000000e+00: %{{[0-9]+}} $x13->$x49 %{{[0-9]+}} $x16_x17_x18_x19->$x52_x53_x54_x55 %{{[0-9]+}} $x16_x17_x18_x19->$x56_x57_x58_x59{{$}}
-; CHECK:      Recolor exchange of 4 from 28 and 48
-; CHECK-NEXT: Recolor gain 1.000000e+00: %{{[0-9]+}} $x28_x29_x30_x31->$x48_x49_x50_x51 %{{[0-9]+}} $x49->$x29 %{{[0-9]+}} $x50->$x30 %{{[0-9]+}} $x51->$x31{{$}}
-; CHECK:      Recolor group_move: cost 2.600000e+01 -> 2.300000e+01, 7 values moved
+; CHECK:      Recolor exchange of 4 from 12 and 32
+; CHECK-NEXT: Recolor gain 2.000000e+00: %{{[0-9]+}} $x12->$x32 %{{[0-9]+}} $x14->$x34 %{{[0-9]+}} $x15->$x35 %{{[0-9]+}} $x32_x33_x34_x35->$x12_x13_x14_x15{{$}}
+; CHECK:      Recolor group_move: cost 2.900000e+01 -> 2.500000e+01, 7 values moved
 
 define void @value_move(ptr %a, ptr %out, i32 %n) {
 entry:

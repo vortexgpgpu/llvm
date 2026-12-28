@@ -10,8 +10,8 @@
 ; the stack slot in rs1) and the group copies as eight moves, and exchanges
 ; two aligned blocks of eight.
 
-; CHECK: Recolor exchange of 8 from 24 and 32
-; CHECK: Recolor spill: cost 9.400000e+01 -> 7.000000e+01, 60 values moved
+; CHECK: Recolor exchange of 8 from 16 and 40
+; CHECK: Recolor spill: cost 1.250000e+02 -> 1.190000e+02, 15 values moved
 
 define void @spill(ptr %a, ptr %s, ptr %out, i32 %n) {
 entry:

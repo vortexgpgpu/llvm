@@ -4,6 +4,11 @@
 # RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
 # RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-revert=false \
 # RUN:   -run-pass=machine-scheduler %s -o - | FileCheck %s --check-prefix=MOVED
+# RUN: %if asserts %{ llc -mtriple=riscv32 \
+# RUN:   -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -run-pass=machine-scheduler \
+# RUN:   -debug-only=riscv-vortex-window-sched %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=DEBUG %}
 
 # The K-loop preheader of the 64-register sgemm_tcu kernel (default
 # configuration): it builds a window-0 quad of lane offsets with inline-asm
@@ -29,28 +34,29 @@
 # MOVED:       undef %{{[0-9]+}}.sub_gpr_lane3_then_sub_32:vxtcuacc8 = COPY $x0_w
 # MOVED:       SRLI
 
+# DEBUG: Vortex schedule of %bb.1 ({{[0-9]+}} instrs, builds a group): raises the pressure, original order kept
+
 # build_quad: a quad loaded lane by lane next to a chain of adds, the region
-# far from half full. The schedule starts the loads first, which makes the
-# quad live from its first lane across the chain and raises the integer
-# pressure: it is not kept (KEPT). Without the check (MOVED) the loads go
-# first.
+# far from half full. Without the issue-slot model the schedule started the
+# loads first and raised the integer pressure, which the lane-by-lane check
+# does not keep. With the slot model, the loads fill the slots between the
+# adds, one lane at a time, at the same pressure as the original order, and
+# the schedule is kept with and without the check.
 
 # KEPT-LABEL:  name: build_quad
 # KEPT:        ADDI %{{[0-9]+}}, 1
 # KEPT-NEXT:   ADDI %{{[0-9]+}}, 2
-# KEPT-NEXT:   ADDI %{{[0-9]+}}, 3
-# KEPT-NEXT:   ADDI %{{[0-9]+}}, 4
 # KEPT-NEXT:   undef %{{[0-9]+}}.sub_gpr_lane0:{{.*}} = LW %{{[0-9]+}}, 0
+# KEPT-NEXT:   ADDI %{{[0-9]+}}, 3
 # KEPT-NEXT:   .sub_gpr_lane1:{{.*}} = LW
+# KEPT-NEXT:   ADDI %{{[0-9]+}}, 4
 # KEPT-NEXT:   .sub_gpr_lane2:{{.*}} = LW
 # KEPT-NEXT:   .sub_gpr_lane3:{{.*}} = LW
 
 # MOVED-LABEL: name: build_quad
-# MOVED:       undef %{{[0-9]+}}.sub_gpr_lane0:{{.*}} = LW %{{[0-9]+}}, 0
-# MOVED-NEXT:  .sub_gpr_lane1:{{.*}} = LW
-# MOVED-NEXT:  .sub_gpr_lane2:{{.*}} = LW
-# MOVED-NEXT:  .sub_gpr_lane3:{{.*}} = LW
-# MOVED:       ADDI %{{[0-9]+}}, 1
+# MOVED:       ADDI %{{[0-9]+}}, 2
+# MOVED-NEXT:  undef %{{[0-9]+}}.sub_gpr_lane0:{{.*}} = LW %{{[0-9]+}}, 0
+# MOVED-NEXT:  ADDI %{{[0-9]+}}, 3
 
 ---
 name:            stcu_preheader

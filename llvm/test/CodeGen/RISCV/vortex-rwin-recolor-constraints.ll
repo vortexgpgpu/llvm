@@ -27,7 +27,7 @@
 ; The loop of vortex-rwin-recolor.ll, with a loop invariant and a loop
 ; temporary also read by inline asm, whose operands the window placement
 ; cannot give windows (their class keeps them in x1..x31). The recoloring
-; moves other values between windows (32 -> 21 window writes) but neither
+; moves other values between windows (32 -> 24 window writes) but neither
 ; inline-asm operand: each move keeps a value in its register class. The
 ; phase sweeps (with the tie votes) use the same moves.
 
@@ -37,8 +37,8 @@
 
 ; BASE:     32 riscv-vortex-reg-window     - Number of vx_rwin instructions inserted
 ; BASE-NOT: riscv-vortex-window-recolor
-; RECOLOR:  21 riscv-vortex-reg-window     - Number of vx_rwin instructions inserted
-; RECOLOR:  10 riscv-vortex-window-recolor - Number of virtual registers moved to another window
+; RECOLOR:  24 riscv-vortex-reg-window     - Number of vx_rwin instructions inserted
+; RECOLOR:  4 riscv-vortex-window-recolor - Number of virtual registers moved to another window
 
 define void @kern(ptr noalias %a, ptr noalias readonly %w, i32 %n) {
 entry:
