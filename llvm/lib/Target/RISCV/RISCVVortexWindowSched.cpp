@@ -26,25 +26,30 @@
 //
 // Both schedulers, and the generic one for Vortex code tuned with a
 // scheduling model, keep a region's original order when their schedule
-// exceeds the allocatable registers by more than that order does.
+// exceeds the allocatable registers by more than that order does, or, where
+// register groups are live and the integer registers half full, when it
+// raises the integer pressure at all (VortexScheduleDAGMILive).
 //
 // Both also see the true latency of the values a single-block loop carries
 // to its next iteration (LoopCarriedExitLatency below).
 //
 //===----------------------------------------------------------------------===//
 
+#include "MCTargetDesc/RISCVMCTargetDesc.h"
 #include "RISCV.h"
 #include "RISCVRegisterInfo.h"
-#include "MCTargetDesc/RISCVMCTargetDesc.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/CodeGen/LiveIntervals.h"
 #include "llvm/CodeGen/MachineScheduler.h"
 #include "llvm/CodeGen/MacroFusion.h"
-#include "llvm/CodeGen/RegisterPressure.h"
 #include "llvm/CodeGen/RegisterClassInfo.h"
+#include "llvm/CodeGen/RegisterPressure.h"
 #include "llvm/CodeGen/ScheduleDAGMutation.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/Debug.h"
 #include <climits>
+
+#define DEBUG_TYPE "riscv-vortex-window-sched"
 
 using namespace llvm;
 
@@ -58,6 +63,21 @@ static cl::opt<bool> RevertOverPressure(
     "riscv-vortex-sched-revert", cl::Hidden, cl::init(true),
     cl::desc("Vortex: keep a region's original order when its schedule "
              "exceeds the allocatable registers by more than the original"));
+
+static cl::opt<bool> RevertAll(
+    "riscv-vortex-sched-revert-all", cl::Hidden, cl::init(false),
+    cl::desc("Vortex (testing): put every region back in its original order "
+             "after scheduling it, as if no schedule were kept"));
+
+// A heuristic threshold, not a measured one: the integer pressure, in
+// percent of a GPR pressure set's limit, from which a region with live
+// register groups keeps its original order if its schedule raises the
+// integer or window-0 pressure at all (see VortexScheduleDAGMILive).
+static cl::opt<unsigned> GroupGuardPercent(
+    "riscv-vortex-sched-group-guard-percent", cl::Hidden, cl::init(50),
+    cl::desc("Vortex: integer pressure (percent of the limit) from which a "
+             "region with live register groups keeps its original order if "
+             "its schedule raises the integer pressure at all"));
 
 static cl::opt<bool> LoopCarriedLatency(
     "riscv-vortex-sched-loop-carried-latency", cl::Hidden, cl::init(true),
@@ -236,7 +256,35 @@ protected:
 // spill code costs more than the latency saved. After scheduling a region,
 // if any pressure set exceeds its allocatable limit by more than in the
 // region's original order, the original order is restored.
+//
+// The pressure sets count registers, not where they can go, and register
+// groups make that matter. A group (a fragment, a wide access) takes an
+// aligned run of registers in one window, so the free registers fragment, and
+// the operands an instruction can only name in x0..x31 (inline assembly, the
+// barrier operands) compete for window 0 with the groups the allocator puts
+// there first, its order being low first. A tensor-core loop can stay well
+// under the integer and window-0 limits in every region, yet a schedule that
+// keeps a few more window-0 operands live across its fragment loads makes the
+// allocator spill in the loop. Where the allocator can fail that far under
+// the limit, the limit says little, so, as a heuristic, in a region where a
+// group is live and the integer registers are at least half full
+// (GroupGuardPercent), a schedule that raises the pressure of the integer
+// registers or of the window-0 operands at all is not kept either.
+//
+// The same holds, at any pressure, in a region that builds a group lane by
+// lane (a lane-offset quad of inline-assembly adds, a zeroed accumulator):
+// the group takes its whole aligned run from its first lane on, and where the
+// schedule spreads the lanes among other values the run's placement against
+// them is what the allocator gets wrong: a loop preheader that builds a
+// window-0 quad of lane offsets, its lanes interleaved with the address
+// arithmetic at the same maximum pressure, can make the allocator split the
+// loop's accumulator between two octets and spill.
 class VortexScheduleDAGMILive : public ScheduleDAGMILive {
+  // The register groups of the function (see groups()). The scheduler is
+  // created for each function.
+  SmallVector<Register, 8> Groups;
+  bool GroupsKnown = false;
+
 public:
   using ScheduleDAGMILive::ScheduleDAGMILive;
 
@@ -258,18 +306,42 @@ public:
       ScheduleDAGMILive::schedule();
       return;
     }
-    std::vector<unsigned> Before = maxExcess();
+    std::vector<unsigned> BeforeMax;
+    std::vector<unsigned> Before = maxExcess(BeforeMax);
+    bool HalfFull = halfFull(BeforeMax);
+    bool Builds = !HalfFull && buildsGroup();
+    bool Tight = (HalfFull || Builds) && groupsLive();
+    SlotIndexes &Indexes = *LIS->getSlotIndexes();
+    SlotIndexes::RangeCheckpoint Checkpoint;
+    Indexes.checkpointRange(BB, RegionBegin, RegionEnd, Checkpoint);
     ScheduleDAGMILive::schedule();
-    if (!raisesExcess(Before, maxExcess()))
-      return;
-    restore(Orig);
+    std::vector<unsigned> AfterMax;
+    std::vector<unsigned> After = maxExcess(AfterMax);
+    bool OverLimit = raisesExcess(Before, After);
+    bool Raised = Tight && raisesIntegerPressure(BeforeMax, AfterMax);
+    LLVM_DEBUG(dbgs() << "Vortex schedule of " << printMBBReference(*BB) << " ("
+                      << NumInstrs << " instrs"
+                      << (!Tight     ? ""
+                          : HalfFull ? ", groups live, half full"
+                                     : ", builds a group")
+                      << ")"
+                      << (OverLimit ? ": over the limit, original order kept"
+                          : Raised  ? ": raises the pressure, original order "
+                                      "kept"
+                                    : "")
+                      << "\n");
+    if (OverLimit || Raised || RevertAll)
+      restore(Orig, Checkpoint);
+    else
+      Indexes.discardCheckpoint(Checkpoint);
   }
 
 private:
   // Maximum excess per pressure set over its allocatable limit, over the
   // region as it stands: walk it bottom up from the live-outs, the region
-  // boundary included, as buildDAGWithRegPressure counts it.
-  std::vector<unsigned> maxExcess() {
+  // boundary included, as buildDAGWithRegPressure counts it. Max gets the
+  // maximum pressure of each set.
+  std::vector<unsigned> maxExcess(std::vector<unsigned> &Max) {
     IntervalPressure P;
     RegPressureTracker T(P);
     T.init(&MF, RegClassInfo, LIS, BB, LiveRegionEnd, ShouldTrackLaneMasks,
@@ -282,6 +354,7 @@ private:
     while (T.getPos() != Top)
       T.recede();
     T.closeRegion();
+    Max = P.MaxSetPressure;
     std::vector<unsigned> E(P.MaxSetPressure.size(), 0);
     for (unsigned I = 0, N = E.size(); I != N; ++I) {
       unsigned Limit = RegClassInfo->getRegPressureSetLimit(I);
@@ -300,17 +373,123 @@ private:
     return false;
   }
 
+  // Whether a pressure set of all the integer registers is at least
+  // GroupGuardPercent full (half full by default).
+  bool halfFull(ArrayRef<unsigned> Max) const {
+    for (const int *PS = TRI->getRegClassPressureSets(&RISCV::GPRRegClass);
+         *PS != -1; ++PS)
+      if (unsigned(*PS) < Max.size() &&
+          100 * Max[*PS] >=
+              GroupGuardPercent * RegClassInfo->getRegPressureSetLimit(*PS))
+        return true;
+    return false;
+  }
+
+  // Whether the schedule raises the pressure of all the integer registers, or
+  // of the operands only window 0 holds (a set of x0..x31's registers that
+  // the sets of all the integer registers are not).
+  bool raisesIntegerPressure(ArrayRef<unsigned> Before,
+                             ArrayRef<unsigned> After) const {
+    unsigned N = std::min(Before.size(), After.size());
+    const int *All = TRI->getRegClassPressureSets(&RISCV::GPRRegClass);
+    for (const int *PS = All; *PS != -1; ++PS)
+      if (unsigned(*PS) < N && After[*PS] > Before[*PS])
+        return true;
+    for (const int *PS = TRI->getRegClassPressureSets(&RISCV::GPRLoRegClass);
+         *PS != -1; ++PS) {
+      bool InAll = false;
+      for (const int *A = All; *A != -1; ++A)
+        InAll |= *A == *PS;
+      if (!InAll && unsigned(*PS) < N && After[*PS] > Before[*PS])
+        return true;
+    }
+    return false;
+  }
+
+  // Whether a register group (a value of four registers or more) is live in
+  // the region.
+  bool groupsLive() {
+    MachineBasicBlock::iterator First =
+        skipDebugInstructionsForward(RegionBegin, RegionEnd);
+    if (First == RegionEnd)
+      return false;
+    MachineBasicBlock::iterator Last =
+        skipDebugInstructionsBackward(std::prev(RegionEnd), First);
+    SlotIndex Begin = LIS->getInstructionIndex(*First).getBaseIndex();
+    SlotIndex End = LIS->getInstructionIndex(*Last).getDeadSlot();
+    for (Register Reg : groups())
+      if (LIS->getInterval(Reg).overlaps(Begin, End))
+        return true;
+    return false;
+  }
+
+  // The function's register groups (virtual integer registers of four XLEN
+  // registers or more with a live interval), found once per function: the
+  // scheduler creates no virtual registers, so a region's check costs the
+  // number of groups rather than the number of virtual registers.
+  ArrayRef<Register> groups() {
+    if (GroupsKnown)
+      return Groups;
+    GroupsKnown = true;
+    unsigned GroupBits = 4 * TRI->getRegSizeInBits(RISCV::GPRRegClass);
+    for (unsigned I = 0, N = MRI.getNumVirtRegs(); I != N; ++I) {
+      Register Reg = Register::index2VirtReg(I);
+      if (MRI.reg_nodbg_empty(Reg) || !LIS->hasInterval(Reg))
+        continue;
+      const TargetRegisterClass *RC = MRI.getRegClass(Reg);
+      if (TRI->getRegSizeInBits(*RC) >= GroupBits && isInteger(RC))
+        Groups.push_back(Reg);
+    }
+    return Groups;
+  }
+
+  // Whether the region builds a register group lane by lane: an instruction
+  // in it defines a lane (a subregister) of a value of four integer registers
+  // or more.
+  bool buildsGroup() const {
+    unsigned GroupBits = 4 * TRI->getRegSizeInBits(RISCV::GPRRegClass);
+    for (const MachineInstr &MI : make_range(RegionBegin, RegionEnd))
+      for (const MachineOperand &MO : MI.all_defs()) {
+        if (!MO.getReg().isVirtual() || !MO.getSubReg())
+          continue;
+        const TargetRegisterClass *RC = MRI.getRegClass(MO.getReg());
+        if (TRI->getRegSizeInBits(*RC) >= GroupBits && isInteger(RC))
+          return true;
+      }
+    return false;
+  }
+
+  // A class of integer registers: scalars (Zfinx values included) and groups.
+  bool isInteger(const TargetRegisterClass *RC) const {
+    ArrayRef<MCPhysReg> Regs = RC->getRegisters();
+    if (Regs.empty())
+      return false;
+    MCRegUnitRootIterator Root(*TRI->regunits(Regs.front()).begin(), TRI);
+    return Root.isValid() && RISCV::GPRF16RegClass.contains(*Root);
+  }
+
   // Move the instructions back into their original order and fix up the
-  // liveness flags, as AMDGPU's schedule reverting does. Debug instructions
+  // liveness flags, as AMDGPU's schedule reverting does, then give the region
+  // back the slot indexes it had when Checkpoint was taken. Debug instructions
   // have no slot index and no liveness: they only move.
-  void restore(ArrayRef<MachineInstr *> Orig) {
+  //
+  // A schedule not kept must leave no trace. The moves there and back give
+  // the region's instructions new slot indexes, and the allocator weighs a
+  // live range by its length in slot indexes, so without the checkpoint a
+  // region scheduled and put back in its order changes the allocation of the
+  // whole function from what it is with the region never scheduled. The
+  // moves splice within the block: taking an instruction out of it and
+  // inserting it again would also move its operands to other places in the
+  // registers' use lists, whose order the allocator's spill weights (sums of
+  // floating-point numbers) and other passes depend on.
+  void restore(ArrayRef<MachineInstr *> Orig,
+               SlotIndexes::RangeCheckpoint &Checkpoint) {
     // Rebuild the region from its top: each instruction goes right after the
     // one placed before it.
     RegionEnd = RegionBegin;
     for (MachineInstr *MI : Orig) {
       if (MI->getIterator() != RegionEnd) {
-        BB->remove(MI);
-        BB->insert(RegionEnd, MI);
+        BB->splice(RegionEnd, BB, MI->getIterator());
         if (!MI->isDebugInstr())
           LIS->handleMove(*MI, true);
       }
@@ -334,6 +513,7 @@ private:
       RegionEnd = std::next(MI->getIterator());
     }
     RegionBegin = Orig.front()->getIterator();
+    LIS->getSlotIndexes()->restoreRange(Checkpoint);
   }
 };
 

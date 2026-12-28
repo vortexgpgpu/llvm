@@ -1,8 +1,11 @@
 ; REQUIRES: asserts
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   -riscv-vortex-sched-revert=false \
 ; RUN:   -riscv-vortex-max-regs=256 -o /dev/null \
 ; RUN:   -debug-only=riscv-vortex-window-recolor < %s 2>&1 \
 ; RUN:   | FileCheck %s
+; The scheduler's reverts are off so that the allocation these checks follow
+; does not move with the scheduling heuristics.
 
 ; The recoloring moves of <4 x i32> values, each a group of four registers:
 ; a group alone into a free aligned group of another window (value_move:

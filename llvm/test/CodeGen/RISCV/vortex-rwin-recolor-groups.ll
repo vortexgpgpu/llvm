@@ -16,9 +16,9 @@
 ; and the loop needs fewer window writes. The copies of a group cost one move
 ; per register.
 
-; DEBUG: Recolor exchange of 4 from 28 and 36
-; DEBUG: Recolor gain 3.000000e+00: %{{[0-9]+}} $x28_x29_x30_x31->$x36_x37_x38_x39 %{{[0-9]+}} $x36_x37_x38_x39->$x28_x29_x30_x31
-; DEBUG: Recolor acc: cost 3.100000e+01 -> 2.800000e+01, 2 values moved
+; DEBUG: Recolor exchange of 4 from 28 and 44
+; DEBUG: Recolor gain 7.000000e+00: %{{[0-9]+}} $x28_x29_x30_x31->$x44_x45_x46_x47 %{{[0-9]+}} $x44_x45_x46_x47->$x28_x29_x30_x31
+; DEBUG: Recolor acc: cost 3.900000e+01 -> 3.200000e+01, 6 values moved
 
 define void @acc(ptr %a, ptr %out, i32 %n) {
 ;
@@ -27,86 +27,92 @@ define void @acc(ptr %a, ptr %out, i32 %n) {
 ; GROUPS-NEXT:    addi sp, sp, -16
 ; GROUPS-NEXT:    .cfi_def_cfa_offset 16
 ; GROUPS-NEXT:    sw s0, 12(sp) # 4-byte Folded Spill
+; GROUPS-NEXT:    vx_rwin 1, 0, 0, 0
 ; GROUPS-NEXT:    sw s1, 8(sp) # 4-byte Folded Spill
-; GROUPS-NEXT:    sw s2, 4(sp) # 4-byte Folded Spill
 ; GROUPS-NEXT:    .cfi_offset s0, -4
 ; GROUPS-NEXT:    .cfi_offset s1, -8
-; GROUPS-NEXT:    .cfi_offset s2, -12
-; GROUPS-NEXT:    li t3, 0
-; GROUPS-NEXT:    li t4, 0
-; GROUPS-NEXT:    li t5, 0
-; GROUPS-NEXT:    li t6, 0
+; GROUPS-NEXT:    li x36, 0
+; GROUPS-NEXT:    li x37, 0
+; GROUPS-NEXT:    li x38, 0
+; GROUPS-NEXT:    li x39, 0
+; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUPS-NEXT:    li a3, 0
-; GROUPS-NEXT:    addi a6, a0, 32
+; GROUPS-NEXT:    addi a4, a0, 32
 ; GROUPS-NEXT:    csrr a0, tmask
-; GROUPS-NEXT:    vx_rwin 1, 0, 0, 0
-; GROUPS-NEXT:    mv x40, t3
-; GROUPS-NEXT:    mv x41, t4
-; GROUPS-NEXT:    mv x42, t5
-; GROUPS-NEXT:    mv x43, t6
-; GROUPS-NEXT:    mv x32, t3
-; GROUPS-NEXT:    mv x33, t4
-; GROUPS-NEXT:    mv x34, t5
-; GROUPS-NEXT:    mv x35, t6
-; GROUPS-NEXT:    mv x36, t3
-; GROUPS-NEXT:    mv x37, t4
-; GROUPS-NEXT:    mv x38, t5
-; GROUPS-NEXT:    mv x39, t6
+; GROUPS-NEXT:    vx_rpfx 1, 1, 0, 0
+; GROUPS-NEXT:    mv x40, x36
+; GROUPS-NEXT:    vx_rwin 1, 1, 0, 0
+; GROUPS-NEXT:    mv x41, x37
+; GROUPS-NEXT:    mv x42, x38
+; GROUPS-NEXT:    mv x43, x39
+; GROUPS-NEXT:    mv x32, x36
+; GROUPS-NEXT:    mv x33, x37
+; GROUPS-NEXT:    mv x34, x38
+; GROUPS-NEXT:    mv x35, x39
+; GROUPS-NEXT:    mv x44, x36
+; GROUPS-NEXT:    mv x45, x37
+; GROUPS-NEXT:    mv x46, x38
+; GROUPS-NEXT:    mv x47, x39
 ; GROUPS-NEXT:  .LBB0_1: # %loop
 ; GROUPS-NEXT:    # =>This Inner Loop Header: Depth=1
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
-; GROUPS-NEXT:    lw a5, -20(a6)
+; GROUPS-NEXT:    lw a5, -20(a4)
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
-; GROUPS-NEXT:    lw a4, -24(a6)
-; GROUPS-NEXT:    lw s1, -28(a6)
-; GROUPS-NEXT:    lw s0, -32(a6)
-; GROUPS-NEXT:    add t6, t6, a5
-; GROUPS-NEXT:    add t5, t5, a4
-; GROUPS-NEXT:    add t4, t4, s1
-; GROUPS-NEXT:    add t3, t3, s0
-; GROUPS-NEXT:    lw a5, -4(a6)
-; GROUPS-NEXT:    lw a4, -8(a6)
-; GROUPS-NEXT:    lw s1, -12(a6)
-; GROUPS-NEXT:    lw s0, -16(a6)
+; GROUPS-NEXT:    lw t5, -24(a4)
+; GROUPS-NEXT:    lw s1, -28(a4)
+; GROUPS-NEXT:    lw s0, -32(a4)
 ; GROUPS-NEXT:    vx_rpfx 1, 1, 0, 0
-; GROUPS-NEXT:    add x43, x43, a5
+; GROUPS-NEXT:    add x39, x39, a5
 ; GROUPS-NEXT:    vx_rwin 1, 1, 0, 0
-; GROUPS-NEXT:    add x42, x42, a4
+; GROUPS-NEXT:    add x38, x38, t5
+; GROUPS-NEXT:    add x37, x37, s1
+; GROUPS-NEXT:    add x36, x36, s0
+; GROUPS-NEXT:    vx_rpfx 0, 0, 0, 0
+; GROUPS-NEXT:    lw a5, -4(a4)
+; GROUPS-NEXT:    vx_rpfx 0, 0, 0, 0
+; GROUPS-NEXT:    lw t5, -8(a4)
+; GROUPS-NEXT:    vx_rpfx 0, 0, 0, 0
+; GROUPS-NEXT:    lw s1, -12(a4)
+; GROUPS-NEXT:    vx_rpfx 0, 0, 0, 0
+; GROUPS-NEXT:    lw s0, -16(a4)
+; GROUPS-NEXT:    add x43, x43, a5
+; GROUPS-NEXT:    add x42, x42, t5
 ; GROUPS-NEXT:    add x41, x41, s1
 ; GROUPS-NEXT:    add x40, x40, s0
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
-; GROUPS-NEXT:    lw a5, 12(a6)
-; GROUPS-NEXT:    lw a4, 8(a6)
-; GROUPS-NEXT:    lw s1, 4(a6)
-; GROUPS-NEXT:    lw s0, 0(a6)
-; GROUPS-NEXT:    lw s2, 24(a6)
+; GROUPS-NEXT:    lw a5, 12(a4)
+; GROUPS-NEXT:    lw t5, 8(a4)
+; GROUPS-NEXT:    lw s1, 4(a4)
+; GROUPS-NEXT:    lw s0, 0(a4)
+; GROUPS-NEXT:    lw t6, 28(a4)
 ; GROUPS-NEXT:    vx_rwin 1, 1, 0, 0
 ; GROUPS-NEXT:    add x35, x35, a5
-; GROUPS-NEXT:    add x34, x34, a4
+; GROUPS-NEXT:    add x34, x34, t5
 ; GROUPS-NEXT:    add x33, x33, s1
 ; GROUPS-NEXT:    add x32, x32, s0
-; GROUPS-NEXT:    add x38, x38, s2
+; GROUPS-NEXT:    add x47, x47, t6
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
-; GROUPS-NEXT:    addi a4, a6, 16
-; GROUPS-NEXT:    lw a5, 28(a6)
-; GROUPS-NEXT:    lw s1, 20(a6)
-; GROUPS-NEXT:    lw s0, 16(a6)
+; GROUPS-NEXT:    addi a5, a4, 16
+; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
+; GROUPS-NEXT:    lw t5, 24(a4)
+; GROUPS-NEXT:    lw s1, 20(a4)
+; GROUPS-NEXT:    lw s0, 16(a4)
 ; GROUPS-NEXT:    addi a3, a3, 1
+; GROUPS-NEXT:    sltu a6, a3, a2
 ; GROUPS-NEXT:    vx_rwin 1, 1, 0, 0
-; GROUPS-NEXT:    add x39, x39, a5
-; GROUPS-NEXT:    add x37, x37, s1
-; GROUPS-NEXT:    add x36, x36, s0
+; GROUPS-NEXT:    add x46, x46, t5
+; GROUPS-NEXT:    add x45, x45, s1
+; GROUPS-NEXT:    add x44, x44, s0
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
-; GROUPS-NEXT:    sltu a5, a3, a2
-; GROUPS-NEXT:    vx_pred a5, a0
-; GROUPS-NEXT:    mv a6, a4
-; GROUPS-NEXT:    bnez a5, .LBB0_1
+; GROUPS-NEXT:    vx_pred a6, a0
+; GROUPS-NEXT:    mv a4, a5
+; GROUPS-NEXT:    bnez a6, .LBB0_1
 ; GROUPS-NEXT:  # %bb.2: # %exit
-; GROUPS-NEXT:    sw t3, 0(a1)
-; GROUPS-NEXT:    sw t4, 4(a1)
-; GROUPS-NEXT:    sw t5, 8(a1)
-; GROUPS-NEXT:    sw t6, 12(a1)
 ; GROUPS-NEXT:    vx_rwin 0, 0, 1, 0
+; GROUPS-NEXT:    sw x36, 0(a1)
+; GROUPS-NEXT:    sw x37, 4(a1)
+; GROUPS-NEXT:    sw x38, 8(a1)
+; GROUPS-NEXT:    sw x39, 12(a1)
 ; GROUPS-NEXT:    sw x40, 16(a1)
 ; GROUPS-NEXT:    sw x41, 20(a1)
 ; GROUPS-NEXT:    sw x42, 24(a1)
@@ -115,17 +121,15 @@ define void @acc(ptr %a, ptr %out, i32 %n) {
 ; GROUPS-NEXT:    sw x33, 36(a1)
 ; GROUPS-NEXT:    sw x34, 40(a1)
 ; GROUPS-NEXT:    sw x35, 44(a1)
-; GROUPS-NEXT:    sw x36, 48(a1)
-; GROUPS-NEXT:    sw x37, 52(a1)
-; GROUPS-NEXT:    sw x38, 56(a1)
-; GROUPS-NEXT:    sw x39, 60(a1)
-; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
+; GROUPS-NEXT:    sw x44, 48(a1)
+; GROUPS-NEXT:    sw x45, 52(a1)
+; GROUPS-NEXT:    sw x46, 56(a1)
+; GROUPS-NEXT:    sw x47, 60(a1)
 ; GROUPS-NEXT:    lw s0, 12(sp) # 4-byte Folded Reload
+; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
 ; GROUPS-NEXT:    lw s1, 8(sp) # 4-byte Folded Reload
-; GROUPS-NEXT:    lw s2, 4(sp) # 4-byte Folded Reload
 ; GROUPS-NEXT:    .cfi_restore s0
 ; GROUPS-NEXT:    .cfi_restore s1
-; GROUPS-NEXT:    .cfi_restore s2
 ; GROUPS-NEXT:    addi sp, sp, 16
 ; GROUPS-NEXT:    .cfi_def_cfa_offset 0
 ; GROUPS-NEXT:    ret

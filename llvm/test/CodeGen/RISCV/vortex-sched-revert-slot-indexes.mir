@@ -1,0 +1,93 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-revert-all \
+# RUN:   -run-pass=machine-scheduler \
+# RUN:   -print-after=machine-scheduler -debug-only=riscv-vortex-window-sched \
+# RUN:   -verify-machineinstrs %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=CHECK
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-revert-all \
+# RUN:   -run-pass=mir-debugify,machine-scheduler \
+# RUN:   -print-after=machine-scheduler -debug-only=riscv-vortex-window-sched \
+# RUN:   -verify-machineinstrs %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=CHECK
+
+# A region whose schedule is not kept leaves no trace in the slot indexes.
+# The K-loop preheader of vortex-sched-revert-group-build.mir is scheduled
+# and put back in its order (-riscv-vortex-sched-revert-all). Its
+# instructions keep the indexes they were given before the scheduler, 16
+# apart, and so does the block after it: the moves there and back would
+# otherwise renumber the region, and the allocator, which measures live
+# ranges in slot indexes, would allocate the function as it does for neither
+# order. With debug values (the second RUN line, debugify), which have no
+# index, the indexes are the same.
+
+# CHECK-LABEL: IR Dump After Machine Instruction Scheduler
+# CHECK:      96B	bb.1:
+# CHECK:      112B	  %{{[0-9]+}}:gpr = SRLI
+# CHECK:      128B	  %{{[0-9]+}}:gprlonox0 = ADDI $x0, 160
+# CHECK:      144B	  INLINEASM
+# CHECK:      160B	  INLINEASM
+# CHECK:      176B	  INLINEASM
+# CHECK:      192B	  %{{[0-9]+}}:gpr = nuw nsw SLLI
+# CHECK:      208B	  %{{[0-9]+}}:gpr = ADD
+# CHECK:      224B	  undef %{{[0-9]+}}.sub_gpr_even:gprpairnox0 = ADD
+# CHECK:      240B	  INLINEASM
+# CHECK:      256B	  %{{[0-9]+}}:gpr = ADDI
+# CHECK:      272B	  undef %{{[0-9]+}}.sub_gpr_lane0:gprg4_with_sub_16_in_gprf16lonox0 = ADD
+# CHECK:      288B	  %{{[0-9]+}}:gpr = nuw ADD
+# CHECK:      304B	  undef %{{[0-9]+}}.sub_gpr_even:gprpairnox0 = ADD
+# CHECK:      320B	  %{{[0-9]+}}:gpr = ADDI $x0, 2
+# CHECK:      336B	  %{{[0-9]+}}:gprlonox0 = ADDI $x0, 320
+# CHECK:      352B	  undef %{{[0-9]+}}.sub_gpr_lane3_then_sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      368B	  %{{[0-9]+}}.sub_gpr_lane2_then_sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      384B	  %{{[0-9]+}}.sub_gpr_lane7_then_sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      400B	  %{{[0-9]+}}.sub_gpr_lane6_then_sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      416B	  %{{[0-9]+}}.sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      432B	  %{{[0-9]+}}.sub_gpr_lane1_then_sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      448B	  %{{[0-9]+}}.sub_gpr_lane4_then_sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      464B	  %{{[0-9]+}}.sub_gpr_lane5_then_sub_32:vxtcuacc8 = COPY $x0_w
+# CHECK:      480B	bb.2:
+# CHECK:      496B	  PseudoRET
+
+---
+name:            stcu_preheader
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    successors: %bb.1
+    %137:gpr = IMPLICIT_DEF
+    %13:gpr = IMPLICIT_DEF
+    %102:gprlonox0 = IMPLICIT_DEF
+    %23:gpr = IMPLICIT_DEF
+    undef %843.sub_gpr_lane0:gprg4_with_sub_16_in_gprf16lonox0 = ADD %23, %102
+
+  bb.1:
+    successors: %bb.2
+    %5:gpr = SRLI %137, 5
+    %206:gprlonox0 = ADDI $x0, 160
+    INLINEASM &"add $0, $1, $2", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %843.sub_gpr_lane1, 1179657 /* reguse:GPRLoNoX0 */, %843.sub_gpr_lane0, 1179657 /* reguse:GPRLoNoX0 */, %206, implicit-def dead $x31, implicit-def dead $x30
+    INLINEASM &"add $0, $1, $2", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %843.sub_gpr_lane2, 1179657 /* reguse:GPRLoNoX0 */, %843.sub_gpr_lane1, 1179657 /* reguse:GPRLoNoX0 */, %206, implicit-def dead $x31, implicit-def dead $x30
+    INLINEASM &"add $0, $1, $2", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %843.sub_gpr_lane3, 1179657 /* reguse:GPRLoNoX0 */, %843.sub_gpr_lane2, 1179657 /* reguse:GPRLoNoX0 */, %206, implicit-def dead $x31, implicit-def dead $x30
+    %216:gpr = nuw nsw SLLI %13, 1
+    %828:gpr = ADD %102, %23
+    undef %841.sub_gpr_even:gprpairnox0 = ADD %828, %216
+    INLINEASM &"add $0, $1, $2", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %841.sub_gpr_odd, 1179657 /* reguse:GPRLoNoX0 */, %841.sub_gpr_even, 1179657 /* reguse:GPRLoNoX0 */, %206, implicit-def dead $x31, implicit-def dead $x30
+    %221:gpr = ADDI %102, 1920
+    undef %408.sub_gpr_lane0:gprg4_with_sub_16_in_gprf16lonox0 = ADD %23, %221
+    %229:gpr = nuw ADD %221, %216
+    undef %420.sub_gpr_even:gprpairnox0 = ADD %229, %23
+    %854:gpr = ADDI $x0, 2
+    %406:gprlonox0 = ADDI $x0, 320
+    undef %817.sub_gpr_lane3_then_sub_32:vxtcuacc8 = COPY $x0_w
+    %817.sub_gpr_lane2_then_sub_32:vxtcuacc8 = COPY $x0_w
+    %817.sub_gpr_lane7_then_sub_32:vxtcuacc8 = COPY $x0_w
+    %817.sub_gpr_lane6_then_sub_32:vxtcuacc8 = COPY $x0_w
+    %817.sub_32:vxtcuacc8 = COPY $x0_w
+    %817.sub_gpr_lane1_then_sub_32:vxtcuacc8 = COPY $x0_w
+    %817.sub_gpr_lane4_then_sub_32:vxtcuacc8 = COPY $x0_w
+    %817.sub_gpr_lane5_then_sub_32:vxtcuacc8 = COPY $x0_w
+
+  bb.2:
+    PseudoRET implicit %5, implicit %843, implicit %841, implicit %408, implicit %420, implicit %854, implicit %406, implicit %817, implicit %206
+...
