@@ -229,7 +229,7 @@ define void @copy_v3f32(ptr %p, ptr %q) {
 ; RV64-NEXT:    flw fa4, 8(a1)
 ; RV64-NEXT:    flw fa2, 0(a1)
 ; RV64-NEXT:    flw fa3, 4(a1)
-; RV64-NEXT:    flw fa5, 12(a1)
+; RV64-NEXT:    flw fa1, 12(a1)
 ; RV64-NEXT:    fsw fa4, 8(a0)
 ; RV64-NEXT:    fsw fa2, 0(sp)
 ; RV64-NEXT:    fsw fa3, 4(sp)

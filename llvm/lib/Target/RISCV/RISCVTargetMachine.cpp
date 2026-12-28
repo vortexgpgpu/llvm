@@ -211,6 +211,7 @@ extern "C" LLVM_EXTERNAL_VISIBILITY void LLVMInitializeRISCVTarget() {
   initializeRISCVMakeCompressibleOptPass(*PR);
   initializeRISCVVortexRegWindowPass(*PR);
   initializeRISCVVortexBankReassignPass(*PR);
+  initializeRISCVVortexDeadDefReassignPass(*PR);
   initializeRISCVVortexWindowRecolorPass(*PR);
   initializeRISCVVortexRegGroupsPass(*PR);
   initializeRISCVVortexRVCAlignPass(*PR);
@@ -903,6 +904,9 @@ bool RISCVPassConfig::addPreRewrite() {
   // window.
   addPass(createRISCVVortexWindowRecolorPass());
   addPass(createRISCVVortexBankReassignPass());
+  // Last: a dead value has no reads, so its move leaves the windows and banks
+  // of the passes above as they are.
+  addPass(createRISCVVortexDeadDefReassignPass());
   return true;
 }
 

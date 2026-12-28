@@ -168,6 +168,7 @@
 ; CHECK-NEXT:       Greedy Register Allocator
 ; CHECK-NEXT:       RISC-V Vortex window-aware register recoloring
 ; CHECK-NEXT:       RISC-V Vortex register bank reassignment
+; CHECK-NEXT:       RISC-V Vortex dead definition reassignment
 ; CHECK-NEXT:       Virtual Register Rewriter
 ; CHECK-NEXT:       Register Allocation Pass Scoring
 ; CHECK-NEXT:       Stack Slot Coloring
