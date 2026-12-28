@@ -16,8 +16,10 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -28,6 +30,7 @@ template <typename Fn> class function_ref;
 class MBFIWrapper;
 class MachineBasicBlock;
 class MachineBranchProbabilityInfo;
+class MachineDominatorTree;
 class MachineFunction;
 class MachineInstr;
 class MachineModuleInfo;
@@ -57,7 +60,17 @@ class TailDuplicator {
 
   DenseMap<Register, AvailableValsTy> SSAUpdateVals;
 
+  // The dominator tree that keeps loop preheaders on targets that require a
+  // structured CFG (see duplicateSimpleBB), built on the first query, and the
+  // blocks duplicated since it was built: dominance between two other blocks
+  // does not change (see isDomTreeCurrentFor).
+  std::unique_ptr<MachineDominatorTree> DomTree;
+  SmallPtrSet<MachineBasicBlock *, 16> DuplicatedSinceDomTree;
+
 public:
+  TailDuplicator();
+  ~TailDuplicator();
+
   /// Prepare to run on a specific machine function.
   /// @param MF - Function that will be processed
   /// @param PreRegAlloc - true if used before register allocation
@@ -124,6 +137,8 @@ private:
   void appendCopies(MachineBasicBlock *MBB,
                  SmallVectorImpl<std::pair<Register, RegSubRegPair>> &CopyInfos,
                  SmallVectorImpl<MachineInstr *> &Copies);
+
+  MachineDominatorTree &getDomTreeFor(const MachineBasicBlock &Header);
 
   void removeDeadBlock(
       MachineBasicBlock *MBB,

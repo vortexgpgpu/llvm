@@ -21,6 +21,7 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include "llvm/CodeGen/MachineBranchProbabilityInfo.h"
+#include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstr.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
@@ -87,6 +88,9 @@ static cl::opt<bool>
 static cl::opt<unsigned> TailDupLimit("tail-dup-limit", cl::init(~0U),
                                       cl::Hidden);
 
+TailDuplicator::TailDuplicator() = default;
+TailDuplicator::~TailDuplicator() = default;
+
 void TailDuplicator::initMF(MachineFunction &MFin, bool PreRegAlloc,
                             const MachineBranchProbabilityInfo *MBPIin,
                             MBFIWrapper *MBFIin,
@@ -105,6 +109,8 @@ void TailDuplicator::initMF(MachineFunction &MFin, bool PreRegAlloc,
 
   LayoutMode = LayoutModeIn;
   this->PreRegAlloc = PreRegAlloc;
+  DomTree.reset();
+  DuplicatedSinceDomTree.clear();
 }
 
 static void VerifyPHIs(MachineFunction &MF, bool CheckExtra) {
@@ -180,6 +186,10 @@ bool TailDuplicator::tailDuplicateAndUpdate(
 
   ++NumTails;
 
+  // Dominance that involves MBB may have changed (see getDomTreeFor).
+  if (DomTree)
+    DuplicatedSinceDomTree.insert(MBB);
+
   SmallVector<MachineInstr *, 8> NewPHIs;
   MachineSSAUpdater SSAUpdate(*MF, &NewPHIs);
 
@@ -192,6 +202,7 @@ bool TailDuplicator::tailDuplicateAndUpdate(
 
   // If it is dead, remove it.
   if (isDead) {
+    DuplicatedSinceDomTree.erase(MBB);
     NumTailDupRemoved += MBB->size();
     removeDeadBlock(MBB, RemovalCallback);
     ++NumDeadBlocks;
@@ -748,12 +759,72 @@ bool TailDuplicator::canCompletelyDuplicateBB(MachineBasicBlock &BB) {
   return true;
 }
 
+// Whether BB, a block with one successor, is the preheader of a loop: every
+// other predecessor of its successor is a latch of a loop that the successor
+// heads, i.e. a block the successor dominates.
+static bool isLoopPreheader(MachineBasicBlock *BB, MachineDominatorTree &DT) {
+  MachineBasicBlock *Header = *BB->succ_begin();
+  bool HasLatch = false;
+  for (MachineBasicBlock *Pred : Header->predecessors()) {
+    if (Pred == BB)
+      continue;
+    if (!DT.dominates(Header, Pred))
+      return false;
+    HasLatch = true;
+  }
+  return HasLatch;
+}
+
+// A dominator tree that answers dominance between Header and its
+// predecessors. Duplicating a block X into its predecessors only replaces each
+// path through an edge P -> X -> S by the path through P -> S, so whether a
+// path avoids a block other than X does not change: dominance between two
+// blocks other than X stays as it was, and so does reachability (early tail
+// duplication adds no block). The tree is therefore built once and built again
+// only when Header or one of its predecessors has been duplicated since, which
+// keeps the work linear in the function where the queries and duplications
+// alternate.
+MachineDominatorTree &
+TailDuplicator::getDomTreeFor(const MachineBasicBlock &Header) {
+  bool Current = DomTree && !DuplicatedSinceDomTree.count(&Header) &&
+                 none_of(Header.predecessors(), [&](MachineBasicBlock *Pred) {
+                   return DuplicatedSinceDomTree.count(Pred);
+                 });
+  if (!Current) {
+    DomTree = std::make_unique<MachineDominatorTree>(*MF);
+    DuplicatedSinceDomTree.clear();
+  }
+#ifdef EXPENSIVE_CHECKS
+  MachineDominatorTree Fresh(*MF);
+  for (MachineBasicBlock *Pred : Header.predecessors())
+    assert(DomTree->dominates(&Header, Pred) ==
+               Fresh.dominates(&Header, Pred) &&
+           "Dominance changed by a duplication");
+#endif
+  return *DomTree;
+}
+
 bool TailDuplicator::duplicateSimpleBB(
     MachineBasicBlock *TailBB, SmallVectorImpl<MachineBasicBlock *> &TDBBs,
     const DenseSet<Register> &UsedByPhi) {
   SmallPtrSet<MachineBasicBlock *, 8> Succs(TailBB->succ_begin(),
                                             TailBB->succ_end());
   SmallVector<MachineBasicBlock *, 8> Preds(TailBB->predecessors());
+
+  // A target that requires a structured CFG cannot split a critical edge
+  // (MachineBasicBlock::canSplitCriticalEdge). Before register allocation,
+  // keep an empty loop preheader that a predecessor with other successors
+  // branches to: redirecting the predecessors to the loop header would leave
+  // the loop without a preheader, and MachineLICM, unable to split the edge
+  // back, would then hoist nothing out of the loop. The block is decided as a
+  // whole, before any predecessor is redirected. (Post-RA tail duplication
+  // does not run on these targets; PreRegAlloc keeps the check off it.)
+  if (PreRegAlloc && MF->getTarget().requiresStructuredCFG() &&
+      any_of(Preds,
+             [](MachineBasicBlock *Pred) { return Pred->succ_size() > 1; }) &&
+      isLoopPreheader(TailBB, getDomTreeFor(**TailBB->succ_begin())))
+    return false;
+
   bool Changed = false;
   for (MachineBasicBlock *PredBB : Preds) {
     if (PredBB->hasEHPadSuccessor() || PredBB->mayHaveInlineAsmBr())
