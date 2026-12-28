@@ -7,6 +7,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/CodeGen/SlotIndexes.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/Config/llvm-config.h"
@@ -40,6 +42,7 @@ SlotIndexesWrapperPass::SlotIndexesWrapperPass() : MachineFunctionPass(ID) {
 }
 
 SlotIndexes::~SlotIndexes() {
+  assert(!Recording && "A checkpoint is still active");
   // The indexList's nodes are all allocated in the BumpPtrAllocator.
   indexList.clear();
 }
@@ -55,6 +58,7 @@ void SlotIndexesWrapperPass::getAnalysisUsage(AnalysisUsage &au) const {
 }
 
 void SlotIndexes::clear() {
+  assert(!Recording && "A checkpoint is still active");
   mi2iMap.clear();
   MBBRanges.clear();
   idx2MBBMap.clear();
@@ -177,6 +181,8 @@ void SlotIndexes::renumberIndexes(IndexList::iterator curItr) {
   IndexList::iterator startItr = std::prev(curItr);
   unsigned index = startItr->getIndex();
   do {
+    if (Recording)
+      Recording->Renumbered.emplace_back(&*curItr, curItr->getIndex());
     curItr->setIndex(index += Space);
     ++curItr;
     // If the next index is bigger, we have caught up.
@@ -191,6 +197,7 @@ void SlotIndexes::renumberIndexes(IndexList::iterator curItr) {
 void SlotIndexes::repairIndexesInRange(MachineBasicBlock *MBB,
                                        MachineBasicBlock::iterator Begin,
                                        MachineBasicBlock::iterator End) {
+  assert(!Recording && "Repairing indexes under a checkpoint");
   bool includeStart = (Begin == MBB->begin());
   SlotIndex startIdx;
   if (includeStart)
@@ -250,8 +257,92 @@ void SlotIndexes::repairIndexesInRange(MachineBasicBlock *MBB,
 }
 
 void SlotIndexes::packIndexes() {
+  assert(!Recording && "Renumbering the whole list under a checkpoint");
   for (auto [Index, Entry] : enumerate(indexList))
     Entry.setIndex(Index * SlotIndex::InstrDist);
+}
+
+void SlotIndexes::checkpointRange(MachineBasicBlock *MBB,
+                                  MachineBasicBlock::iterator Begin,
+                                  MachineBasicBlock::iterator End,
+                                  RangeCheckpoint &C) {
+  assert(!Recording && "Another checkpoint is active");
+  assert(!C.isActive() && "Checkpoint already in use");
+  assert(Begin != End && "Empty range");
+  SlotIndex BeforeIdx = getIndexBefore(*Begin);
+  SlotIndex AfterIdx;
+  if (End == MBB->end())
+    AfterIdx = getMBBEndIdx(MBB);
+  else if (Mi2IndexMap::iterator I = mi2iMap.find(&*End); I != mi2iMap.end())
+    AfterIdx = I->second;
+  else
+    AfterIdx = getIndexAfter(*End);
+  C.Before = BeforeIdx.listEntry();
+  C.After = AfterIdx.listEntry();
+  for (IndexList::iterator I = std::next(C.Before->getIterator()),
+                           E = C.After->getIterator();
+       I != E; ++I)
+    C.Entries.push_back({&*I, I->getInstr(), I->getIndex()});
+  Recording = &C;
+}
+
+void SlotIndexes::restoreRange(RangeCheckpoint &C) {
+  assert(Recording == &C && "Not the active checkpoint");
+  // Undo the renumbering, last first. The list frees no entries, so all of
+  // them are still there.
+  for (auto [Entry, Index] : reverse(C.Renumbered))
+    Entry->setIndex(Index);
+  // The entries the range has now: each instruction's, in its recorded
+  // place, and the recorded entries without an instruction.
+  SmallVector<IndexListEntry *, 32> Range;
+#ifndef NDEBUG
+  SmallPtrSet<const IndexListEntry *, 32> InRange;
+#endif
+  [[maybe_unused]] const MachineInstr *Prev = nullptr;
+  for (const RangeCheckpoint::Entry &R : C.Entries) {
+    IndexListEntry *E = R.E;
+    if (R.MI) {
+      // Look the instruction up by address: one erased since the checkpoint
+      // must not be dereferenced.
+      Mi2IndexMap::iterator I = mi2iMap.find(R.MI);
+      assert(I != mi2iMap.end() && "A recorded instruction left the maps");
+      E = I->second.listEntry();
+      assert(E->getInstr() == R.MI && "Instruction indexes broken");
+      assert(
+          (Prev ? getIndexAfter(*Prev) : getIndexBefore(*R.MI)).listEntry() ==
+              (Prev ? E : C.Before) &&
+          "Instructions not back in their order");
+      Prev = R.MI;
+    } else {
+      assert(!E->getInstr() && "Recorded entry has an instruction now");
+    }
+    E->setIndex(R.Index);
+    Range.push_back(E);
+#ifndef NDEBUG
+    InRange.insert(E);
+#endif
+  }
+  IndexList::iterator After = C.After->getIterator();
+  for (IndexList::iterator I = std::next(C.Before->getIterator());
+       I != After;) {
+    IndexListEntry &E = *I++;
+    assert((!E.getInstr() || InRange.contains(&E)) &&
+           "An instruction entered the range");
+    indexList.remove(E);
+  }
+  for (IndexListEntry *E : Range)
+    indexList.insert(After, *E);
+  assert((!Prev || getIndexAfter(*Prev).listEntry() == C.After) &&
+         "Instructions not back in their order");
+  discardCheckpoint(C);
+}
+
+void SlotIndexes::discardCheckpoint(RangeCheckpoint &C) {
+  assert(Recording == &C && "Not the active checkpoint");
+  Recording = nullptr;
+  C.Before = C.After = nullptr;
+  C.Entries.clear();
+  C.Renumbered.clear();
 }
 
 void SlotIndexes::print(raw_ostream &OS) const {

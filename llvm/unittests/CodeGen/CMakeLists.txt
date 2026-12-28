@@ -39,6 +39,7 @@ add_llvm_unittest(CodeGenTests
   RegAllocScoreTest.cpp
   PassManagerTest.cpp
   ScalableVectorMVTsTest.cpp
+  SlotIndexesTest.cpp
   SchedBoundary.cpp
   SelectionDAGAddressAnalysisTest.cpp
   SelectionDAGPatternMatchTest.cpp
