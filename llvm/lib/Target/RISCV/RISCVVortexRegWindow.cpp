@@ -191,6 +191,22 @@ bool RISCVVortexRegWindow::isRegionBoundary(const MachineInstr &MI) const {
   return AllZero;
 }
 
+// The cycle after the model issues the last of the region's NU instructions
+// in their order, one a cycle, each once its operands are ready.
+static unsigned issueEnd(const ScheduleDAGInstrs &DAG, unsigned NU) {
+  std::vector<unsigned> Issue(NU, 0);
+  unsigned Cycle = 0;
+  for (unsigned U = 0; U < NU; ++U) {
+    unsigned C = Cycle;
+    for (const SDep &D : DAG.SUnits[U].Preds)
+      if (D.getSUnit()->NodeNum < NU)
+        C = std::max(C, Issue[D.getSUnit()->NodeNum] + D.getLatency());
+    Issue[U] = C;
+    Cycle = C + 1;
+  }
+  return Cycle;
+}
+
 // Post-RA list scheduling of each region (no reordering across calls,
 // divergence or other window-zero points): among the instructions whose
 // dependences are met, take the earliest one the current windows already
@@ -285,8 +301,18 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
       }
     }
     assert(Order.size() == N && "region not fully scheduled");
-    for (MachineInstr *MI : Order)
-      MBB.splice(End, &MBB, MI->getIterator());
+    // The greedy choice above weighs the stall of the next instruction only:
+    // taking an instruction that shares the windows before one that starts a
+    // longer dependence chain can make that chain stall at its end. The window
+    // agreement only breaks ties of the latency order, so an order the model
+    // issues later than the region's own order is not kept.
+    unsigned Given = issueEnd(DAG, NU);
+    LLVM_DEBUG(dbgs() << "reorder " << printMBBReference(MBB) << ": " << NU
+                      << " instrs, " << Cycle << " cycles against " << Given
+                      << (Cycle <= Given ? "" : ", order kept") << "\n");
+    if (Cycle <= Given)
+      for (MachineInstr *MI : Order)
+        MBB.splice(End, &MBB, MI->getIterator());
     DAG.placeDebugValues(MBB);
     DAG.exitRegion();
     DAG.finishBlock();

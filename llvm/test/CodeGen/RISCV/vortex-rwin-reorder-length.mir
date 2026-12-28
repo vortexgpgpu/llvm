@@ -1,0 +1,51 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-parity-tiebreak=0 -verify-machineinstrs \
+# RUN:   -start-before=riscv-vortex-reg-window %s -o - | FileCheck %s
+
+# The latency rule of the window placement's reorder picks, among the
+# instructions that issue with the shortest stall, one that shares the current
+# windows. In this block, a checksum folded into a tree of XORs (the wsync
+# regression test), the XOR of x32 and x33 starts the longest dependence
+# chain. Taking the two XORs that share window 0 before it would make the end
+# of its chain stall once more: 14 cycles of the model against 13 in the
+# given order. The window agreement only breaks ties of the latency order, so
+# the given order is kept, with the window prefix in front of the XOR of x32.
+
+# CHECK-LABEL: chain:
+# CHECK:         vx_rwin 0, 0, 0, 0
+# CHECK-NEXT:    xor t0, s2, s3
+# CHECK-NEXT:    xor t1, s4, s5
+# CHECK-NEXT:    xor t2, s6, s7
+# CHECK-NEXT:    vx_rpfx 0, 1, 1, 0
+# CHECK-NEXT:    xor t5, x32, x33
+# CHECK-NEXT:    xor t3, t0, t1
+# CHECK-NEXT:    xor t4, t2, s8
+# CHECK-NEXT:    xor t6, t5, s9
+# CHECK-NEXT:    xor a0, t3, t4
+# CHECK-NEXT:    xor a1, t6, s10
+# CHECK-NEXT:    xor a2, a0, a1
+# CHECK-NEXT:    xor a3, a2, s11
+# CHECK-NEXT:    ret
+
+--- |
+  define void @chain() { ret void }
+...
+---
+name: chain
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x18, $x19, $x20, $x21, $x22, $x23, $x24, $x25, $x26, $x27, $x32, $x33
+    $x5 = XOR $x18, $x19
+    $x6 = XOR $x20, $x21
+    $x7 = XOR $x22, $x23
+    $x30 = XOR $x32, $x33
+    $x28 = XOR $x5, $x6
+    $x29 = XOR $x7, $x24
+    $x31 = XOR $x30, $x25
+    $x10 = XOR $x28, $x29
+    $x11 = XOR $x31, $x26
+    $x12 = XOR $x10, $x11
+    $x13 = XOR $x12, $x27
+    PseudoRET implicit $x13
+...
