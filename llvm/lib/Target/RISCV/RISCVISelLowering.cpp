@@ -20060,6 +20060,19 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
     case Intrinsic::riscv_vx_tmem_ld:
     case Intrinsic::riscv_vx_tmem_st:
       return performVortexTCUCombine(N, IntNo, DCI);
+    case Intrinsic::riscv_vx_tmem_alloc:
+    case Intrinsic::riscv_vx_tmem_dealloc:
+    case Intrinsic::riscv_vx_tc_mma:
+    case Intrinsic::riscv_vx_tc_commit:
+    case Intrinsic::riscv_vx_tc_cp:
+      // The tensor core reads the low 32 bits of these operands (TMEM
+      // columns, the instruction and shared-memory descriptors, a barrier id
+      // and arrival count, a shared-memory offset): the builtins' zero
+      // extension of their 32-bit values to XLen need not be computed.
+      for (unsigned I = 2, E = N->getNumOperands(); I < E; ++I)
+        if (SimplifyDemandedLowBitsHelper(I, 32))
+          return SDValue(N, 0);
+      return SDValue();
     case Intrinsic::riscv_vcpop:
     case Intrinsic::riscv_vcpop_mask:
     case Intrinsic::riscv_vfirst:
