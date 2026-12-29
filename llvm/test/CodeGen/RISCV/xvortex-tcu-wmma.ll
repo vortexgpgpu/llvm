@@ -48,9 +48,9 @@ define void @gemm_loop(ptr %a, ptr %b, ptr %c, i32 %n) {
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
 ; CHECK-NEXT:    addi a3, a3, -1
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
-; CHECK-NEXT:    seqz a5, a3
 ; CHECK-NEXT:    addi a1, a1, 32
 ; CHECK-NEXT:    addi a0, a0, 32
+; CHECK-NEXT:    seqz a5, a3
 ; CHECK-NEXT:    vx_rpfx 1, 1, 1, 0
 ; CHECK-NEXT:    vx_wmma x32, x42, x52, 2, 0
 ; CHECK-NEXT:    vx_pred_n a5, a2
@@ -225,70 +225,67 @@ define void @two_tiles(ptr %a, ptr %b0, ptr %b1, ptr %p0, ptr %p1) {
 ; CHECK-LABEL: two_tiles:
 ; CHECK:       # %bb.0: # %entry
 ; CHECK-NEXT:    vx_rwin 1, 0, 0, 0
-; CHECK-NEXT:    lw x39, 28(a3)
-; CHECK-NEXT:    lw x63, 28(a4)
-; CHECK-NEXT:    lw x47, 28(a1)
-; CHECK-NEXT:    lw x55, 28(a2)
-; CHECK-NEXT:    lw x38, 24(a3)
-; CHECK-NEXT:    lw x62, 24(a4)
-; CHECK-NEXT:    lw x46, 24(a1)
-; CHECK-NEXT:    lw x54, 24(a2)
-; CHECK-NEXT:    lw x37, 20(a3)
-; CHECK-NEXT:    vx_rwin 2, 0, 0, 0
-; CHECK-NEXT:    lw x89, 28(a0)
-; CHECK-NEXT:    lw x88, 24(a0)
-; CHECK-NEXT:    lw x87, 20(a0)
-; CHECK-NEXT:    lw x86, 16(a0)
-; CHECK-NEXT:    vx_rwin 1, 0, 0, 0
-; CHECK-NEXT:    lw x61, 20(a4)
-; CHECK-NEXT:    lw x45, 20(a1)
-; CHECK-NEXT:    lw x53, 20(a2)
-; CHECK-NEXT:    lw x36, 16(a3)
-; CHECK-NEXT:    lw x60, 16(a4)
-; CHECK-NEXT:    lw x44, 16(a1)
-; CHECK-NEXT:    lw x52, 16(a2)
-; CHECK-NEXT:    lw x35, 12(a3)
-; CHECK-NEXT:    lw x59, 12(a4)
-; CHECK-NEXT:    lw x43, 12(a1)
-; CHECK-NEXT:    lw x51, 12(a2)
-; CHECK-NEXT:    lw x34, 8(a3)
-; CHECK-NEXT:    lw x58, 8(a4)
-; CHECK-NEXT:    lw x42, 8(a1)
-; CHECK-NEXT:    lw x50, 8(a2)
-; CHECK-NEXT:    lw x33, 4(a3)
-; CHECK-NEXT:    vx_rwin 2, 0, 0, 0
-; CHECK-NEXT:    lw x85, 12(a0)
-; CHECK-NEXT:    lw x84, 8(a0)
-; CHECK-NEXT:    lw x83, 4(a0)
-; CHECK-NEXT:    lw x82, 0(a0)
-; CHECK-NEXT:    vx_rwin 1, 0, 0, 0
-; CHECK-NEXT:    lw x57, 4(a4)
-; CHECK-NEXT:    lw x41, 4(a1)
-; CHECK-NEXT:    lw x49, 4(a2)
-; CHECK-NEXT:    lw x32, 0(a3)
-; CHECK-NEXT:    lw x56, 0(a4)
-; CHECK-NEXT:    lw x40, 0(a1)
-; CHECK-NEXT:    lw x48, 0(a2)
-; CHECK-NEXT:    vx_rwin 1, 2, 1, 0
-; CHECK-NEXT:    vx_wmma x32, x82, x40, 2, 0
-; CHECK-NEXT:    vx_wmma x56, x82, x48, 2, 0
-; CHECK-NEXT:    vx_rwin 0, 0, 1, 0
-; CHECK-NEXT:    sw x32, 0(a3)
-; CHECK-NEXT:    sw x33, 4(a3)
-; CHECK-NEXT:    sw x34, 8(a3)
-; CHECK-NEXT:    sw x35, 12(a3)
-; CHECK-NEXT:    sw x36, 16(a3)
-; CHECK-NEXT:    sw x37, 20(a3)
-; CHECK-NEXT:    sw x38, 24(a3)
-; CHECK-NEXT:    sw x39, 28(a3)
-; CHECK-NEXT:    sw x60, 16(a4)
-; CHECK-NEXT:    sw x61, 20(a4)
-; CHECK-NEXT:    sw x62, 24(a4)
-; CHECK-NEXT:    sw x63, 28(a4)
-; CHECK-NEXT:    sw x56, 0(a4)
-; CHECK-NEXT:    sw x57, 4(a4)
-; CHECK-NEXT:    sw x58, 8(a4)
-; CHECK-NEXT:    sw x59, 12(a4)
+; CHECK-NEXT:    lw x47, 28(a3)
+; CHECK-NEXT:    lw x46, 24(a3)
+; CHECK-NEXT:    lw x45, 20(a3)
+; CHECK-NEXT:    lw x44, 16(a3)
+; CHECK-NEXT:    lw x43, 12(a3)
+; CHECK-NEXT:    lw x42, 8(a3)
+; CHECK-NEXT:    lw x41, 4(a3)
+; CHECK-NEXT:    lw x40, 0(a3)
+; CHECK-NEXT:    lw x39, 28(a4)
+; CHECK-NEXT:    lw x38, 24(a4)
+; CHECK-NEXT:    lw x37, 20(a4)
+; CHECK-NEXT:    lw x36, 16(a4)
+; CHECK-NEXT:    lw x35, 12(a4)
+; CHECK-NEXT:    lw x34, 8(a4)
+; CHECK-NEXT:    lw x33, 4(a4)
+; CHECK-NEXT:    lw x32, 0(a4)
+; CHECK-NEXT:    lw x57, 28(a0)
+; CHECK-NEXT:    lw x56, 24(a0)
+; CHECK-NEXT:    lw x55, 20(a0)
+; CHECK-NEXT:    lw x54, 16(a0)
+; CHECK-NEXT:    lw x53, 12(a0)
+; CHECK-NEXT:    lw x52, 8(a0)
+; CHECK-NEXT:    lw x51, 4(a0)
+; CHECK-NEXT:    lw x50, 0(a0)
+; CHECK-NEXT:    vx_rwin 2, 0, 1, 0
+; CHECK-NEXT:    lw x71, 28(a1)
+; CHECK-NEXT:    lw x70, 24(a1)
+; CHECK-NEXT:    lw x69, 20(a1)
+; CHECK-NEXT:    lw x68, 16(a1)
+; CHECK-NEXT:    lw x67, 12(a1)
+; CHECK-NEXT:    lw x66, 8(a1)
+; CHECK-NEXT:    lw x65, 4(a1)
+; CHECK-NEXT:    lw x64, 0(a1)
+; CHECK-NEXT:    lw x79, 28(a2)
+; CHECK-NEXT:    lw x78, 24(a2)
+; CHECK-NEXT:    lw x77, 20(a2)
+; CHECK-NEXT:    lw x76, 16(a2)
+; CHECK-NEXT:    lw x75, 12(a2)
+; CHECK-NEXT:    lw x74, 8(a2)
+; CHECK-NEXT:    lw x73, 4(a2)
+; CHECK-NEXT:    lw x72, 0(a2)
+; CHECK-NEXT:    vx_rpfx 1, 1, 2, 0
+; CHECK-NEXT:    vx_wmma x40, x50, x64, 2, 0
+; CHECK-NEXT:    vx_rpfx 1, 1, 2, 0
+; CHECK-NEXT:    vx_wmma x32, x50, x72, 2, 0
+; CHECK-NEXT:    sw x40, 0(a3)
+; CHECK-NEXT:    sw x41, 4(a3)
+; CHECK-NEXT:    sw x42, 8(a3)
+; CHECK-NEXT:    sw x43, 12(a3)
+; CHECK-NEXT:    sw x44, 16(a3)
+; CHECK-NEXT:    sw x45, 20(a3)
+; CHECK-NEXT:    sw x46, 24(a3)
+; CHECK-NEXT:    sw x47, 28(a3)
+; CHECK-NEXT:    sw x39, 28(a4)
+; CHECK-NEXT:    sw x38, 24(a4)
+; CHECK-NEXT:    sw x37, 20(a4)
+; CHECK-NEXT:    sw x36, 16(a4)
+; CHECK-NEXT:    sw x35, 12(a4)
+; CHECK-NEXT:    sw x34, 8(a4)
+; CHECK-NEXT:    sw x33, 4(a4)
+; CHECK-NEXT:    sw x32, 0(a4)
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
 ; CHECK-NEXT:    ret
 entry:

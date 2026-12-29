@@ -43,23 +43,30 @@ define void @copy2(ptr %p, ptr %q) {
 
 ; Window 0 has one caller-saved aligned quad free here (t3..t6); the second
 ; group goes to the first quad above x31. The recoloring gives the window-1
-; group to the first load and the first FMA operand: a one-shot prefix for
-; the load, then one window switch for the FMAs (commuted, so that the
-; switch lands where it fuses).
+; group to the second load and the second FMA operand: a one-shot prefix for
+; the load, then one window switch for the FMAs (where it fuses). The loop
+; counter, the compare and the address updates stay between the FMAs, where
+; the scheduler put them: the window placement's reorder would group the FMAs
+; under the switch, which the model issues in 18 cycles against 15, so it
+; keeps the order, and a prefix gives the compare its window-0 operand.
 define void @dot4(ptr %a, ptr %b, ptr %out, i32 %n) {
 ; OFF-LABEL: dot4:
 ; OFF-COUNT-8: lw
 ; OFF-COUNT-4: fmadd.s
 ;
 ; ON-LABEL: dot4:
+; ON:         vx_flw.q t3, 0(a0)
 ; ON:         vx_rpfx 1, 0, 0, 0
-; ON-NEXT:    vx_flw.q x32, 0(a0)
-; ON-NEXT:    vx_flw.q t3, 0(a1)
-; ON:         vx_rwin 0, 0, 1, 0
-; ON-NEXT:    addi a0, a0, 16
+; ON-NEXT:    vx_flw.q x32, 0(a1)
+; ON-NEXT:    vx_rwin 0, 0, 1, 0
 ; ON-NEXT:    fmadd.s a7, t3, x32, a7
 ; ON-NEXT:    fmadd.s a7, t4, x33, a7
+; ON-NEXT:    addi a4, a4, 4
+; ON-NEXT:    addi a1, a1, 16
 ; ON-NEXT:    fmadd.s a7, t5, x34, a7
+; ON-NEXT:    vx_rpfx 0, 0, 0, 0
+; ON-NEXT:    slt a6, a4, a3
+; ON-NEXT:    addi a0, a0, 16
 ; ON-NEXT:    fmadd.s a7, t6, x35, a7
 entry:
   br label %loop

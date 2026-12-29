@@ -1,0 +1,143 @@
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -run-pass=machine-scheduler \
+# RUN:   -verify-machineinstrs %s -o - | FileCheck %s --check-prefix=KEPT
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-revert=false \
+# RUN:   -run-pass=machine-scheduler %s -o - | FileCheck %s --check-prefix=MOVED
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=256 -run-pass=machine-scheduler %s -o - \
+# RUN:   | FileCheck %s --check-prefix=MOVED
+# RUN: llc -mtriple=riscv32 -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -riscv-vortex-sched-group-guard-percent=100 \
+# RUN:   -run-pass=machine-scheduler %s -o - | FileCheck %s --check-prefix=MOVED
+# RUN: %if asserts %{ llc -mtriple=riscv32 \
+# RUN:   -mattr=+m,+a,+zfinx,+xvortex,+xvortextcu,+xvortexldstwide \
+# RUN:   -riscv-vortex-max-regs=64 -run-pass=machine-scheduler \
+# RUN:   -debug-only=riscv-vortex-window-sched %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=DEBUG %}
+
+# The K loop of the 64-register sgemm_tcu kernel (fp16 in, fp32 out, 8
+# threads): two vx_wmma steps per iteration, each on an A and a B fragment
+# loaded with vx_ldm, then the next stage copied with wide loads and stores,
+# with inline assembly for the address increments and the barrier. The
+# fragments and the accumulator are octets and the stage values quads, and
+# the inline assembly operands can only be in x0..x31.
+#
+# The schedule moves two address computations (a copy and two inline-asm
+# adds) above the first vx_wmma. That raises the integer and the window-0
+# pressure and stays under both limits, so the over-the-limit check keeps
+# it; but the pressure sets ignore group alignment, and with the octet the
+# allocator puts in window 0, the window-0 operands no longer fit and the
+# loop reloads values every iteration. With a group live and the integer
+# registers half full, a schedule that raises the integer or window-0
+# pressure is not kept (KEPT). Without the check (MOVED), with 256
+# registers, where the loop is far from half full, or with the threshold
+# raised to full (-riscv-vortex-sched-group-guard-percent=100), the
+# schedule stays.
+
+# KEPT-LABEL:  bb.1:
+# KEPT:        VX_LDM8_J2
+# KEPT-NEXT:   VX_LDM8_J2
+# KEPT-NEXT:   VX_WMMA
+# KEPT-NEXT:   VX_LDM8_J2
+# KEPT-NEXT:   VX_LDM8_J2
+# KEPT-NEXT:   VX_WMMA
+# KEPT-NEXT:   INLINEASM &"addi $0, $0, $1"
+# KEPT:        BLTU
+
+# MOVED-LABEL: bb.1:
+# MOVED:       VX_LDM8_J2
+# MOVED-NEXT:  VX_LDM8_J2
+# MOVED-NEXT:  COPY
+# MOVED-NEXT:  INLINEASM &"add $0, $1, $2"
+# MOVED-NOT:   VX_WMMA
+# MOVED:       INLINEASM &"add $0, $0, $1"
+# MOVED-NEXT:  VX_WMMA
+# MOVED:       BLTU
+
+# DEBUG:      Vortex schedule of %bb.1 ({{[0-9]+}} instrs, groups live, half full): raises the pressure, scheduled again without critical-first
+# DEBUG-NEXT: Vortex schedule without critical-first of %bb.1 ({{[0-9]+}} instrs, groups live, half full): raises the pressure, original order kept
+
+---
+name:            stcu_k_loop
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    successors: %bb.1
+    %8:gpr = IMPLICIT_DEF
+    %12:gprlonox0 = IMPLICIT_DEF
+    %18:gprlonox0 = IMPLICIT_DEF
+    %23:gprlonox0 = IMPLICIT_DEF
+    %24:gprlonox0 = IMPLICIT_DEF
+    %33:gprg2_with_sub_gpr_odd_then_sub_16 = IMPLICIT_DEF
+    %34:gprpairnox0 = IMPLICIT_DEF
+    %36:gprg2_with_sub_gpr_odd_then_sub_16 = IMPLICIT_DEF
+    %100:gprlonox0 = IMPLICIT_DEF
+    %103:gprlonox0 = IMPLICIT_DEF
+    %106:gprlonox0 = IMPLICIT_DEF
+    %159:gprlonox0 = IMPLICIT_DEF
+    %270:gprlonox0 = IMPLICIT_DEF
+    %281:gprpairnox0 = IMPLICIT_DEF
+    %342:gprlonox0 = IMPLICIT_DEF
+    %518:vxtcuacc8 = IMPLICIT_DEF
+    %552:gpr = IMPLICIT_DEF
+    %561:gprlonox0 = IMPLICIT_DEF
+    %562:gprlonox0 = IMPLICIT_DEF
+    PseudoBR %bb.1
+
+  bb.1:
+    successors: %bb.1(0x7c000000), %bb.2(0x04000000)
+    early-clobber %226:vxtcua8 = VX_LDM8_J2 %33, 0
+    early-clobber %225:vxtcuacc8 = VX_LDM8_J2 %34, 2
+    %518:vxtcuacc8 = VX_WMMA %518, %226, %225, 2, 0
+    early-clobber %256:vxtcua8 = VX_LDM8_J2 %33, 32
+    early-clobber %255:vxtcuacc8 = VX_LDM8_J2 %34, 34
+    %518:vxtcuacc8 = VX_WMMA %518, %256, %255, 2, 0
+    INLINEASM &"addi $0, $0, $1", 8 /* mayload attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %561, 13 /* imm */, 64, 2147483657 /* reguse tiedto:$0 */, %561(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    INLINEASM &"addi $0, $0, $1", 8 /* mayload attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %562, 13 /* imm */, 64, 2147483657 /* reguse tiedto:$0 */, %562(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    %266:gprg4 = VX_FLW_Q_INX %561, 0
+    %174:gprlonox0 = COPY %561
+    INLINEASM &"add $0, $0, $1", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %174, 1179657 /* reguse:GPRLoNoX0 */, %12, 2147483657 /* reguse tiedto:$0 */, %174(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    %267:gprg4 = VX_FLW_Q_INX %174, 0
+    %268:gprg4 = VX_FLW_Q_INX %562, 0
+    %177:gprlonox0 = COPY %562
+    INLINEASM &"add $0, $0, $1", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %177, 1179657 /* reguse:GPRLoNoX0 */, %12, 2147483657 /* reguse tiedto:$0 */, %177(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    %269:gprg4 = VX_FLW_Q_INX %177, 0
+    VX_FSW_Q_INX %266, %342, 0
+    %183:gprlonox0 = COPY %342
+    INLINEASM &"add $0, $0, $1", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %183, 1179657 /* reguse:GPRLoNoX0 */, %270, 2147483657 /* reguse tiedto:$0 */, %183(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    VX_FSW_Q_INX %267, %183, 0
+    INLINEASM &"add $0, $0, $1", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %183, 1179657 /* reguse:GPRLoNoX0 */, %270, 2147483657 /* reguse tiedto:$0 */, %183(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    VX_FSW_Q_INX %268, %183, 0
+    INLINEASM &"add $0, $0, $1", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %183, 1179657 /* reguse:GPRLoNoX0 */, %270, 2147483657 /* reguse tiedto:$0 */, %183(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    VX_FSW_Q_INX %269, %183, 0
+    INLINEASM &".insn r $0, 4, 0, x0, $1, $2", 25 /* sideeffect mayload maystore attdialect */, 13 /* imm */, 11, 1179657 /* reguse:GPRLoNoX0 */, %23, 1179657 /* reguse:GPRLoNoX0 */, %24, implicit-def dead $x31, implicit-def dead $x30
+    early-clobber %293:vxtcua8 = VX_LDM8_J2 %36, 0
+    INLINEASM &"add $0, $1, $2", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %281.sub_gpr_odd, 1179657 /* reguse:GPRLoNoX0 */, %281.sub_gpr_even, 1179657 /* reguse:GPRLoNoX0 */, %159, implicit-def dead $x31, implicit-def dead $x30
+    early-clobber %292:vxtcuacc8 = VX_LDM8_J2 %281, 2
+    %518:vxtcuacc8 = VX_WMMA %518, %293, %292, 2, 0
+    early-clobber %323:vxtcua8 = VX_LDM8_J2 %36, 32
+    early-clobber %322:vxtcuacc8 = VX_LDM8_J2 %281, 34
+    %518:vxtcuacc8 = VX_WMMA %518, %323, %322, 2, 0
+    INLINEASM &"addi $0, $0, $1", 8 /* mayload attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %561, 13 /* imm */, 64, 2147483657 /* reguse tiedto:$0 */, %561(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    INLINEASM &"addi $0, $0, $1", 8 /* mayload attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %562, 13 /* imm */, 64, 2147483657 /* reguse tiedto:$0 */, %562(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    %325:gprg4 = VX_FLW_Q_INX %561, 0
+    %198:gprlonox0 = COPY %561
+    INLINEASM &"add $0, $0, $1", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %198, 1179657 /* reguse:GPRLoNoX0 */, %12, 2147483657 /* reguse tiedto:$0 */, %198(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    %326:gprg4 = VX_FLW_Q_INX %198, 0
+    %327:gprg4 = VX_FLW_Q_INX %562, 0
+    %201:gprlonox0 = COPY %562
+    INLINEASM &"add $0, $0, $1", 0 /* attdialect */, 1179658 /* regdef:GPRLoNoX0 */, def %201, 1179657 /* reguse:GPRLoNoX0 */, %12, 2147483657 /* reguse tiedto:$0 */, %201(tied-def 3), implicit-def dead $x31, implicit-def dead $x30
+    %328:gprg4 = VX_FLW_Q_INX %201, 0
+    VX_FSW_Q_INX %325, %18, 0
+    VX_FSW_Q_INX %326, %100, 0
+    VX_FSW_Q_INX %327, %103, 0
+    VX_FSW_Q_INX %328, %106, 0
+    INLINEASM &".insn r $0, 4, 0, x0, $1, $2", 25 /* sideeffect mayload maystore attdialect */, 13 /* imm */, 11, 1179657 /* reguse:GPRLoNoX0 */, %23, 1179657 /* reguse:GPRLoNoX0 */, %24, implicit-def dead $x31, implicit-def dead $x30
+    %552:gpr = nuw nsw ADDI %552, 2
+    BLTU %552, %8, %bb.1
+    PseudoBR %bb.2
+
+  bb.2:
+    PseudoRET implicit %518
+...

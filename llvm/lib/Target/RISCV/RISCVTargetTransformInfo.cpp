@@ -16,7 +16,11 @@
 #include "llvm/CodeGen/TargetLowering.h"
 #include "llvm/CodeGen/ValueTypes.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
+#include "llvm/IR/IntrinsicsRISCV.h"
 #include "llvm/IR/PatternMatch.h"
+#include "llvm/Support/KnownBits.h"
+#include "llvm/Transforms/InstCombine/InstCombiner.h"
 #include <cmath>
 #include <optional>
 using namespace llvm;
@@ -283,6 +287,37 @@ RISCVTTIImpl::getIntImmCostIntrin(Intrinsic::ID IID, unsigned Idx,
                                   TTI::TargetCostKind CostKind) {
   // Prevent hoisting in unknown cases.
   return TTI::TCC_Free;
+}
+
+std::optional<Instruction *>
+RISCVTTIImpl::instCombineIntrinsic(InstCombiner &IC, IntrinsicInst &II) const {
+  switch (II.getIntrinsicID()) {
+  case Intrinsic::riscv_vx_tmem_alloc:
+  case Intrinsic::riscv_vx_tmem_dealloc:
+  case Intrinsic::riscv_vx_tc_mma:
+  case Intrinsic::riscv_vx_tc_commit:
+  case Intrinsic::riscv_vx_tc_cp: {
+    // The tensor core reads the low 32 bits of these operands (see the DAG
+    // combine in RISCVISelLowering). Narrowing the demanded bits here, before
+    // constant hoisting turns a mask into an opaque register operand, lets
+    // InstCombine drop the masks that only clear bits the operation ignores.
+    bool Changed = false;
+    for (unsigned I = 0, E = II.arg_size(); I < E; ++I) {
+      unsigned BW = II.getArgOperand(I)->getType()->getScalarSizeInBits();
+      if (BW <= 32)
+        continue;
+      KnownBits Known(BW);
+      Changed |=
+          IC.SimplifyDemandedBits(&II, I, APInt::getLowBitsSet(BW, 32), Known);
+    }
+    if (Changed)
+      return &II;
+    break;
+  }
+  default:
+    break;
+  }
+  return std::nullopt;
 }
 
 bool RISCVTTIImpl::hasActiveVectorLength(unsigned, Type *DataTy, Align) const {

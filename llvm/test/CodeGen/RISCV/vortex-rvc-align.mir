@@ -1,12 +1,15 @@
 # RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 # RUN:   -verify-machineinstrs -start-before=riscv-expand-pseudo \
 # RUN:   -filetype=obj -function-sections %s -o - \
 # RUN:   | llvm-objdump -d -M no-aliases --no-show-raw-insn --no-print-imm-hex - \
 # RUN:   | FileCheck %s --check-prefix=ALIGN
 # RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 # RUN:   -verify-machineinstrs -start-before=riscv-expand-pseudo %s -o - \
 # RUN:   | FileCheck %s --check-prefix=TEXT
 # RUN: llc -mtriple=riscv32 -mattr=+c,+xvortex -riscv-vortex-max-regs=64 \
+# RUN:   -riscv-vortex-rwin-reorder-latency=0 \
 # RUN:   -riscv-vortex-align-insts=0 \
 # RUN:   -verify-machineinstrs -start-before=riscv-expand-pseudo \
 # RUN:   -filetype=obj -function-sections %s -o - \
@@ -22,7 +25,9 @@
 # 32-bit instruction at 2 mod 4 spans two of them. With register windows (or
 # -riscv-vortex-align-insts), a compressible instruction keeps its 32-bit
 # encoding where compressing it would leave the 32-bit instructions after it
-# misaligned; compressible instructions in pairs are compressed.
+# misaligned; compressible instructions in pairs are compressed. (The window
+# pass's latency reordering is off: it would move the independent addi
+# between the dependent c.adds of @pair.)
 
 # A lone c.add would misalign the addi and the xor after it.
 # ALIGN-LABEL: <single>:

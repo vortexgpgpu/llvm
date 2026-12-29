@@ -15,14 +15,14 @@
 define void @arg_i2f(<4 x i32> %v, ptr %d) {
 ; CHECK-LABEL: arg_i2f:
 ; CHECK:       # %bb.0:
+; CHECK-NEXT:    lw a5, 12(a0)
 ; CHECK-NEXT:    lw a2, 0(a0)
 ; CHECK-NEXT:    lw a3, 4(a0)
 ; CHECK-NEXT:    lw a4, 8(a0)
-; CHECK-NEXT:    lw a5, 12(a0)
+; CHECK-NEXT:    fadd.s a5, a5, a5
 ; CHECK-NEXT:    fadd.s a2, a2, a2
 ; CHECK-NEXT:    fadd.s a3, a3, a3
 ; CHECK-NEXT:    fadd.s a4, a4, a4
-; CHECK-NEXT:    fadd.s a5, a5, a5
 ; CHECK-NEXT:    sw a2, 0(a1)
 ; CHECK-NEXT:    sw a3, 4(a1)
 ; CHECK-NEXT:    sw a4, 8(a1)
@@ -56,14 +56,14 @@ define void @load_i2f(ptr %s, ptr %d) {
 ; CHECK-NEXT:    fadd.s x33, x33, x33
 ; CHECK-NEXT:    fadd.s x32, x32, x32
 ; CHECK-NEXT:    vx_rwin 0, 0, 1, 0
-; CHECK-NEXT:    sw x39, 28(a1)
-; CHECK-NEXT:    sw x38, 24(a1)
-; CHECK-NEXT:    sw x37, 20(a1)
 ; CHECK-NEXT:    sw x36, 16(a1)
-; CHECK-NEXT:    sw x35, 12(a1)
-; CHECK-NEXT:    sw x34, 8(a1)
-; CHECK-NEXT:    sw x33, 4(a1)
+; CHECK-NEXT:    sw x37, 20(a1)
+; CHECK-NEXT:    sw x38, 24(a1)
+; CHECK-NEXT:    sw x39, 28(a1)
 ; CHECK-NEXT:    sw x32, 0(a1)
+; CHECK-NEXT:    sw x33, 4(a1)
+; CHECK-NEXT:    sw x34, 8(a1)
+; CHECK-NEXT:    sw x35, 12(a1)
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
 ; CHECK-NEXT:    ret
   %v = load volatile <8 x i32>, ptr %s, align 4
@@ -80,8 +80,8 @@ define void @f2i(<2 x float> %a, ptr %d) {
 ; CHECK-NEXT:    fadd.s a0, a0, a0
 ; CHECK-NEXT:    xori a1, a1, 1
 ; CHECK-NEXT:    xori a0, a0, 1
-; CHECK-NEXT:    sw a0, 0(a2)
 ; CHECK-NEXT:    sw a1, 4(a2)
+; CHECK-NEXT:    sw a0, 0(a2)
 ; CHECK-NEXT:    ret
   %x = fadd <2 x float> %a, %a
   %i = bitcast <2 x float> %x to <2 x i32>

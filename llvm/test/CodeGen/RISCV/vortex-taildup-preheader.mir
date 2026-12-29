@@ -1,0 +1,168 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -verify-machineinstrs \
+# RUN:   -run-pass=early-tailduplication %s -o - | FileCheck %s --check-prefix=TAILDUP
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+zfinx -verify-machineinstrs \
+# RUN:   -run-pass=early-tailduplication,early-machinelicm %s -o - \
+# RUN:   | FileCheck %s --check-prefix=LICM
+# RUN: llc -mtriple=riscv32 -mattr=+zfinx -verify-machineinstrs \
+# RUN:   -run-pass=early-tailduplication %s -o - | FileCheck %s --check-prefix=PLAIN
+
+# With +xvortex the target requires a structured CFG, so no pass can split a
+# critical edge (MachineBasicBlock::canSplitCriticalEdge). The empty preheader
+# bb.1 of the guarded loop bb.3 must then survive early tail duplication:
+# removing it would leave the edge bb.0 -> bb.3 critical and the loop without
+# a preheader, and MachineLICM could not hoist the loop-invariant constant
+# (an FP constant in an integer register, as Zfinx keeps it) out of the loop.
+# The empty block bb.2 before the exit bb.4, which is no loop header, is still
+# removed. A target without that requirement removes both bb.1 and bb.2, as
+# before; MachineLICM splits the edge again when it needs a preheader.
+
+# TAILDUP-LABEL: name: guarded_loop
+# TAILDUP:       bb.0:
+# TAILDUP:         BEQ %0, $x0, %bb.4
+# TAILDUP-NOT:     PseudoBR
+# TAILDUP:       bb.1:
+# TAILDUP-NEXT:    successors: %bb.3
+# TAILDUP:         PseudoBR %bb.3
+# TAILDUP-NOT:   bb.2:
+
+# LICM-LABEL: name: guarded_loop
+# LICM:       bb.1:
+# LICM:         LUI 256000
+# LICM-NEXT:    COPY
+# LICM:         PseudoBR %bb.3
+# LICM:       bb.3:
+# LICM-NOT:     LUI
+# LICM:         BNE
+
+# PLAIN-LABEL: name: guarded_loop
+# PLAIN:       bb.0:
+# PLAIN:         BEQ %0, $x0, %bb.4
+# PLAIN-NEXT:    PseudoBR %bb.3
+# PLAIN-NOT:   bb.1:
+
+---
+name:            guarded_loop
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    successors: %bb.2, %bb.1
+    liveins: $x10, $x11, $x12
+
+    %0:gpr = COPY $x10
+    %1:gprf32 = COPY $x11_w
+    %2:gprf32 = COPY $x12_w
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+
+  bb.1:
+    successors: %bb.3
+
+    PseudoBR %bb.3
+
+  bb.2:
+    successors: %bb.4
+
+    PseudoBR %bb.4
+
+  bb.3:
+    successors: %bb.3, %bb.4
+
+    %3:gpr = PHI %0, %bb.1, %6, %bb.3
+    %4:gprf32 = PHI %1, %bb.1, %8, %bb.3
+    %5:gpr = LUI 256000
+    %7:gprf32 = COPY %5.sub_32
+    %8:gprf32 = nofpexcept FMADD_S_INX %4, %7, %2, 7, implicit $frm
+    %6:gpr = ADDI %3, -1
+    BNE %6, $x0, %bb.3
+    PseudoBR %bb.4
+
+  bb.4:
+    %9:gprf32 = PHI %1, %bb.2, %8, %bb.3
+    $x10_w = COPY %9
+    PseudoRET implicit $x10_w
+...
+
+# The preheader bb.2 of the loop bb.4 has two predecessors: bb.1 with one
+# successor, visited first, and bb.3 with two. The block is kept as a whole:
+# redirecting bb.1 alone would already leave the loop without a preheader.
+
+# TAILDUP-LABEL: name: two_preds
+# TAILDUP:       bb.1:
+# TAILDUP:         PseudoBR %bb.2
+# TAILDUP:       bb.2:
+# TAILDUP-NEXT:    successors: %bb.4
+# TAILDUP:         PseudoBR %bb.4
+# TAILDUP:       bb.3:
+# TAILDUP:         BLT %0, $x0, %bb.5
+# TAILDUP-NEXT:    PseudoBR %bb.2
+# TAILDUP:       bb.4:
+# TAILDUP:         PHI %0, %bb.2, %{{[0-9]+}}, %bb.4{{$}}
+
+# LICM-LABEL: name: two_preds
+# LICM:       bb.2:
+# LICM:         LUI 256000
+# LICM-NEXT:    COPY
+# LICM-NEXT:    PseudoBR %bb.4
+# LICM:       bb.4:
+# LICM-NOT:     LUI
+# LICM:         BNE
+
+# PLAIN-LABEL: name: two_preds
+# PLAIN:       bb.1:
+# PLAIN:         PseudoBR %bb.4
+# PLAIN-NOT:   bb.2:
+# PLAIN:       bb.3:
+# PLAIN:         BLT %0, $x0, %bb.5
+# PLAIN-NOT:     PseudoBR
+# PLAIN:       bb.4:
+# PLAIN:         PHI %0, %bb.1, %{{[0-9]+}}, %bb.4, %0, %bb.3
+
+---
+name:            two_preds
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    successors: %bb.3, %bb.1
+    liveins: $x10, $x11, $x12
+
+    %0:gpr = COPY $x10
+    %1:gprf32 = COPY $x11_w
+    %2:gprf32 = COPY $x12_w
+    BEQ %0, $x0, %bb.3
+    PseudoBR %bb.1
+
+  bb.1:
+    successors: %bb.2
+
+    %10:gpr = ADDI %0, 3
+    SW %10, %0, 0
+    PseudoBR %bb.2
+
+  bb.2:
+    successors: %bb.4
+
+    PseudoBR %bb.4
+
+  bb.3:
+    successors: %bb.5, %bb.2
+
+    BLT %0, $x0, %bb.5
+    PseudoBR %bb.2
+
+  bb.4:
+    successors: %bb.4, %bb.5
+
+    %3:gpr = PHI %0, %bb.2, %6, %bb.4
+    %4:gprf32 = PHI %1, %bb.2, %8, %bb.4
+    %5:gpr = LUI 256000
+    %7:gprf32 = COPY %5.sub_32
+    %8:gprf32 = nofpexcept FMADD_S_INX %4, %7, %2, 7, implicit $frm
+    %6:gpr = ADDI %3, -1
+    BNE %6, $x0, %bb.4
+    PseudoBR %bb.5
+
+  bb.5:
+    %9:gprf32 = PHI %1, %bb.3, %8, %bb.4
+    $x10_w = COPY %9
+    PseudoRET implicit $x10_w
+...

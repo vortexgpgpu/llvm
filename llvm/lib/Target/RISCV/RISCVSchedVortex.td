@@ -7,31 +7,69 @@
 //===----------------------------------------------------------------------===//
 //
 // Vortex GPU core (https://github.com/vortexgpgpu/vortex), default
-// configuration of VX_config.toml. A warp issues in order, one instruction a
-// cycle; the latencies are the cycles from an instruction's execute stage to
-// its result, against one for the integer ALU, as the RTL and SimX build them:
+// configuration of VX_config.toml.
 //
-//   integer ALU, branches      1
-//   multiply                   1 + LATENCY_IMUL (3); at XLEN 64 one more
-//                              cycle, after 1 (MULW), 3 (MUL) or 4 (MULH)
-//                              passes through the 32-bit multiplier
-//   divide / remainder         1 + XLEN steps + 1 (iterative, one at a time;
-//                              XLEN 64 adds a sign step on each side)
-//   FP fused multiply-add      VX_CFG_FMA_LATENCY: 8 at FLEN 32, 12 with D
-//   FP divide, square root     VX_CFG_FDIV/FSQRT_LATENCY: 17, 32 with D
-//   FP conversions             VX_CFG_FCVT_LATENCY (5), plus 1 at XLEN 64
-//   FP sign/min/max/compare    VX_CFG_FNCP_LATENCY (2)
-//   CSR read (SFU)             2
-//   transcendental (TFU)       SFU 2 + VX_TFU_LATENCY (9)
-//   load, L1 hit               24, 25 at XLEN 64 (measured, see below)
+// The scheduler models one warp: it issues in order, IssueWidth 1, and the
+// model is in order (MicroOpBufferSize = 0), so the scheduler fills a latency
+// with independent work before it lets the warp stall. A warp does not issue
+// every cycle, though: it fetches its next instruction only once the last one
+// is decoded, so a warp running alone issues one instruction every ~5.5
+// cycles, and with other warps sharing the issue port, less often. So the
+// unit of every latency below is that issue slot, not the cycle: a latency is
+// the issue-to-issue distance from an instruction to its first dependent
+// one, in slots of a warp running alone, rounded. In cycles the model would
+// put a dependent ALU operation right behind its producer (where it waits
+// ~3.5 cycles) and a load's use 24 instructions later (where 4 cover it),
+// and the scheduler would pack dependent ALU chains and stretch the lifetimes
+// of loaded values for nothing.
 //
-// The default configuration ties FLEN to XLEN (no D at XLEN 32), so there is
-// one model per XLEN. A warp issues in order and waits on its scoreboard for
-// an operand that is not ready, so the model is in order (MicroOpBufferSize =
-// 0): the scheduler fills a latency with independent work before it lets the
-// warp stall, the register pressure heuristics still ordering the ready
-// instructions. Other warps hide some of the stall; the model keeps the
-// latencies of one warp running alone.
+// Measured on SimX and on rtlsim (the same cycles, to the cycle), default
+// configuration, one warp and one thread: each kind of instruction in a chain
+// of 16 dependent ones, looped 256 times, the cycles per instruction against
+// a chain of independent ones (5.45 cycles a slot at XLEN 32 and 64).
+// Issue-to-issue distance in cycles / slots:
+//
+//                           XLEN 32         XLEN 64
+//   independent             5.45 / 1        5.45 / 1
+//   integer ALU, compare    9.0  / 1.65     9.0  / 1.65   -> 2
+//   CSR read -> use         7.7  / 1.4      7.7  / 1.4    -> 1
+//   multiply                11.8 / 2.2      14.7 / 2.7    -> 2 / 3
+//   multiply high           11.8 / 2.2      15.7 / 2.9    -> 2 / 3
+//   divide / remainder      41.3 / 7.6      75.3 / 13.8   -> 8 / 14
+//   FP add, mul, FMA        15.5 / 2.85     19.3 / 3.55   -> 3 / 4
+//   FP divide, sqrt         24.3 / 4.5      39.3 / 7.2    -> 4 / 7
+//   FP min/max, sign, cmp   9.9  / 1.8      9.9  / 1.8    -> 2
+//   FP <-> integer convert  12.7 / 2.3      13.6 / 2.5    -> 2
+//   load -> use, L1 hit     21.8 / 4.0      22.8 / 4.2
+//   load -> use, expected   23.1 / 4.2      24.1 / 4.4    -> 4 / 5
+//
+// A load's expected latency weighs in the L1 misses: on SimX a miss adds ~26
+// cycles to the load (37.6 against 11.5 cycles of LSU latency with all
+// misses and with all hits), and the data cache read hit rate over 31
+// regression and OpenCL kernels has a median of 95 % (97 % without the
+// tensor kernels, whose staging loads stream through it), so a load costs
+// 0.05 x 26 = ~1.3 cycles more than a hit. Shared memory (LMEM) loads take
+// 18.8 / 19.8 cycles (3.5 / 3.6 slots) and never miss; they are not told
+// apart from global loads here. At XLEN 64 the expected 4.4 slots sit near
+// the rounding boundary: an L1 hit takes a cycle more than at XLEN 32, and
+// the latency-bound GEMM and GEMV loops, which hit 93 % of the time, pay 4.5
+// slots. Measured over the regression and OpenCL kernels at XLEN 64, 5 slots
+// beat 4, so XLEN 64 keeps 5.
+//
+// The transcendental unit (TFU, SFU 2 + 9 cycles behind it) is not in the
+// probe; its slots follow the same issue-to-issue rule: its 11 cycles plus
+// the 7.5 cycles an FMA chain spends beyond the FMA's own 8-cycle pipeline
+// (15.5 - 8, the issue, operand and writeback overhead of a dependent pair),
+// (11 + 7.5) / 5.45 = 3.4 slots. MULW at XLEN 64 takes one pass through the
+// 32-bit multiplier, as a multiply does at XLEN 32 (11.8 cycles, 2.2 slots),
+// so it keeps two slots; the probe does not time it at XLEN 64.
+// The divider takes one operation at a time, so it is held for its latency.
+//
+// Rounding to whole slots makes latencies that differ by up to a slot equal
+// (an ALU pair, 2 x 1.65, ties with a load, 4.2), and the scheduler then
+// breaks the tie with clustering or source order. A finer model (latencies
+// in half slots, each instruction taking two units of issue) would tell
+// them apart; that is future work, as it moves most schedules.
 //
 //===----------------------------------------------------------------------===//
 
@@ -46,17 +84,17 @@ class VortexModelBase : SchedMachineModel {
                              HasStdExtZkr, HasVInstructions, HasVInstructionsI64];
 }
 
-// Cycles from a load's issue to the issue of an instruction using its data,
-// on an L1 data cache hit: a chain of dependent loads in a 4 KiB footprint
-// (tests/regression/chase) issues one load every 24 cycles at XLEN 32 and
-// every 25 at XLEN 64 (one more address stage), on SimX and on rtlsim, in the
-// default configuration.
-def VortexRV32Model : VortexModelBase { let LoadLatency = 24; }
-def VortexRV64Model : VortexModelBase { let LoadLatency = 25; }
+// Slots from a load's issue to the issue of an instruction using its data,
+// expected over the L1 hits and misses (see above). XLEN 64 is tuned, not
+// rounded: the measured 4.4 slots would round to 4, but 5 slots ran faster
+// on the regression and OpenCL kernels, the latency-bound loops paying 4.5
+// slots. A re-measurement should keep 5 unless a benchmark run says
+// otherwise.
+def VortexRV32Model : VortexModelBase { let LoadLatency = 4; }
+def VortexRV64Model : VortexModelBase { let LoadLatency = 5; }
 
-// One issue port per functional unit class (the warp scheduler issues one
-// instruction a cycle); at XLEN 64 a multiply holds the multiplier for each of
-// its passes, and the divider takes one operation at a time.
+// One issue port per functional unit class (the warp issues one instruction a
+// slot); the divider takes one operation at a time.
 foreach M = ["VortexRV32", "VortexRV64"] in {
 let SchedModel = !cast<SchedMachineModel>(M # "Model") in {
 let BufferSize = 0 in {
@@ -77,15 +115,21 @@ multiclass VortexSched<SchedMachineModel M, int XLen, ProcResource ALU,
                        ProcResource LSU, ProcResource FPU, ProcResource SFU,
                        ProcResource MUL, ProcResource DIV, ProcResource FDIV> {
 defvar Rv64 = !eq(XLen, 64);
-defvar Mul32Lat = !if(Rv64, 5, 4);
-defvar MulPasses = !if(Rv64, 3, 1);
-defvar DivLat = !if(Rv64, 68, 34);
-defvar FmaLat = !if(Rv64, 12, 8);
-defvar FDivLat = !if(Rv64, 32, 17);
-defvar FCvtLat = !if(Rv64, 6, 5);
+// Issue slots, see the table above.
+defvar AluLat = 2;
+defvar CsrLat = 1;
+defvar Mul32Lat = 2;
+defvar MulLat = !if(Rv64, 3, 2);
+defvar DivLat = !if(Rv64, 14, 8);
+defvar FmaLat = !if(Rv64, 4, 3);
+defvar FDivLat = !if(Rv64, 7, 4);
+defvar FCvtLat = 2;
+defvar FNcpLat = 2;
+defvar TfuLat = 3;
 
 let SchedModel = M in {
 
+let Latency = AluLat in {
 def : WriteRes<WriteJmp, [ALU]>;
 def : WriteRes<WriteJal, [ALU]>;
 def : WriteRes<WriteJalr, [ALU]>;
@@ -96,13 +140,13 @@ def : WriteRes<WriteShiftImm32, [ALU]>;
 def : WriteRes<WriteShiftImm, [ALU]>;
 def : WriteRes<WriteShiftReg32, [ALU]>;
 def : WriteRes<WriteShiftReg, [ALU]>;
-
-// MULH takes one pass more than MUL at XLEN 64; they share a class.
-def : WriteRes<WriteIMul32, [MUL]> { let Latency = Mul32Lat; }
-def : WriteRes<WriteIMul, [MUL]> {
-  let Latency = !add(Mul32Lat, !sub(MulPasses, 1));
-  let ReleaseAtCycles = [MulPasses];
 }
+
+// MUL and MULH share a class; at XLEN 64 they take two or three passes
+// through the 32-bit multiplier, MULW one. The unit is held for one slot, the
+// default, not one per pass: three passes take less than a slot.
+def : WriteRes<WriteIMul32, [MUL]> { let Latency = Mul32Lat; }
+def : WriteRes<WriteIMul, [MUL]> { let Latency = MulLat; }
 
 let Latency = DivLat, ReleaseAtCycles = [DivLat] in {
 def : WriteRes<WriteIDiv32, [DIV]>;
@@ -142,7 +186,7 @@ def : WriteRes<WriteFMA32, [FPU]>;
 def : WriteRes<WriteFMA64, [FPU]>;
 }
 
-let Latency = 2 in {
+let Latency = FNcpLat in {
 def : WriteRes<WriteFSGNJ32, [FPU]>;
 def : WriteRes<WriteFSGNJ64, [FPU]>;
 def : WriteRes<WriteFMinMax32, [FPU]>;
@@ -179,8 +223,8 @@ def : WriteRes<WriteFSqrt32, [FDIV]>;
 def : WriteRes<WriteFSqrt64, [FDIV]>;
 }
 
-def : WriteRes<WriteCSR, [SFU]> { let Latency = 2; }
-def : WriteRes<WriteVXTFU, [SFU]> { let Latency = 11; }
+def : WriteRes<WriteCSR, [SFU]> { let Latency = CsrLat; }
+def : WriteRes<WriteVXTFU, [SFU]> { let Latency = TfuLat; }
 def : WriteRes<WriteNop, []>;
 
 def : InstRW<[WriteIALU], (instrs COPY)>;

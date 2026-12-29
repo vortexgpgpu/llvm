@@ -245,6 +245,9 @@ let TargetPrefix = "riscv" in {
   def int_riscv_vx_tmem_st
       : Intrinsic<[], [llvm_i32_ty, llvm_anyvector_ty, llvm_i32_ty],
                   [IntrHasSideEffects, ImmArg<ArgIndex<2>>]>;
+  // The tensor core reads only the low 32 bits of the XLen operands of
+  // tmem.alloc (its argument, not its result), tmem.dealloc, tc.mma,
+  // tc.commit and tc.cp: on RV64 the upper 32 bits are ignored.
   def int_riscv_vx_tmem_alloc
       : Intrinsic<[llvm_anyint_ty], [LLVMMatchType<0>], [IntrHasSideEffects]>;
   def int_riscv_vx_tmem_dealloc

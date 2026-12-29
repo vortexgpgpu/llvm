@@ -283,6 +283,9 @@ private:
   std::vector<unsigned> &getBBRegisterPressure(const MachineBasicBlock &MBB,
                                                bool UseCache = true);
 
+  void chargeSunkOperands(const MachineInstr &MI,
+                          const MachineBasicBlock &SuccToSinkTo);
+
   bool registerPressureSetExceedsLimit(unsigned NRegs,
                                        const TargetRegisterClass *RC,
                                        const MachineBasicBlock &MBB);
@@ -1104,10 +1107,10 @@ bool MachineSinking::PostponeSplitCriticalEdge(MachineInstr &MI,
 std::vector<unsigned> &
 MachineSinking::getBBRegisterPressure(const MachineBasicBlock &MBB,
                                       bool UseCache) {
-  // Currently to save compiling time, MBB's register pressure will not change
-  // in one ProcessBlock iteration because of CachedRegisterPressure. but MBB's
-  // register pressure is changed after sinking any instructions into it.
-  // FIXME: need a accurate and cheap register pressure estiminate model here.
+  // To save compile time, MBB's register pressure is computed once per
+  // ProcessBlock iteration and cached. Sinking an instruction into MBB updates
+  // the cached pressure in place (chargeSunkOperands) with the operands the
+  // profitability check counted, instead of walking the block again.
 
   auto RP = CachedRegisterPressure.find(&MBB);
   if (UseCache && RP != CachedRegisterPressure.end())
@@ -1143,6 +1146,39 @@ MachineSinking::getBBRegisterPressure(const MachineBasicBlock &MBB,
   auto It = CachedRegisterPressure.insert(
       std::make_pair(&MBB, RPTracker.getPressure().MaxSetPressure));
   return It.first->second;
+}
+
+// The charge is an upper bound of the block's new maximum pressure, not the
+// pressure a walk of the block would find: an operand that two sunk
+// instructions share, or that is live into the block already, is charged
+// again, and the sunk instruction's own result is not taken off. The bound
+// errs toward leaving instructions where they are.
+void MachineSinking::chargeSunkOperands(const MachineInstr &MI,
+                                        const MachineBasicBlock &SuccToSinkTo) {
+  auto RP = CachedRegisterPressure.find(&SuccToSinkTo);
+  if (RP == CachedRegisterPressure.end())
+    return;
+  MachineCycle *MCycle = CI->getCycle(MI.getParent());
+  if (!MCycle)
+    return;
+  for (const MachineOperand &MO : MI.all_uses()) {
+    Register Reg = MO.getReg();
+    if (!Reg.isVirtual())
+      continue;
+    MachineInstr *DefMI = MRI->getVRegDef(Reg);
+    if (!DefMI)
+      continue;
+    // As in isProfitableToSinkTo: operands defined outside the cycle, or by a
+    // PHI of its header, are live across the whole cycle already.
+    MachineCycle *Cycle = CI->getCycle(DefMI->getParent());
+    if (Cycle != MCycle || (DefMI->isPHI() && Cycle->isReducible() &&
+                            Cycle->getHeader() == DefMI->getParent()))
+      continue;
+    const TargetRegisterClass *RC = MRI->getRegClass(Reg);
+    unsigned Weight = TRI->getRegClassWeight(RC).RegWeight;
+    for (const int *PS = TRI->getRegClassPressureSets(RC); *PS != -1; ++PS)
+      RP->second[*PS] += Weight;
+  }
 }
 
 bool MachineSinking::registerPressureSetExceedsLimit(
@@ -1892,6 +1928,12 @@ bool MachineSinking::SinkInstruction(MachineInstr &MI, bool &SawStore,
   // no debuginfo in the program.
   if (MI.getMF()->getFunction().getSubprogram() && MI.isCopy())
     SalvageUnsunkDebugUsersOfCopy(MI, SuccToSinkTo);
+
+  // The operands of MI defined in its cycle become live into SuccToSinkTo.
+  // Charge their weights to the block's cached pressure, as
+  // isProfitableToSinkTo assumed when it checked them, so the next check sees
+  // them without walking the block again.
+  chargeSunkOperands(MI, *SuccToSinkTo);
 
   performSink(MI, *SuccToSinkTo, InsertPos, DbgUsersToSink);
 

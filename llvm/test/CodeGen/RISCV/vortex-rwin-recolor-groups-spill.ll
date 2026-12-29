@@ -1,8 +1,11 @@
 ; REQUIRES: asserts
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+xvortex -O3 \
+; RUN:   -riscv-vortex-sched-critical-first=0 \
 ; RUN:   -riscv-vortex-max-regs=64 -o /dev/null \
 ; RUN:   -debug-only=riscv-vortex-window-recolor < %s 2>&1 \
 ; RUN:   | FileCheck %s
+; The scheduler's critical-first pick is off so that the allocation these
+; checks follow does not move with the scheduling heuristics.
 
 ; Ten <8 x i32> accumulators do not fit in 64 registers: the allocator spills
 ; groups of eight with PseudoVX_GPRG8_SPILL and reloads them. The recoloring
@@ -10,8 +13,8 @@
 ; the stack slot in rs1) and the group copies as eight moves, and exchanges
 ; two aligned blocks of eight.
 
-; CHECK: Recolor exchange of 8 from 24 and 56
-; CHECK: Recolor spill: cost 7.900000e+01 -> 7.600000e+01, 2 values moved
+; CHECK: Recolor exchange of 8 from 16 and 40
+; CHECK: Recolor spill: cost 1.250000e+02 -> 1.190000e+02, 15 values moved
 
 define void @spill(ptr %a, ptr %s, ptr %out, i32 %n) {
 entry:

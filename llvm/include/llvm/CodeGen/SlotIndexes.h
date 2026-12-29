@@ -337,6 +337,38 @@ class raw_ostream;
     void renumberIndexes(IndexList::iterator curItr);
 
   public:
+    /// The index list over a range of instructions of a block, as it stood
+    /// when checkpointRange recorded it. See restoreRange.
+    class RangeCheckpoint {
+      friend class SlotIndexes;
+      struct Entry {
+        IndexListEntry *E;
+        MachineInstr *MI;
+        unsigned Index;
+      };
+      // The entries just before and just after the range.
+      IndexListEntry *Before = nullptr, *After = nullptr;
+      // The entries of the range, in order.
+      SmallVector<Entry, 32> Entries;
+      // The entries renumbered since, with their previous numbers.
+      SmallVector<std::pair<IndexListEntry *, unsigned>, 0> Renumbered;
+
+    public:
+      RangeCheckpoint() = default;
+      RangeCheckpoint(const RangeCheckpoint &) = delete;
+      RangeCheckpoint &operator=(const RangeCheckpoint &) = delete;
+      ~RangeCheckpoint() {
+        assert(!isActive() && "Checkpoint neither restored nor discarded");
+      }
+      bool isActive() const { return Before; }
+    };
+
+  private:
+    /// The checkpoint recording the renumbering, if any. At most one is
+    /// active; with none, the indexes behave exactly as without checkpoints.
+    RangeCheckpoint *Recording = nullptr;
+
+  public:
     SlotIndexes(SlotIndexes &&) = default;
 
     SlotIndexes(MachineFunction &MF) { analyze(MF); }
@@ -606,6 +638,7 @@ class raw_ostream;
     void insertMBBInMaps(MachineBasicBlock *mbb) {
       assert(mbb != &mbb->getParent()->front() &&
              "Can't insert a new block at the beginning of a function.");
+      assert(!Recording && "Inserting a block under a checkpoint");
       auto prevMBB = std::prev(MachineFunction::iterator(mbb));
 
       // Create a new entry to be used for the start of mbb and the end of
@@ -634,6 +667,30 @@ class raw_ostream;
 
     /// Renumber all indexes using the default instruction distance.
     void packIndexes();
+
+    /// Records the index list over the instructions [Begin, End) of MBB, so
+    /// that restoreRange can put it back once the instructions, having moved
+    /// within the range, are back in their order: a reverted reordering then
+    /// leaves the numbering, which liveness measures distances with, as it
+    /// was. Until restoreRange or discardCheckpoint, the indexes may change
+    /// only by moving instructions within the range (handleMove).
+    /// Checkpoints do not nest: C must be inactive, and no other checkpoint
+    /// active. C must end in restoreRange or discardCheckpoint before it is
+    /// destroyed or this SlotIndexes is cleared.
+    void checkpointRange(MachineBasicBlock *MBB,
+                         MachineBasicBlock::iterator Begin,
+                         MachineBasicBlock::iterator End, RangeCheckpoint &C);
+
+    /// Puts the index list back as checkpointRange recorded it. Each
+    /// instruction keeps the entry it has (the live intervals refer to it),
+    /// which takes the place and the number of the instruction's recorded
+    /// entry; the entries the moves added or left without an instruction are
+    /// dropped, and the numbers the moves changed past the range are put
+    /// back.
+    void restoreRange(RangeCheckpoint &C);
+
+    /// Ends C without restoring anything.
+    void discardCheckpoint(RangeCheckpoint &C);
   };
 
   // Specialize IntervalMapInfo for half-open slot index intervals.
