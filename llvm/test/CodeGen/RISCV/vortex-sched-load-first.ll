@@ -19,13 +19,13 @@ define void @fma3(ptr %arg, i32 %i) {
 ; FIRST-NEXT:    slli a2, a1, 2
 ; FIRST-NEXT:    lw a3, 8(a0)
 ; FIRST-NEXT:    slli a4, a1, 4
-; FIRST-NEXT:    lw a0, 16(a0)
 ; FIRST-NEXT:    sub a4, a4, a2
-; FIRST-NEXT:    slli a1, a1, 3
+; FIRST-NEXT:    lw a0, 16(a0)
 ; FIRST-NEXT:    add a3, a3, a4
 ; FIRST-NEXT:    lw a2, 0(a3)
 ; FIRST-NEXT:    lw a4, 4(a3)
 ; FIRST-NEXT:    lw a3, 8(a3)
+; FIRST-NEXT:    slli a1, a1, 3
 ; FIRST-NEXT:    fmadd.s a2, a2, a4, a3
 ; FIRST-NEXT:    add a0, a0, a1
 ; FIRST-NEXT:    sw a2, 0(a0)
@@ -38,11 +38,11 @@ define void @fma3(ptr %arg, i32 %i) {
 ; TIE-NEXT:    lw a4, 8(a0)
 ; TIE-NEXT:    sub a3, a3, a2
 ; TIE-NEXT:    lw a0, 16(a0)
-; TIE-NEXT:    slli a1, a1, 3
 ; TIE-NEXT:    add a3, a4, a3
 ; TIE-NEXT:    lw a2, 0(a3)
 ; TIE-NEXT:    lw a4, 4(a3)
 ; TIE-NEXT:    lw a3, 8(a3)
+; TIE-NEXT:    slli a1, a1, 3
 ; TIE-NEXT:    fmadd.s a2, a2, a4, a3
 ; TIE-NEXT:    add a0, a0, a1
 ; TIE-NEXT:    sw a2, 0(a0)

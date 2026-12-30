@@ -94,6 +94,15 @@ static cl::opt<unsigned> ReorderReach(
     "riscv-vortex-rwin-reorder-reach", cl::Hidden, cl::init(8),
     cl::desc("How far ahead of the earliest unscheduled instruction the "
              "reorder may pick one (0 = anywhere in the region)"));
+static cl::opt<unsigned> ReorderGain(
+    "riscv-vortex-rwin-reorder-gain", cl::Hidden, cl::init(2),
+    cl::desc("Keep a reordered region only if it issues no later and (0) "
+             "always, (1) its window placement costs less, (2) it issues "
+             "sooner or its window placement costs less"));
+static cl::opt<bool> ReorderBoundary(
+    "riscv-vortex-rwin-reorder-boundary", cl::Hidden, cl::init(true),
+    cl::desc("Count the instruction after a region (a branch, vx_pred, ...) "
+             "when comparing a reordered region's cycles with its own order's"));
 static cl::opt<bool> ParityTieBreak(
     "riscv-vortex-rwin-parity-tiebreak", cl::Hidden, cl::init(true),
     cl::desc("With -riscv-vortex-rwin-parity, count a window write that does "
@@ -193,8 +202,9 @@ bool RISCVVortexRegWindow::isRegionBoundary(const MachineInstr &MI) const {
 
 // The cycle after the model issues the last of the region's NU instructions
 // in their order, one a cycle, each once its operands are ready.
-static unsigned issueEnd(const ScheduleDAGInstrs &DAG, unsigned NU) {
-  std::vector<unsigned> Issue(NU, 0);
+static unsigned issueEnd(const ScheduleDAGInstrs &DAG, unsigned NU,
+                         std::vector<unsigned> &Issue) {
+  Issue.assign(NU, 0);
   unsigned Cycle = 0;
   for (unsigned U = 0; U < NU; ++U) {
     unsigned C = Cycle;
@@ -306,11 +316,68 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
     // longer dependence chain can make that chain stall at its end. The window
     // agreement only breaks ties of the latency order, so an order the model
     // issues later than the region's own order is not kept.
-    unsigned Given = issueEnd(DAG, NU);
-    LLVM_DEBUG(dbgs() << "reorder " << printMBBReference(MBB) << ": " << NU
-                      << " instrs, " << Cycle << " cycles against " << Given
-                      << (Cycle <= Given ? "" : ", order kept") << "\n");
-    if (Cycle <= Given)
+    std::vector<unsigned> GivenIssue;
+    unsigned Given = issueEnd(DAG, NU, GivenIssue);
+    // The instruction after the region (a vx_pred, a branch, a call) issues
+    // once the region's results it reads are ready: an order that delays
+    // them only moves the stall there.
+    if (ReorderBoundary && End != MBB.end()) {
+      const TargetRegisterInfo *TRI = DAG.TRI;
+      for (const MachineOperand &MO : End->uses()) {
+        if (!MO.isReg() || !MO.getReg() || !MO.readsReg())
+          continue;
+        for (unsigned U = NU; U-- > 0;) {
+          const SUnit &SU = DAG.SUnits[U];
+          if (!SU.getInstr()->modifiesRegister(MO.getReg(), TRI))
+            continue;
+          Cycle = std::max(Cycle, Issue[U] + SU.Latency);
+          Given = std::max(Given, GivenIssue[U] + SU.Latency);
+          break;
+        }
+      }
+    }
+    // A reorder is kept only for a gain the model sees: it issues sooner, or
+    // its windows cost fewer writes. A tie is a guess of the slot-rounded
+    // model (an ALU pair ties with a load, RISCVSchedVortex.td), and it goes
+    // either way on the pipeline: a tied reorder that puts a load's user in
+    // front of the instruction a vx_pred waits for delays the vx_pred by the
+    // load's real latency. So a tie keeps the region's own order.
+    bool Keep = Cycle <= Given;
+    uint32_t WinNew = 0, WinGiven = 0;
+    if (Keep && ReorderGain) {
+      // Each order is costed between the boundaries around the region, with
+      // their own window needs (all zero for a call or divergence, the rd
+      // window for a branch, none for a CFI), from and to an unknown state.
+      // The cost counts window writes: the slot parity the final placement
+      // also weighs depends on where the region lands, not on its order.
+      const unsigned NS = Model->numStates();
+      auto WinCost = [&](auto &&InstrOf) {
+        BlockReqs V;
+        auto Add = [&](MachineInstr &MI) {
+          Req Q = Model->requirement(MI);
+          Model->addCommutation(MI, Q);
+          V.push_back({&MI, Q});
+        };
+        if (Begin != MBB.begin())
+          Add(*std::prev(Begin));
+        for (unsigned K = 0; K < NU; ++K)
+          Add(*InstrOf(K));
+        if (End != MBB.end())
+          Add(*End);
+        return Model->planBlock(V, NS, NS).CostToTarget;
+      };
+      WinNew = WinCost([&](unsigned K) { return Order[K]; });
+      WinGiven = WinCost([&](unsigned K) { return DAG.SUnits[K].getInstr(); });
+      Keep = WinNew < WinGiven || (ReorderGain == 2 && Cycle < Given);
+    }
+    LLVM_DEBUG({
+      dbgs() << "reorder " << printMBBReference(MBB) << ": " << NU
+             << " instrs, " << Cycle << " cycles against " << Given;
+      if (Cycle <= Given && ReorderGain)
+        dbgs() << ", window cost " << WinNew << " against " << WinGiven;
+      dbgs() << (Keep ? "" : ", order kept") << "\n";
+    });
+    if (Keep)
       for (MachineInstr *MI : Order)
         MBB.splice(End, &MBB, MI->getIterator());
     DAG.placeDebugValues(MBB);
