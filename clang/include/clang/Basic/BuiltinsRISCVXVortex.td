@@ -48,6 +48,22 @@ def stm4_j4 : RISCVXVortexBuiltin<"void(_Vector<4, unsigned int>, _Vector<4, uns
 def stm8_j2 : RISCVXVortexBuiltin<"void(_Vector<8, unsigned int>, _Vector<2, unsigned int>, _Constant int)">;
 def stm8_j4 : RISCVXVortexBuiltin<"void(_Vector<8, unsigned int>, _Vector<4, unsigned int>, _Constant int)">;
 } // Features = "xvortex,32bit"
+// RV64: a fragment register holds two 32-bit words (the packed TCU layout),
+// so the fragment and address lanes are 64-bit.
+let Features = "xvortex,64bit" in {
+def ldm2p_j2 : RISCVXVortexBuiltin<"_Vector<2, uint64_t>(_Vector<2, uint64_t>, _Constant int)">;
+def ldm2p_j4 : RISCVXVortexBuiltin<"_Vector<2, uint64_t>(_Vector<4, uint64_t>, _Constant int)">;
+def ldm4p_j2 : RISCVXVortexBuiltin<"_Vector<4, uint64_t>(_Vector<2, uint64_t>, _Constant int)">;
+def ldm4p_j4 : RISCVXVortexBuiltin<"_Vector<4, uint64_t>(_Vector<4, uint64_t>, _Constant int)">;
+def ldm8p_j2 : RISCVXVortexBuiltin<"_Vector<8, uint64_t>(_Vector<2, uint64_t>, _Constant int)">;
+def ldm8p_j4 : RISCVXVortexBuiltin<"_Vector<8, uint64_t>(_Vector<4, uint64_t>, _Constant int)">;
+def stm2p_j2 : RISCVXVortexBuiltin<"void(_Vector<2, uint64_t>, _Vector<2, uint64_t>, _Constant int)">;
+def stm2p_j4 : RISCVXVortexBuiltin<"void(_Vector<2, uint64_t>, _Vector<4, uint64_t>, _Constant int)">;
+def stm4p_j2 : RISCVXVortexBuiltin<"void(_Vector<4, uint64_t>, _Vector<2, uint64_t>, _Constant int)">;
+def stm4p_j4 : RISCVXVortexBuiltin<"void(_Vector<4, uint64_t>, _Vector<4, uint64_t>, _Constant int)">;
+def stm8p_j2 : RISCVXVortexBuiltin<"void(_Vector<8, uint64_t>, _Vector<2, uint64_t>, _Constant int)">;
+def stm8p_j4 : RISCVXVortexBuiltin<"void(_Vector<8, uint64_t>, _Vector<4, uint64_t>, _Constant int)">;
+} // Features = "xvortex,64bit"
 // vx_flw.d/.q and vx_fsw.d/.q on x-register groups (Zfinx): 2 or 4
 // consecutive words, 4-byte aligned.
 let Features = "xvortexldstwide,zfinx,32bit" in {

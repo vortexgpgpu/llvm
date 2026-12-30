@@ -23531,6 +23531,12 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_vx_ldm4_j4:
   case RISCV::BI__builtin_riscv_vx_ldm8_j2:
   case RISCV::BI__builtin_riscv_vx_ldm8_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm2p_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm2p_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm4p_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm4p_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm8p_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm8p_j4:
     ID = Intrinsic::riscv_vx_ldm;
     IntrinsicTypes = {ResultType, Ops[0]->getType()};
     break;
@@ -23538,6 +23544,12 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_vx_stm4_j4:
   case RISCV::BI__builtin_riscv_vx_stm8_j2:
   case RISCV::BI__builtin_riscv_vx_stm8_j4:
+  case RISCV::BI__builtin_riscv_vx_stm2p_j2:
+  case RISCV::BI__builtin_riscv_vx_stm2p_j4:
+  case RISCV::BI__builtin_riscv_vx_stm4p_j2:
+  case RISCV::BI__builtin_riscv_vx_stm4p_j4:
+  case RISCV::BI__builtin_riscv_vx_stm8p_j2:
+  case RISCV::BI__builtin_riscv_vx_stm8p_j4:
     ID = Intrinsic::riscv_vx_stm;
     IntrinsicTypes = {Ops[0]->getType(), Ops[1]->getType()};
     break;

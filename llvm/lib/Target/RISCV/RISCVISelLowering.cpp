@@ -24540,64 +24540,70 @@ void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
     // (GPRG8A2) where every instruction that names it allows that (a vx_ldm
     // or vx_stm fragment, a copy), so the coalescer can join it with the
     // operand. The other groups keep the 8-aligned class: under pressure an
-    // octet at 2 mod 4 would block two aligned ones.
-    const TargetRegisterClass *G8 = &RISCV::GPRG8RegClass;
-    const TargetRegisterClass *G8A2 = &RISCV::GPRG8A2RegClass;
+    // octet at 2 mod 4 would block two aligned ones. On RV64 the same holds
+    // for a 4-register group and the packed A operand (2 mod 4, GPRG4A2).
     const TargetInstrInfo *TII = Subtarget.getInstrInfo();
-    // Whether Reg is a group whose registers cannot be 8-aligned.
-    auto IsOddGroup = [&](Register Reg) {
-      if (!Reg.isVirtual())
+    auto WidenOddGroups = [&](const TargetRegisterClass *AlignedRC,
+                              const TargetRegisterClass *EvenRC) {
+      // Whether Reg is a group whose registers cannot be aligned.
+      auto IsOddGroup = [&](Register Reg) {
+        if (!Reg.isVirtual())
+          return false;
+        const TargetRegisterClass *RC = MRI.getRegClass(Reg);
+        return EvenRC->hasSubClassEq(RC) &&
+               !TRI.getCommonSubClass(RC, AlignedRC);
+      };
+      // Whether the value of Reg reaches such a group, or comes from one,
+      // through a copy of it or of its lanes and a REG_SEQUENCE.
+      auto MeetsOddGroup = [&](Register Reg) {
+        for (MachineInstr &UseMI : MRI.use_nodbg_instructions(Reg)) {
+          if (!UseMI.isCopy())
+            continue;
+          Register Dst = UseMI.getOperand(0).getReg();
+          if (IsOddGroup(Dst))
+            return true;
+          if (Dst.isVirtual())
+            for (MachineInstr &SeqMI : MRI.use_nodbg_instructions(Dst))
+              if (SeqMI.isRegSequence() &&
+                  IsOddGroup(SeqMI.getOperand(0).getReg()))
+                return true;
+        }
+        for (MachineInstr &DefMI : MRI.def_instructions(Reg)) {
+          if (DefMI.isCopy() && IsOddGroup(DefMI.getOperand(1).getReg()))
+            return true;
+          if (DefMI.isRegSequence())
+            for (unsigned Op = 1, E = DefMI.getNumOperands(); Op < E; Op += 2) {
+              Register Src = DefMI.getOperand(Op).getReg();
+              if (!Src.isVirtual())
+                continue;
+              MachineInstr *SrcMI = MRI.getUniqueVRegDef(Src);
+              if (SrcMI && SrcMI->isCopy() &&
+                  IsOddGroup(SrcMI->getOperand(1).getReg()))
+                return true;
+            }
+        }
         return false;
-      const TargetRegisterClass *RC = MRI.getRegClass(Reg);
-      return G8A2->hasSubClassEq(RC) && !TRI.getCommonSubClass(RC, G8);
-    };
-    // Whether the value of Reg reaches such a group, or comes from one,
-    // through a copy of it or of its lanes and a REG_SEQUENCE.
-    auto MeetsOddGroup = [&](Register Reg) {
-      for (MachineInstr &UseMI : MRI.use_nodbg_instructions(Reg)) {
-        if (!UseMI.isCopy())
+      };
+      for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
+        Register Reg = Register::index2VirtReg(I);
+        if (MRI.reg_nodbg_empty(Reg) || MRI.getRegClass(Reg) != AlignedRC ||
+            !MeetsOddGroup(Reg))
           continue;
-        Register Dst = UseMI.getOperand(0).getReg();
-        if (IsOddGroup(Dst))
-          return true;
-        if (Dst.isVirtual())
-          for (MachineInstr &SeqMI : MRI.use_nodbg_instructions(Dst))
-            if (SeqMI.isRegSequence() &&
-                IsOddGroup(SeqMI.getOperand(0).getReg()))
-              return true;
+        const TargetRegisterClass *RC = EvenRC;
+        for (MachineOperand &MO : MRI.reg_nodbg_operands(Reg)) {
+          MachineInstr *MI = MO.getParent();
+          RC = MI->getRegClassConstraintEffect(MI->getOperandNo(&MO), RC, TII,
+                                               &TRI);
+          if (!RC)
+            break;
+        }
+        if (RC && RC != AlignedRC)
+          MRI.setRegClass(Reg, RC);
       }
-      for (MachineInstr &DefMI : MRI.def_instructions(Reg)) {
-        if (DefMI.isCopy() && IsOddGroup(DefMI.getOperand(1).getReg()))
-          return true;
-        if (DefMI.isRegSequence())
-          for (unsigned Op = 1, E = DefMI.getNumOperands(); Op < E; Op += 2) {
-            Register Src = DefMI.getOperand(Op).getReg();
-            if (!Src.isVirtual())
-              continue;
-            MachineInstr *SrcMI = MRI.getUniqueVRegDef(Src);
-            if (SrcMI && SrcMI->isCopy() &&
-                IsOddGroup(SrcMI->getOperand(1).getReg()))
-              return true;
-          }
-      }
-      return false;
     };
-    for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
-      Register Reg = Register::index2VirtReg(I);
-      if (MRI.reg_nodbg_empty(Reg) || MRI.getRegClass(Reg) != G8 ||
-          !MeetsOddGroup(Reg))
-        continue;
-      const TargetRegisterClass *RC = G8A2;
-      for (MachineOperand &MO : MRI.reg_nodbg_operands(Reg)) {
-        MachineInstr *MI = MO.getParent();
-        RC = MI->getRegClassConstraintEffect(MI->getOperandNo(&MO), RC, TII,
-                                             &TRI);
-        if (!RC)
-          break;
-      }
-      if (RC && RC != G8)
-        MRI.setRegClass(Reg, RC);
-    }
+    WidenOddGroups(&RISCV::GPRG8RegClass, &RISCV::GPRG8A2RegClass);
+    if (Subtarget.is64Bit())
+      WidenOddGroups(&RISCV::GPRG4RegClass, &RISCV::GPRG4A2RegClass);
   }
 
   ArrayRef<MCPhysReg> GatherRegs =
