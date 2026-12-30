@@ -823,7 +823,7 @@ void RISCVDAGToDAGISel::selectVXWmma(SDNode *Node, unsigned NB) {
   if (Packed) {
     CRC = RISCV::VXTcuB4RegClassID;
     ARC = RISCV::VXTcuA4RegClassID;
-    BRC = NB == 4 ? RISCV::VXTcuB4RegClassID : RISCV::GPRG2RegClassID;
+    BRC = NB == 4 ? RISCV::VXTcuB4RegClassID : RISCV::VXTcuB2RegClassID;
     Opc = NB == 4 ? RISCV::VX_WMMA_P : RISCV::VX_WMMA_P_B2;
   } else {
     CRC = RISCV::VXTcuCB8RegClassID;

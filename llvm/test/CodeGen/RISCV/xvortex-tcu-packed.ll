@@ -80,10 +80,18 @@ exit:
   ret void
 }
 
-; A 4-word B is a pair.
+; A 4-word B is a pair at 0 mod 4, like every B (out of the banks of A).
 ; CHECK-LABEL: wmma4p:
-; CHECK:         vx_wmma {{[a-z0-9]+}}, x{{(34|38|42|46|50|54|58)}}, {{[a-z0-9]+}}, 3, 1
+; CHECK:         vx_wmma {{[a-z0-9]+}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
 define { i64, i64, i64, i64 } @wmma4p(i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %b0, i64 %b1) {
+  %r = call { i64, i64, i64, i64 } @llvm.riscv.vx.wmma4p(i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %b0, i64 %b1, i32 0, i32 3, i32 1)
+  ret { i64, i64, i64, i64 } %r
+}
+
+; B arriving in a0/a1 (x10, 2 mod 4) moves to a pair at 0 mod 4.
+; CHECK-LABEL: wmma4p_b_a0:
+; CHECK:         vx_wmma {{[a-z0-9]+}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
+define { i64, i64, i64, i64 } @wmma4p_b_a0(i64 %b0, i64 %b1, i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %a0, i64 %a1, i64 %a2, i64 %a3) {
   %r = call { i64, i64, i64, i64 } @llvm.riscv.vx.wmma4p(i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %b0, i64 %b1, i32 0, i32 3, i32 1)
   ret { i64, i64, i64, i64 } %r
 }

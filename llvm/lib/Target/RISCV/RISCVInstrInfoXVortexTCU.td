@@ -67,9 +67,13 @@ def VXTcuB4 : RISCVRegisterClass<[XLenG4VT, v4f32], 128,
 
 // XLEN 64 packs two fragment words per register, so each group has half the
 // registers: C/D, A and an 8-word B are quads (C/D and B at 0 mod 4, A at 2
-// mod 4), a 4-word B a pair (GPRG2, whose x0 pair is reserved).
+// mod 4), a 4-word B a pair at 0 mod 4, which keeps B out of the banks of A.
+// A and the B pair live above x31, as the packed forms need those windows.
 let RegInfos = XLenG4RI, GeneratePressureSet = 0 in
 def VXTcuA4 : RISCVRegisterClass<[XLenG4VT, v4f32], 128, GPRHiQuadsA2>;
+let RegInfos = XLenPairRI, GeneratePressureSet = 0 in
+def VXTcuB2 : RISCVRegisterClass<[XLenG2VT, v2f32], 64,
+                                 (decimate GPRHiPairs, 2)>;
 
 class VXWmma<RegisterClass BRC, RegisterClass CRC = VXTcuCB8,
              RegisterClass ARC = VXTcuA8>
@@ -107,7 +111,7 @@ def VX_WMMA_B4 : VXWmma<VXTcuB4>;
 let Predicates = [HasVendorXVortexTCU, IsRV64], hasSideEffects = 0,
     mayLoad = 1, mayStore = 0, isCodeGenOnly = 1 in {
 def VX_WMMA_P : VXWmma<VXTcuB4, VXTcuB4, VXTcuA4>;
-def VX_WMMA_P_B2 : VXWmma<GPRG2, VXTcuB4, VXTcuA4>;
+def VX_WMMA_P_B2 : VXWmma<VXTcuB2, VXTcuB4, VXTcuA4>;
 }
 
 //===----------------------------------------------------------------------===//
