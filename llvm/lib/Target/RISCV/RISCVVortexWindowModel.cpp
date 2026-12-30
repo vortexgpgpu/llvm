@@ -296,6 +296,7 @@ Req WindowModel::requirement(const MachineInstr &MI, RegOfFn RegOf,
   case RISCV::VX_JOIN:
   case RISCV::VX_PRED:
   case RISCV::VX_PRED_N:
+  case RISCV::PseudoVX_PRED_BR:
   case RISCV::VX_TMC:
     if (namesHigh())
       return unusable(TII->getName(MI.getOpcode()) +

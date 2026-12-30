@@ -1755,6 +1755,249 @@ static bool FindNextJoin(MachineBasicBlock::iterator* out,
   return false;
 }
 
+// A vx_pred[_n] at a divergent loop's exit masks off the threads that leave;
+// when none would stay it restores the loop's entry mask and falls through to
+// the exit branch. Anything between the vx_pred and the branch would run for
+// all those threads, including ones that left by another exit (an exit phi's
+// copy would give them this exit's value). PHI elimination and the register
+// allocator place their copies, spills and reloads before the first
+// terminator, so the vx_preds and the branch become one terminator,
+// PseudoVX_PRED_BR, from SSA until before branch relaxation. Its clobbers
+// (warp gathers while threads are parked) are early: the condition and masks,
+// read after the park, must stay out of the clobbered registers. Every
+// vx_pred comes from VortexBranchDivergence1, right before the exiting branch,
+// which tests the last one's condition (instruction selection may split the
+// block between them: sinkSplitPreds); anything else is a compiler bug,
+// reported rather than miscompiled.
+static bool isPred(const MachineInstr &MI) {
+  return MI.getOpcode() == RISCV::VX_PRED || MI.getOpcode() == RISCV::VX_PRED_N;
+}
+
+static bool isExitBranch(const MachineInstr &MI, Register Cond) {
+  return (MI.getOpcode() == RISCV::BEQ || MI.getOpcode() == RISCV::BNE) &&
+         MI.readsRegister(Cond, /*TRI=*/nullptr);
+}
+
+// Whether MBB ends in a loop exit: a BEQ/BNE that tests Cond or the
+// condition of a vx_pred in MBB.
+static bool endsInExit(MachineBasicBlock &MBB, Register Cond) {
+  auto Br = MBB.getFirstTerminator();
+  if (Br == MBB.end())
+    return false;
+  if (isExitBranch(*Br, Cond))
+    return true;
+  for (MachineInstr &MI : make_range(MBB.begin(), Br))
+    if (isPred(MI) && isExitBranch(*Br, MI.getOperand(0).getReg()))
+      return true;
+  return false;
+}
+
+// Instruction selection may split the block after a vx_pred, for a select
+// scheduled after it and expanded into a diamond. Returns the block that ends
+// in the exit branch if every path from Head reaches it through blocks
+// entered only from Head (it and those blocks hold no other exit).
+static MachineBasicBlock *findSplitExit(MachineBasicBlock &Head,
+                                        Register Cond) {
+  MachineBasicBlock *Tail = nullptr;
+  SmallPtrSet<MachineBasicBlock *, 8> Region = {&Head};
+  SmallVector<MachineBasicBlock *, 8> Work = {&Head};
+  while (!Work.empty()) {
+    MachineBasicBlock *B = Work.pop_back_val();
+    if (B->succ_empty())
+      return nullptr;
+    for (MachineBasicBlock *S : B->successors()) {
+      if (S == &Head)
+        return nullptr;
+      if (S == Tail)
+        continue;
+      if (endsInExit(*S, Cond)) {
+        if (Tail)
+          return nullptr;
+        Tail = S;
+      } else if (Region.insert(S).second) {
+        Work.push_back(S);
+      }
+    }
+  }
+  if (!Tail)
+    return nullptr;
+  for (MachineBasicBlock *B : Region)
+    if (B != &Head && any_of(B->predecessors(), [&](MachineBasicBlock *P) {
+          return !Region.contains(P);
+        }))
+      return nullptr;
+  if (any_of(Tail->predecessors(),
+             [&](MachineBasicBlock *P) { return !Region.contains(P); }))
+    return nullptr;
+  return Tail;
+}
+
+// Puts the vx_preds of a block that instruction selection split after them
+// (see findSplitExit) back at their IR position, before the exit branch and
+// any vx_pred there. Blocks are visited successors first, so a vx_pred split
+// off twice reaches the exit block after the ones that follow it.
+static void sinkSplitPreds(MachineBasicBlock &MBB) {
+  MachineInstr *LastPred = nullptr;
+  for (MachineInstr &MI : MBB)
+    if (isPred(MI))
+      LastPred = &MI;
+  if (!LastPred)
+    return;
+  Register Cond = LastPred->getOperand(0).getReg();
+  if (endsInExit(MBB, Cond) || !Cond.isVirtual())
+    return;
+  MachineBasicBlock *Tail = findSplitExit(MBB, Cond);
+  if (!Tail)
+    return; // fusePredBranch reports it
+  MachineRegisterInfo &MRI = MBB.getParent()->getRegInfo();
+  auto At = std::find_if(Tail->begin(), Tail->getFirstTerminator(), isPred);
+  for (MachineInstr &MI : make_early_inc_range(MBB))
+    if (isPred(MI)) {
+      Tail->splice(At, &MBB, MI.getIterator());
+      for (const MachineOperand &MO : MI.explicit_operands())
+        if (MO.isReg() && MO.getReg().isVirtual())
+          MRI.clearKillFlags(MO.getReg());
+    }
+}
+
+static bool fusePredBranch(MachineBasicBlock &MBB, const TargetInstrInfo &TII) {
+  auto First = find_if(MBB, isPred);
+  if (First == MBB.end())
+    return false;
+  auto fail = [&](const Twine &Why) {
+    report_fatal_error("vortex divergence: loop exit in " +
+                           MBB.getParent()->getName() + " (" +
+                           MBB.getFullName() + "): " + Why,
+                       /*gen_crash_diag=*/false);
+  };
+  auto Br = MBB.getFirstTerminator();
+  if (Br == MBB.end() ||
+      (Br->getOpcode() != RISCV::BEQ && Br->getOpcode() != RISCV::BNE))
+    fail("vx_pred without a beq/bne exit branch");
+  SmallVector<MachineInstr *, 2> Preds;
+  for (auto I = First; I != Br; ++I) {
+    if (isPred(*I)) {
+      Preds.push_back(&*I);
+      continue;
+    }
+    // What runs between the vx_preds and the branch moves in front of them.
+    // It precedes them in IR (selection may schedule an unchained
+    // instruction, such as a CSR read or a load, after them), but nothing
+    // ordered with them can follow them: a call, a store, a volatile or
+    // atomic access.
+    if (I->isCall() || I->mayStore() || I->isTerminator() ||
+        any_of(I->memoperands(), [](const MachineMemOperand *MMO) {
+          return MMO->isVolatile() || MMO->isAtomic();
+        }))
+      fail("a call, store, volatile or atomic access after a vx_pred");
+  }
+  Register Cond = Preds.back()->getOperand(0).getReg();
+  if (!Br->readsRegister(Cond, /*TRI=*/nullptr))
+    fail("the exit branch does not test the vx_pred's condition");
+
+  // Block placement keeps an unanalyzable block's fall-through successor
+  // next to it; an explicit jump leaves it free (expandPredBranch drops the
+  // jump if the successor ends up next).
+  MachineBasicBlock *FallThrough =
+      MBB.getFallThrough(/*JumpToFallThrough=*/false);
+  if (FallThrough)
+    BuildMI(&MBB, Br->getDebugLoc(), TII.get(RISCV::PseudoBR))
+        .addMBB(FallThrough);
+  MachineInstrBuilder MIB =
+      BuildMI(MBB, Br, Br->getDebugLoc(), TII.get(RISCV::PseudoVX_PRED_BR))
+          .addImm(Br->getOpcode() == RISCV::BNE)
+          .add(Br->getOperand(0))
+          .add(Br->getOperand(1));
+  for (MachineInstr *P : Preds)
+    MIB.addImm(P->getOpcode() == RISCV::VX_PRED_N)
+        .add(P->getOperand(0))
+        .add(P->getOperand(1));
+  MIB.add(Br->getOperand(2));
+  // the vx_preds' clobbers (RISCVTargetLowering::finalizeLowering)
+  for (MachineInstr *P : Preds)
+    for (const MachineOperand &MO : P->implicit_operands()) {
+      if (!MO.isDef())
+        fail("a vx_pred with an implicit use");
+      if (MIB->definesRegister(MO.getReg(), /*TRI=*/nullptr))
+        continue;
+      MachineOperand Clobber = MO;
+      Clobber.setIsEarlyClobber(true);
+      MIB.add(Clobber);
+    }
+  for (MachineInstr *P : Preds)
+    P->eraseFromParent();
+  Br->eraseFromParent();
+  return true;
+}
+
+// PseudoVX_PRED_BR back to its vx_preds and branch, before branch relaxation.
+static bool expandPredBranch(MachineBasicBlock &MBB, const TargetInstrInfo &TII,
+                             const TargetRegisterInfo &TRI) {
+  bool Changed = false;
+  for (MachineInstr &MI : make_early_inc_range(MBB.terminators())) {
+    if (MI.getOpcode() != RISCV::PseudoVX_PRED_BR)
+      continue;
+    unsigned NumExplicit = MI.getNumExplicitOperands();
+    const DebugLoc &DL = MI.getDebugLoc();
+    for (const MachineOperand &MO : MI.explicit_operands())
+      if (MO.isReg() && MI.modifiesRegister(MO.getReg(), &TRI))
+        report_fatal_error("vortex divergence: a loop exit's condition or "
+                           "mask in a register its vx_pred clobbers",
+                           /*gen_crash_diag=*/false);
+    for (unsigned I = 3; I + 1 < NumExplicit; I += 3) {
+      // the branch reads the condition last
+      MachineInstrBuilder P =
+          BuildMI(MBB, MI, DL,
+                  TII.get(MI.getOperand(I).getImm() ? RISCV::VX_PRED_N
+                                                    : RISCV::VX_PRED))
+              .addReg(MI.getOperand(I + 1).getReg())
+              .addReg(MI.getOperand(I + 2).getReg());
+      for (const MachineOperand &MO : MI.implicit_operands()) {
+        MachineOperand Clobber = MO;
+        Clobber.setIsEarlyClobber(false);
+        P.add(Clobber);
+      }
+    }
+    MachineInstrBuilder B =
+        BuildMI(MBB, MI, DL,
+                TII.get(MI.getOperand(0).getImm() ? RISCV::BNE : RISCV::BEQ))
+            .add(MI.getOperand(1))
+            .add(MI.getOperand(2))
+            .add(MI.getOperand(NumExplicit - 1));
+    MI.eraseFromParent();
+    Changed = true;
+    // Block placement cannot fix the terminators of a block it cannot
+    // analyze; as it would (MachineBlockPlacement::optimizeBranches): drop a
+    // jump to the next block, inverting the branch if it is the one that
+    // targets it, else branch conditionally to the likelier successor. The
+    // vx_preds do not depend on the polarity.
+    auto J = std::next(B->getIterator());
+    if (J == MBB.end() || J->getOpcode() != RISCV::PseudoBR)
+      break;
+    MachineOperand &JDest = J->getOperand(0);
+    MachineOperand &BDest = B->getOperand(2);
+    auto Invert = [&] {
+      B->setDesc(
+          TII.get(B->getOpcode() == RISCV::BEQ ? RISCV::BNE : RISCV::BEQ));
+    };
+    if (MBB.isLayoutSuccessor(JDest.getMBB())) {
+      J->eraseFromParent();
+    } else if (MBB.isLayoutSuccessor(BDest.getMBB())) {
+      Invert();
+      BDest.setMBB(JDest.getMBB());
+      J->eraseFromParent();
+    } else if (MBB.getSuccProbability(find(MBB.successors(), JDest.getMBB())) >
+               MBB.getSuccProbability(find(MBB.successors(), BDest.getMBB()))) {
+      Invert();
+      MachineBasicBlock *T = BDest.getMBB();
+      BDest.setMBB(JDest.getMBB());
+      JDest.setMBB(T);
+    }
+    break;
+  }
+  return Changed;
+}
+
 bool VortexBranchDivergence2::runOnMachineFunction(MachineFunction &MF) {
   auto &ST = MF.getSubtarget<RISCVSubtarget>();
   auto TII = ST.getInstrInfo();
@@ -1782,6 +2025,15 @@ bool VortexBranchDivergence2::runOnMachineFunction(MachineFunction &MF) {
         }
       }
     }
+    for (MachineBasicBlock *MBB : post_order(&MF))
+      sinkSplitPreds(*MBB);
+    for (MachineBasicBlock &MBB : MF)
+      Changed |= fusePredBranch(MBB, *TII);
+    break;
+
+  case 2:
+    for (MachineBasicBlock &MBB : MF)
+      Changed |= expandPredBranch(MBB, *TII, *ST.getRegisterInfo());
     break;
 
   case 1:

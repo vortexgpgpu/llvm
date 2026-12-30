@@ -799,6 +799,9 @@ void RISCVPassConfig::addPreSched2() {
 }
 
 void RISCVPassConfig::addPreEmitPass() {
+  // Loop exits back to vx_pred[_n] and a branch (VortexBranchDivergence2).
+  if (gVortexBranchDivergenceMode != 0)
+    addPass(createVortexBranchDivergence2Pass(2));
   // TODO: It would potentially be better to schedule copy propagation after
   // expanding pseudos (in addPreEmitPass2). However, performing copy
   // propagation after the machine outliner (which runs after addPreEmitPass)

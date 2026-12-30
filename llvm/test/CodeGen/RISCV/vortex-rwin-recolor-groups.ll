@@ -101,14 +101,14 @@ define void @acc(ptr %a, ptr %out, i32 %n) {
 ; GROUPS-NEXT:    lw s1, 20(a4)
 ; GROUPS-NEXT:    lw s0, 16(a4)
 ; GROUPS-NEXT:    addi a3, a3, 1
+; GROUPS-NEXT:    mv a4, a5
+; GROUPS-NEXT:    sltu a6, a3, a2
 ; GROUPS-NEXT:    vx_rwin 1, 1, 0, 0
 ; GROUPS-NEXT:    add x46, x46, t5
 ; GROUPS-NEXT:    add x45, x45, s1
 ; GROUPS-NEXT:    add x44, x44, s0
 ; GROUPS-NEXT:    vx_rwin 0, 0, 0, 0
-; GROUPS-NEXT:    sltu a6, a3, a2
 ; GROUPS-NEXT:    vx_pred a6, a0
-; GROUPS-NEXT:    mv a4, a5
 ; GROUPS-NEXT:    bnez a6, .LBB0_1
 ; GROUPS-NEXT:  # %bb.2: # %exit
 ; GROUPS-NEXT:    vx_rwin 0, 0, 1, 0
