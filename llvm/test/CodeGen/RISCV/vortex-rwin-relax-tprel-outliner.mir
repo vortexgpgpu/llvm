@@ -1,0 +1,106 @@
+# RUN: llc -mtriple=riscv32 -mattr=+xvortex,+relax -riscv-vortex-max-regs=64 \
+# RUN:   -start-after=riscv-vortex-reg-window -filetype=obj %s -o - \
+# RUN:   | llvm-readobj -r - | FileCheck %s
+
+# The machine outliner can split a TP-relative access between the function it
+# creates and its caller: the lui and add on one side, their %tprel_lo on the
+# other. The relaxation check sees one function at a time, so a function that
+# also holds a complete access to the same symbol would mark the split lui and
+# add, which the linker then deletes while the %tprel_lo on the other side
+# still reads their result. Neither an outlined function (OUTLINED_FUNCTION_0:
+# a complete access to t, and the lui and add of a second whose %tprel_lo stays
+# in the caller) nor a function that calls one (caller: a complete access to
+# u, and the lui and add of a second whose %tprel_lo was outlined) is relaxed,
+# and neither is a function that tail-calls one (tailer, the same with w and a
+# PseudoTAIL, the outliner's tail-call form). A function that calls no outlined
+# function still is (plain).
+
+# CHECK-LABEL: Section ({{.*}}) .rela.text {
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD t 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 u 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD u 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I u 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 u 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD u 0x0
+# CHECK-NEXT:  R_RISCV_CALL_PLT OUTLINED_FUNCTION_1 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 w 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD w 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I w 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 w 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD w 0x0
+# CHECK-NEXT:  R_RISCV_CALL_PLT OUTLINED_FUNCTION_2 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_HI20 v 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_ADD v 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  R_RISCV_TPREL_LO12_I v 0x0
+# CHECK-NEXT:  R_RISCV_RELAX - 0x0
+# CHECK-NEXT:  }
+
+--- |
+  @t = thread_local(localexec) global i32 0
+  @u = thread_local(localexec) global i32 0
+  @v = thread_local(localexec) global i32 0
+  @w = thread_local(localexec) global i32 0
+  define void @OUTLINED_FUNCTION_0() { ret void }
+  declare void @OUTLINED_FUNCTION_1()
+  declare void @OUTLINED_FUNCTION_2()
+  define i32 @caller() { ret i32 0 }
+  define i32 @tailer() { ret i32 0 }
+  define i32 @plain() { ret i32 0 }
+...
+---
+name: OUTLINED_FUNCTION_0
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x5
+    $x11 = LUI target-flags(riscv-tprel-hi) @t
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @t
+    $x10 = LW $x11, target-flags(riscv-tprel-lo) @t
+    $x12 = LUI target-flags(riscv-tprel-hi) @t
+    $x12 = PseudoAddTPRel $x12, $x4, target-flags(riscv-tprel-add) @t
+    $x0 = JALR $x5, 0, implicit $x10, implicit $x12
+...
+---
+name: caller
+tracksRegLiveness: true
+body: |
+  bb.0:
+    $x11 = LUI target-flags(riscv-tprel-hi) @u
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @u
+    $x10 = LW $x11, target-flags(riscv-tprel-lo) @u
+    $x12 = LUI target-flags(riscv-tprel-hi) @u
+    $x12 = PseudoAddTPRel $x12, $x4, target-flags(riscv-tprel-add) @u
+    $x5 = PseudoCALLReg target-flags(riscv-call) @OUTLINED_FUNCTION_1, implicit-def $x5, implicit-def $x13, implicit $x12
+    $x10 = ADD $x10, $x13
+    PseudoRET implicit $x10
+...
+---
+name: tailer
+tracksRegLiveness: true
+body: |
+  bb.0:
+    $x11 = LUI target-flags(riscv-tprel-hi) @w
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @w
+    $x10 = LW $x11, target-flags(riscv-tprel-lo) @w
+    $x12 = LUI target-flags(riscv-tprel-hi) @w
+    $x12 = PseudoAddTPRel $x12, $x4, target-flags(riscv-tprel-add) @w
+    PseudoTAIL target-flags(riscv-call) @OUTLINED_FUNCTION_2, implicit $x2, implicit $x10, implicit $x12
+...
+---
+name: plain
+tracksRegLiveness: true
+body: |
+  bb.0:
+    $x11 = LUI target-flags(riscv-tprel-hi) @v
+    $x11 = PseudoAddTPRel $x11, $x4, target-flags(riscv-tprel-add) @v
+    $x10 = LW $x11, target-flags(riscv-tprel-lo) @v
+    PseudoRET implicit $x10
+...
