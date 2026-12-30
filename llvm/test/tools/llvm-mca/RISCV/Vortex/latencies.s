@@ -5,7 +5,7 @@
 # The Vortex core latencies, in issue slots of one warp (RISCVSchedVortex.td):
 # ALU 2, multiply 2 (3 at XLEN 64), divide 8 (14), load 4 (5), store 1, FP
 # add/multiply/FMA 3 (4), FP compare, sign injection and conversion 2, FP
-# divide/square root 4 (7), CSR 1, TFU 3.
+# divide/square root 4 (7), CSR 1, TFU 3. AMOs are spaced 3 slots apart (AMO).
 
 add a0, a1, a2
 mul a0, a1, a2
@@ -65,10 +65,10 @@ vx_rcp.s fa0, fa1
 
 # CHECK-NEXT:  1      1     1.00           *            sw	a0, 0(a1)
 
-# RV32-NEXT:   1      4     1.00    *      *            amoadd.w	a0, a1, (a2)
+# RV32-NEXT:   1      4     3.00    *      *            amoadd.w	a0, a1, (a2)
 # RV32-NEXT:   1      4     1.00    *                   lr.w	a0, (a1)
 
-# RV64-NEXT:   1      5     1.00    *      *            amoadd.w	a0, a1, (a2)
+# RV64-NEXT:   1      5     3.00    *      *            amoadd.w	a0, a1, (a2)
 # RV64-NEXT:   1      5     1.00    *                   lr.w	a0, (a1)
 
 # CHECK-NEXT:  1      1     1.00           *            sc.w	a0, a1, (a2)
@@ -97,47 +97,49 @@ vx_rcp.s fa0, fa1
 # CHECK:      Resources:
 
 # RV32-NEXT:  [0]   - VortexRV32ALU
-# RV32-NEXT:  [1]   - VortexRV32DIV
-# RV32-NEXT:  [2]   - VortexRV32FDIV
-# RV32-NEXT:  [3]   - VortexRV32FPU
-# RV32-NEXT:  [4]   - VortexRV32LSU
-# RV32-NEXT:  [5]   - VortexRV32MUL
-# RV32-NEXT:  [6]   - VortexRV32SFU
+# RV32-NEXT:  [1]   - VortexRV32AMO
+# RV32-NEXT:  [2]   - VortexRV32DIV
+# RV32-NEXT:  [3]   - VortexRV32FDIV
+# RV32-NEXT:  [4]   - VortexRV32FPU
+# RV32-NEXT:  [5]   - VortexRV32LSU
+# RV32-NEXT:  [6]   - VortexRV32MUL
+# RV32-NEXT:  [7]   - VortexRV32SFU
 
 # RV64-NEXT:  [0]   - VortexRV64ALU
-# RV64-NEXT:  [1]   - VortexRV64DIV
-# RV64-NEXT:  [2]   - VortexRV64FDIV
-# RV64-NEXT:  [3]   - VortexRV64FPU
-# RV64-NEXT:  [4]   - VortexRV64LSU
-# RV64-NEXT:  [5]   - VortexRV64MUL
-# RV64-NEXT:  [6]   - VortexRV64SFU
+# RV64-NEXT:  [1]   - VortexRV64AMO
+# RV64-NEXT:  [2]   - VortexRV64DIV
+# RV64-NEXT:  [3]   - VortexRV64FDIV
+# RV64-NEXT:  [4]   - VortexRV64FPU
+# RV64-NEXT:  [5]   - VortexRV64LSU
+# RV64-NEXT:  [6]   - VortexRV64MUL
+# RV64-NEXT:  [7]   - VortexRV64SFU
 
 # CHECK:      Resource pressure per iteration:
-# CHECK-NEXT: [0]    [1]    [2]    [3]    [4]    [5]    [6]
+# CHECK-NEXT: [0]    [1]    [2]    [3]    [4]    [5]    [6]    [7]
 
-# RV32-NEXT:  1.00   8.00   2.00   5.00   6.00   1.00   2.00
-# RV64-NEXT:  1.00   14.00  2.00   5.00   6.00   1.00   2.00
+# RV32-NEXT:  1.00   3.00   8.00   2.00   5.00   6.00   1.00   2.00
+# RV64-NEXT:  1.00   3.00   14.00  2.00   5.00   6.00   1.00   2.00
 
 # CHECK:      Resource pressure by instruction:
-# CHECK-NEXT: [0]    [1]    [2]    [3]    [4]    [5]    [6]    Instructions:
-# CHECK-NEXT: 1.00    -      -      -      -      -      -     add	a0, a1, a2
-# CHECK-NEXT:  -      -      -      -      -     1.00    -     mul	a0, a1, a2
+# CHECK-NEXT: [0]    [1]    [2]    [3]    [4]    [5]    [6]    [7]    Instructions:
+# CHECK-NEXT: 1.00    -      -      -      -      -      -      -     add	a0, a1, a2
+# CHECK-NEXT:  -      -      -      -      -      -     1.00    -     mul	a0, a1, a2
 
-# RV32-NEXT:   -     8.00    -      -      -      -      -     div	a0, a1, a2
-# RV64-NEXT:   -     14.00   -      -      -      -      -     div	a0, a1, a2
+# RV32-NEXT:   -      -     8.00    -      -      -      -      -     div	a0, a1, a2
+# RV64-NEXT:   -      -     14.00   -      -      -      -      -     div	a0, a1, a2
 
-# CHECK-NEXT:  -      -      -      -     1.00    -      -     lw	a0, 0(a1)
-# CHECK-NEXT:  -      -      -      -     1.00    -      -     sw	a0, 0(a1)
-# CHECK-NEXT:  -      -      -      -     1.00    -      -     amoadd.w	a0, a1, (a2)
-# CHECK-NEXT:  -      -      -      -     1.00    -      -     lr.w	a0, (a1)
-# CHECK-NEXT:  -      -      -      -     1.00    -      -     sc.w	a0, a1, (a2)
-# CHECK-NEXT:  -      -      -      -     1.00    -      -     flw	fa0, 0(a1)
-# CHECK-NEXT:  -      -      -     1.00    -      -      -     fadd.s	fa0, fa1, fa2
-# CHECK-NEXT:  -      -      -     1.00    -      -      -     fmadd.s	fa0, fa1, fa2, fa3
-# CHECK-NEXT:  -      -      -     1.00    -      -      -     fle.s	a0, fa1, fa2
-# CHECK-NEXT:  -      -      -     1.00    -      -      -     fsgnj.s	fa0, fa1, fa2
-# CHECK-NEXT:  -      -      -     1.00    -      -      -     fcvt.w.s	a0, fa1
-# CHECK-NEXT:  -      -     1.00    -      -      -      -     fdiv.s	fa0, fa1, fa2
-# CHECK-NEXT:  -      -     1.00    -      -      -      -     fsqrt.s	fa0, fa1
-# CHECK-NEXT:  -      -      -      -      -      -     1.00   csrr	a0, mhartid
-# CHECK-NEXT:  -      -      -      -      -      -     1.00   vx_rcp.s	fa0, fa1
+# CHECK-NEXT:  -      -      -      -      -     1.00    -      -     lw	a0, 0(a1)
+# CHECK-NEXT:  -      -      -      -      -     1.00    -      -     sw	a0, 0(a1)
+# CHECK-NEXT:  -     3.00    -      -      -     1.00    -      -     amoadd.w	a0, a1, (a2)
+# CHECK-NEXT:  -      -      -      -      -     1.00    -      -     lr.w	a0, (a1)
+# CHECK-NEXT:  -      -      -      -      -     1.00    -      -     sc.w	a0, a1, (a2)
+# CHECK-NEXT:  -      -      -      -      -     1.00    -      -     flw	fa0, 0(a1)
+# CHECK-NEXT:  -      -      -      -     1.00    -      -      -     fadd.s	fa0, fa1, fa2
+# CHECK-NEXT:  -      -      -      -     1.00    -      -      -     fmadd.s	fa0, fa1, fa2, fa3
+# CHECK-NEXT:  -      -      -      -     1.00    -      -      -     fle.s	a0, fa1, fa2
+# CHECK-NEXT:  -      -      -      -     1.00    -      -      -     fsgnj.s	fa0, fa1, fa2
+# CHECK-NEXT:  -      -      -      -     1.00    -      -      -     fcvt.w.s	a0, fa1
+# CHECK-NEXT:  -      -      -     1.00    -      -      -      -     fdiv.s	fa0, fa1, fa2
+# CHECK-NEXT:  -      -      -     1.00    -      -      -      -     fsqrt.s	fa0, fa1
+# CHECK-NEXT:  -      -      -      -      -      -      -     1.00   csrr	a0, mhartid
+# CHECK-NEXT:  -      -      -      -      -      -      -     1.00   vx_rcp.s	fa0, fa1

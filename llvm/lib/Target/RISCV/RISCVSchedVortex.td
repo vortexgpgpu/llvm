@@ -65,6 +65,20 @@
 // so it keeps two slots; the probe does not time it at XLEN 64.
 // The divider takes one operation at a time, so it is held for its latency.
 //
+// An AMO (amoadd, amoswap, ..., the Vortex 64-bit pair AMOs) issues as an
+// alignment check that stalls the warp until it resolves, then the memory
+// operation. The same probe (SimX and rtlsim, the same cycles) times a run of
+// independent AMOs (rd = x0) at 16.0 cycles each, 2.9 slots, to global or
+// shared memory, XLEN 32 and 64 alike; with an independent ALU operation
+// after each AMO, a pair takes 22.7 cycles (16.0 + 6.7), and with two, 29.6.
+// One warp pays that whatever the order. The cost of the order is in the
+// other warps: code after a barrier runs in every warp at once, and a run of
+// AMOs to shared counters then queues each warp behind the others. So AMOs
+// are spaced 3 slots apart on a resource of their own (AMO), and the
+// scheduler puts independent work between two AMOs, where the other warps'
+// AMOs drain, rather than ahead of them. The AMO takes one LSU slot, as a
+// load, store, LR or SC does.
+//
 // Rounding to whole slots makes latencies that differ by up to a slot equal
 // (an ALU pair, 2 x 1.65, ties with a load, 4.2), and the scheduler then
 // breaks the tie with clustering or source order. A finer model (latencies
@@ -102,6 +116,7 @@ def M # "ALU" : ProcResource<1>;
 def M # "LSU" : ProcResource<1>;
 def M # "FPU" : ProcResource<1>;
 def M # "SFU" : ProcResource<1>;
+def M # "AMO" : ProcResource<1>;
 }
 let BufferSize = 1 in {
 def M # "MUL" : ProcResource<1>;
@@ -113,7 +128,8 @@ def M # "FDIV" : ProcResource<1>;
 
 multiclass VortexSched<SchedMachineModel M, int XLen, ProcResource ALU,
                        ProcResource LSU, ProcResource FPU, ProcResource SFU,
-                       ProcResource MUL, ProcResource DIV, ProcResource FDIV> {
+                       ProcResource MUL, ProcResource DIV, ProcResource FDIV,
+                       ProcResource AMO> {
 defvar Rv64 = !eq(XLen, 64);
 // Issue slots, see the table above.
 defvar AluLat = 2;
@@ -126,6 +142,7 @@ defvar FDivLat = !if(Rv64, 7, 4);
 defvar FCvtLat = 2;
 defvar FNcpLat = 2;
 defvar TfuLat = 3;
+defvar AmoSlots = 3;
 
 let SchedModel = M in {
 
@@ -171,10 +188,13 @@ def : WriteRes<WriteLDW, [LSU]>;
 def : WriteRes<WriteLDD, [LSU]>;
 def : WriteRes<WriteFLD32, [LSU]>;
 def : WriteRes<WriteFLD64, [LSU]>;
-def : WriteRes<WriteAtomicW, [LSU]>;
-def : WriteRes<WriteAtomicD, [LSU]>;
 def : WriteRes<WriteAtomicLDW, [LSU]>;
 def : WriteRes<WriteAtomicLDD, [LSU]>;
+// AMOs are AmoSlots apart: see the AMO note at the top.
+let ReleaseAtCycles = [1, AmoSlots] in {
+def : WriteRes<WriteAtomicW, [LSU, AMO]>;
+def : WriteRes<WriteAtomicD, [LSU, AMO]>;
+}
 }
 
 let Latency = FmaLat in {
@@ -310,7 +330,7 @@ defm : UnsupportedSchedZvk;
 
 defm : VortexSched<VortexRV32Model, 32, VortexRV32ALU, VortexRV32LSU,
                    VortexRV32FPU, VortexRV32SFU, VortexRV32MUL, VortexRV32DIV,
-                   VortexRV32FDIV>;
+                   VortexRV32FDIV, VortexRV32AMO>;
 defm : VortexSched<VortexRV64Model, 64, VortexRV64ALU, VortexRV64LSU,
                    VortexRV64FPU, VortexRV64SFU, VortexRV64MUL, VortexRV64DIV,
-                   VortexRV64FDIV>;
+                   VortexRV64FDIV, VortexRV64AMO>;
