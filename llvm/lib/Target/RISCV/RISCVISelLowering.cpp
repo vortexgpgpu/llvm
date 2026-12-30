@@ -19005,13 +19005,15 @@ static SDValue combineScalarCTPOPToVCPOP(SDNode *N, SelectionDAG &DAG,
   return DAG.getZExtOrTrunc(Pop, DL, VT);
 }
 
-// The lanes of a Vortex tensor-core register group (an f32 vector).
+// The lanes of a Vortex tensor-core register group: an f32 vector, or on
+// XLEN 64 an i64 vector, whose lanes pack two 32-bit words each.
 static void appendVortexGroupLanes(SDValue Group, const SDLoc &DL,
                                    SelectionDAG &DAG,
                                    SmallVectorImpl<SDValue> &Ops) {
   EVT VT = Group.getValueType();
   for (unsigned I = 0, E = VT.getVectorNumElements(); I < E; ++I)
-    Ops.push_back(DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, MVT::f32, Group,
+    Ops.push_back(DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL,
+                              VT.getVectorElementType(), Group,
                               DAG.getVectorIdxConstant(I, DL)));
 }
 
@@ -19040,10 +19042,20 @@ static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
   EVT GroupVT = MVT::Other; // the vector type of the result, if a group
   switch (IntNo) {
   case Intrinsic::riscv_vx_wgmma_ss:
-  case Intrinsic::riscv_vx_wgmma_rs: {
-    bool RS = IntNo == Intrinsic::riscv_vx_wgmma_rs;
+  case Intrinsic::riscv_vx_wgmma_rs:
+  case Intrinsic::riscv_vx_wgmma_rsp: {
+    bool RS = IntNo != Intrinsic::riscv_vx_wgmma_ss;
     Opc = RS ? RISCVISD::VX_WGMMA_RS : RISCVISD::VX_WGMMA_SS;
     GroupVT = N->getValueType(0);
+    // The packed forms (i64 lanes, two words each) exist on XLEN 64 only.
+    bool Packed = GroupVT.getVectorElementType() == MVT::i64;
+    if (Packed != (IntNo == Intrinsic::riscv_vx_wgmma_rsp) && RS)
+      report_fatal_error("vx_wgmma: the register A fragment and the "
+                         "accumulator must both be packed or both not",
+                         /*gen_crash_diag=*/false);
+    if (Packed && XLenVT != MVT::i64)
+      report_fatal_error("vx_wgmma on packed (i64) groups needs RV64",
+                         /*gen_crash_diag=*/false);
     appendVortexGroupLanes(N->getOperand(2), DL, DAG, Ops); // C
     if (RS)
       appendVortexGroupLanes(N->getOperand(3), DL, DAG, Ops); // A fragment
@@ -19081,7 +19093,8 @@ static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
     StringRef Name = IntNo == Intrinsic::riscv_vx_tmem_ld   ? "vx_tmem_ld"
                      : IntNo == Intrinsic::riscv_vx_tmem_st ? "vx_tmem_st"
                                                             : "vx_wgmma";
-    if (IntNo == Intrinsic::riscv_vx_wgmma_rs)
+    if (IntNo == Intrinsic::riscv_vx_wgmma_rs ||
+        IntNo == Intrinsic::riscv_vx_wgmma_rsp)
       report_fatal_error("vx_wgmma with its A fragment in registers needs at "
                          "least 64 registers per thread "
                          "(-riscv-vortex-max-regs=" +
@@ -19098,7 +19111,7 @@ static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
   if (!GroupVT.isVector())
     return DCI.CombineTo(N, DAG.getNode(Opc, DL, MVT::Other, Ops));
   unsigned NumLanes = GroupVT.getVectorNumElements();
-  SmallVector<EVT, 33> VTs(NumLanes, MVT::f32);
+  SmallVector<EVT, 33> VTs(NumLanes, GroupVT.getVectorElementType());
   VTs.push_back(MVT::Other);
   SDValue Node = DAG.getNode(Opc, DL, DAG.getVTList(VTs), Ops);
   SmallVector<SDValue, 32> Lanes;
@@ -20057,6 +20070,7 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
       return SDValue();
     case Intrinsic::riscv_vx_wgmma_ss:
     case Intrinsic::riscv_vx_wgmma_rs:
+    case Intrinsic::riscv_vx_wgmma_rsp:
     case Intrinsic::riscv_vx_tmem_ld:
     case Intrinsic::riscv_vx_tmem_st:
       return performVortexTCUCombine(N, IntNo, DCI);

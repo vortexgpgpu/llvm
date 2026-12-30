@@ -509,7 +509,7 @@ static std::pair<ArrayRef<unsigned>, bool> getXVortexGroupLanes(MCRegister Reg) 
       RISCV::sub_fpr32_g8_6, RISCV::sub_fpr32_g8_7};
   if (RISCV::GPRG2RegClass.contains(Reg))
     return {GPRG2Subs, false};
-  if (RISCV::GPRG4RegClass.contains(Reg))
+  if (RISCV::GPRG4A2RegClass.contains(Reg))
     return {GPRLanes.take_front(4), false};
   if (RISCV::GPRG8A2RegClass.contains(Reg))
     return {GPRLanes.take_front(8), false};
@@ -527,12 +527,13 @@ static std::pair<ArrayRef<unsigned>, bool> getXVortexGroupLanes(MCRegister Reg) 
 }
 
 // XVortex register groups copy register by register (a pair of window 0 is a
-// GPRPair, copied above). Pairs and quads are aligned, so two of a size
-// coincide or are disjoint; octets start at any even register of a window
-// (GPRG8A2), and where two overlap the registers are copied in the order that
-// reads each before it is overwritten, as for the RVV register tuples. Each
-// copy names one window per field, the same for every register of the group,
-// so the window placement serves the whole copy with one window state.
+// GPRPair, copied above). Pairs are aligned, so two coincide or are disjoint;
+// quads start at any even register above x31 (GPRG4A2) and octets at any even
+// register of a window (GPRG8A2), and where two overlap the registers are
+// copied in the order that reads each before it is overwritten, as for the RVV
+// register tuples. Each copy names one window per field, the same for every
+// register of the group, so the window placement serves the whole copy with one
+// window state.
 bool RISCVInstrInfo::copyXVortexGroup(MachineBasicBlock &MBB,
                                       MachineBasicBlock::iterator MBBI,
                                       const DebugLoc &DL, MCRegister DstReg,
@@ -837,7 +838,7 @@ void RISCVInstrInfo::storeRegToStackSlot(MachineBasicBlock &MBB,
     // 0 alone are a GPRPair and take its case above.
     Opcode = RISCV::PseudoVX_GPRG2_SPILL;
     IsScalableVector = false;
-  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG4A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG4_SPILL;
     IsScalableVector = false;
   } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {
@@ -957,7 +958,7 @@ void RISCVInstrInfo::loadRegFromStackSlot(
     // 0 alone are a GPRPair and take its case above.
     Opcode = RISCV::PseudoVX_GPRG2_RELOAD;
     IsScalableVector = false;
-  } else if (RISCV::GPRG4RegClass.hasSubClassEq(RC)) {
+  } else if (RISCV::GPRG4A2RegClass.hasSubClassEq(RC)) {
     Opcode = RISCV::PseudoVX_GPRG4_RELOAD;
     IsScalableVector = false;
   } else if (RISCV::GPRG8A2RegClass.hasSubClassEq(RC)) {

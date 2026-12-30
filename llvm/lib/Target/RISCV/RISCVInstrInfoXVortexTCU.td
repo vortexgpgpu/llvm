@@ -65,9 +65,16 @@ let RegInfos = XLenG4RI, GeneratePressureSet = 0 in
 def VXTcuB4 : RISCVRegisterClass<[XLenG4VT, v4f32], 128,
                                  (sub GPRG4, X0_X1_X2_X3)>;
 
-class VXWmma<RegisterClass BRC>
-    : RVInst<(outs VXTcuCB8:$rd),
-             (ins VXTcuCB8:$rd_in, VXTcuA8:$rs1, BRC:$rs2, VXTcuFmt:$fmt,
+// XLEN 64 packs two fragment words per register, so each group has half the
+// registers: C/D, A and an 8-word B are quads (C/D and B at 0 mod 4, A at 2
+// mod 4), a 4-word B a pair (GPRG2, whose x0 pair is reserved).
+let RegInfos = XLenG4RI, GeneratePressureSet = 0 in
+def VXTcuA4 : RISCVRegisterClass<[XLenG4VT, v4f32], 128, GPRHiQuadsA2>;
+
+class VXWmma<RegisterClass BRC, RegisterClass CRC = VXTcuCB8,
+             RegisterClass ARC = VXTcuA8>
+    : RVInst<(outs CRC:$rd),
+             (ins CRC:$rd_in, ARC:$rs1, BRC:$rs2, VXTcuFmt:$fmt,
                   uimm1:$sp),
              "vx_wmma", "$rd, $rs1, $rs2, $fmt, $sp", [], InstFormatR>,
       Sched<[]> {
@@ -94,6 +101,13 @@ let Predicates = [HasVendorXVortexTCU], hasSideEffects = 0, mayLoad = 1,
 let isCodeGenOnly = 1 in
 def VX_WMMA : VXWmma<VXTcuCB8>;
 def VX_WMMA_B4 : VXWmma<VXTcuB4>;
+}
+
+// The packed forms (XLEN 64) encode alike too.
+let Predicates = [HasVendorXVortexTCU, IsRV64], hasSideEffects = 0,
+    mayLoad = 1, mayStore = 0, isCodeGenOnly = 1 in {
+def VX_WMMA_P : VXWmma<VXTcuB4, VXTcuB4, VXTcuA4>;
+def VX_WMMA_P_B2 : VXWmma<GPRG2, VXTcuB4, VXTcuA4>;
 }
 
 //===----------------------------------------------------------------------===//
@@ -159,6 +173,8 @@ class VXTCUHWReg<RegisterClass RC> : RegisterOperand<RC> {
 }
 
 def VXTCUAFragX56 : VXTCUHWReg<GPRG4X56>;
+// XLEN 64: the A fragment packs into x56..x57.
+def VXTCUAFragX56P : VXTCUHWReg<GPRG2X56>;
 
 // The accumulator operand of the assembler form: an aligned octet (the first
 // eight registers of any aligned group) other than x0's.
@@ -191,9 +207,9 @@ class VXWGMMASS<RegisterClass Acc>
     : VXWGMMABase<(outs Acc:$rd_wb), (ins Acc:$rd, uimm5:$fmts, uimm4:$flags)>;
 
 let Uses = [X11] in
-class VXWGMMARS<RegisterClass Acc>
+class VXWGMMARS<RegisterClass Acc, RegisterOperand AFrag = VXTCUAFragX56>
     : VXWGMMABase<(outs Acc:$rd_wb),
-                  (ins Acc:$rd, VXTCUAFragX56:$afrag, uimm5:$fmts,
+                  (ins Acc:$rd, AFrag:$afrag, uimm5:$fmts,
                    uimm4:$flags)>;
 } // hasSideEffects = 0, mayLoad = 1, ...
 
@@ -208,6 +224,15 @@ def VX_WGMMA_SS16 : VXWGMMASS<GPRG16>;
 def VX_WGMMA_SS32 : VXWGMMASS<GPRG32>;
 def VX_WGMMA_RS8 : VXWGMMARS<GPRG8>;
 def VX_WGMMA_RS16 : VXWGMMARS<GPRG16>;
+}
+
+// XLEN 64 packs two accumulator words per register: an accumulator of NRC
+// words is a group of NRC / 2 registers (the SS8 and SS16 forms serve 16 and
+// 32 words) and the register A fragment two registers.
+let Predicates = [HasVendorXVortexTCU, IsRV64] in {
+def VX_WGMMA_SS4 : VXWGMMASS<GPRG4>;
+def VX_WGMMA_RS4P : VXWGMMARS<GPRG4, VXTCUAFragX56P>;
+def VX_WGMMA_RS8P : VXWGMMARS<GPRG8, VXTCUAFragX56P>;
 }
 
 //===----------------------------------------------------------------------===//

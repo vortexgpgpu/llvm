@@ -66,6 +66,10 @@ let Attributes = [NoThrow] in {
 // D = A * B + C: (C, A, B, fmt_d, fmt_s, flags)
 def wmma8 : RISCVXVortexBuiltin<"_ExtVector<8, float>(_ExtVector<8, float>, _ExtVector<8, float>, _ExtVector<8, float>, _Constant int, _Constant int, _Constant int)", "xvortextcu">;
 def wmma4 : RISCVXVortexBuiltin<"_ExtVector<8, float>(_ExtVector<8, float>, _ExtVector<8, float>, _ExtVector<4, float>, _Constant int, _Constant int, _Constant int)", "xvortextcu">;
+// The XLEN-64 forms: each register packs two 32-bit fragment words, so a
+// fragment is a vector of half as many uint64_t registers.
+def wmma8p : RISCVXVortexBuiltin<"_ExtVector<4, uint64_t>(_ExtVector<4, uint64_t>, _ExtVector<4, uint64_t>, _ExtVector<4, uint64_t>, _Constant int, _Constant int, _Constant int)", "xvortextcu,64bit">;
+def wmma4p : RISCVXVortexBuiltin<"_ExtVector<4, uint64_t>(_ExtVector<4, uint64_t>, _ExtVector<4, uint64_t>, _ExtVector<2, uint64_t>, _Constant int, _Constant int, _Constant int)", "xvortextcu,64bit">;
 // Metadata slot from an address: (addr, slot, fmt)
 def tcu_ld : RISCVXVortexBuiltin<"void(void const *, _Constant int, _Constant int)", "xvortextcu">;
 } // Attributes = [NoThrow]
@@ -82,6 +86,13 @@ def wgmma_ss_16 : RISCVXVortexBuiltin<"_Vector<16, float>(_Vector<16, float>, un
 def wgmma_ss_32 : RISCVXVortexBuiltin<"_Vector<32, float>(_Vector<32, float>, unsigned int, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu">;
 def wgmma_rs_8  : RISCVXVortexBuiltin<"_Vector<8, float>(_Vector<8, float>, _Vector<4, float>, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu">;
 def wgmma_rs_16 : RISCVXVortexBuiltin<"_Vector<16, float>(_Vector<16, float>, _Vector<4, float>, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu">;
+// The XLEN-64 forms: NRC accumulator words in NRC / 2 uint64_t registers,
+// the register A fragment in 2.
+def wgmma_ss_8p  : RISCVXVortexBuiltin<"_Vector<4, uint64_t>(_Vector<4, uint64_t>, unsigned int, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu,64bit">;
+def wgmma_ss_16p : RISCVXVortexBuiltin<"_Vector<8, uint64_t>(_Vector<8, uint64_t>, unsigned int, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu,64bit">;
+def wgmma_ss_32p : RISCVXVortexBuiltin<"_Vector<16, uint64_t>(_Vector<16, uint64_t>, unsigned int, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu,64bit">;
+def wgmma_rs_8p  : RISCVXVortexBuiltin<"_Vector<4, uint64_t>(_Vector<4, uint64_t>, _Vector<2, uint64_t>, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu,64bit">;
+def wgmma_rs_16p : RISCVXVortexBuiltin<"_Vector<8, uint64_t>(_Vector<8, uint64_t>, _Vector<2, uint64_t>, unsigned int, _Constant int, _Constant int, _Constant int)", "xvortextcu,64bit">;
 def wg_commit   : RISCVXVortexBuiltin<"void(unsigned int, unsigned int)", "xvortextcu">;
 def wg_wait     : RISCVXVortexBuiltin<"void(unsigned int, unsigned int)", "xvortextcu">;
 // TMEM <-> registers (address, shape: 0 lane per thread, 1 fragment).
