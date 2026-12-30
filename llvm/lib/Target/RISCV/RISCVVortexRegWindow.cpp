@@ -350,7 +350,8 @@ bool RISCVVortexRegWindow::runOnMachineFunction(MachineFunction &MF) {
     return false;
 
   TII = ST.getInstrInfo();
-  Model = std::make_unique<WindowModel>(MF, MaxRegs / 32);
+  // A partly used last window is a window too.
+  Model = std::make_unique<WindowModel>(MF, divideCeil(MaxRegs, 32));
 
   if (CheckOnly) {
     checkPlacement(MF);

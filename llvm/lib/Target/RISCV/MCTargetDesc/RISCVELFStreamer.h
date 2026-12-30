@@ -10,6 +10,7 @@
 #define LLVM_LIB_TARGET_RISCV_MCTARGETDESC_RISCVELFSTREAMER_H
 
 #include "RISCVTargetStreamer.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/MC/MCELFStreamer.h"
 #include "llvm/MC/MCSubtargetInfo.h"
 
@@ -27,11 +28,20 @@ class RISCVELFStreamer : public MCELFStreamer {
   ElfMappingSymbol LastEMS = EMS_None;
 
   // Vortex register windows (.note.vortex): whether the object has XVortex
-  // code, the highest window its code writes or names (-1 for none), and the
-  // last data bytes of each executable section, which a window write in data
-  // may continue.
+  // code; per executable section, the registers its instructions name
+  // (highest encoding + 1) and the highest window a window write the compiler
+  // did not account for sets or inline asm names (-1 for none), and whether
+  // a value the linker fills may make a window write there; whether inline
+  // asm is being assembled; and the last data bytes of each executable
+  // section, which a window write in data may continue.
+  struct VortexSectionRegs {
+    unsigned Named = 0;
+    int MaxWindow = -1;
+    bool LinkTime = false;
+  };
   bool VortexCode = false;
-  int VortexMaxWindow = -1;
+  MapVector<const MCSection *, VortexSectionRegs> VortexSections;
+  bool VortexInlineAsm = false;
   unsigned VortexMaxRegs = 32; // .vortex_max_regs
   DenseMap<const MCSection *, SmallString<4>> VortexDataTail;
   // Each subtarget an instruction came with, without the relax feature.
@@ -40,7 +50,10 @@ class RISCVELFStreamer : public MCELFStreamer {
   const MCSubtargetInfo &windowRelaxSTI(const MCInst &Inst,
                                         const MCSubtargetInfo &STI);
   bool inExecutableSection() const;
+  VortexSectionRegs *vortexSection();
   void noteVortexWindow(unsigned Win);
+  void noteVortexLinkTimeWindow();
+  void noteVortexReg(unsigned Enc, unsigned Count = 1);
   void noteVortexInstruction(const MCInst &Inst, const MCSubtargetInfo &STI);
   void noteVortexData(StringRef Bytes);
   void noteVortexFill(uint64_t Value, unsigned ValueSize);
@@ -64,6 +77,7 @@ public:
                          SMLoc Loc) override;
 
   void setVortexCode() { VortexCode = true; }
+  void setVortexInlineAsm(bool On) { VortexInlineAsm = On; }
   void setVortexMaxRegs(unsigned N) {
     VortexMaxRegs = std::max(VortexMaxRegs, N);
   }
@@ -98,6 +112,7 @@ public:
   void emitDirectiveOptionNoRelax() override;
   void emitDirectiveVariantCC(MCSymbol &Symbol) override;
   void emitDirectiveVortexMaxRegs(unsigned MaxRegs) override;
+  void setVortexInlineAsm(bool On) override;
 
   void finish() override;
 };

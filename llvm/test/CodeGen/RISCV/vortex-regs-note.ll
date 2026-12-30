@@ -8,7 +8,7 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=64 \
 ; RUN:   -start-before=riscv-vortex-reg-window %t/regs.mir -filetype=obj \
 ; RUN:   -o %t/regs.o
-; RUN: llvm-readobj -x .note.vortex %t/regs.o | FileCheck %s --check-prefix=REGS
+; RUN: llvm-readobj -x .note.vortex %t/regs.o | FileCheck %s --check-prefix=EXACT
 ; RUN: llc -mtriple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=256 \
 ; RUN:   %t/asm.ll -filetype=obj -o %t/asm.o
 ; RUN: llvm-readobj -x .note.vortex %t/asm.o | FileCheck %s --check-prefix=INLINE
@@ -43,10 +43,12 @@
 ; RUN: llvm-readobj -x .note.vortex %t/plain256.o \
 ; RUN:   | FileCheck %s --check-prefix=PLAIN256
 
-; The .note.vortex note records the registers per thread the code names
-; (32 per window it reaches, through its registers and every window write the
-; object holds) and the register count it was built for, so that the loader
-; can refuse code a device cannot run. Code that names only x0..x31 and was
+; The .note.vortex note (version 2) records the registers per thread the code
+; names (the highest register an instruction names plus one, and 32 per
+; window for a window write the compiler did not emit or a register inline
+; asm names) and the register count it was built for, so that the loader can
+; refuse code a device cannot run and give a warp only the registers it
+; needs. Code that names only x0..x31 and was
 ; built for 32 registers has none. The object streamer computes it from the
 ; instructions it encodes, so inline asm, module asm, `.insn` and upper-case
 ; mnemonics count, and an assembly file gets it when it is assembled: the
@@ -60,17 +62,24 @@
 ;                namesz   descsz   type     "Vort"
 ; REGS:    0x00000000 07000000 0c000000 01000000 566f7274
 ;                "ex\0\0" version  named    built for
-; REGS-NEXT: 0x00000010 65780000 01000000 40000000 40000000
+; REGS-NEXT: 0x00000010 65780000 02000000 40000000 40000000
 
-; INLINE:  0x00000010 65780000 01000000 80000000 00010000
+; Straight to an object, the compiler's window writes add nothing to the
+; registers its instructions name: x40 and x41, so 42. Through assembly text
+; (above) the assembler cannot tell the compiler's window writes from any
+; other, so it counts their whole window: 64.
+; EXACT:      0x00000000 07000000 0c000000 01000000 566f7274
+; EXACT-NEXT: 0x00000010 65780000 02000000 2a000000 40000000
+
+; INLINE:  0x00000010 65780000 02000000 80000000 00010000
 
 ; Module asm writes window 7, more than the 64 registers built for.
-; MODASM:  0x00000010 65780000 01000000 00010000 00010000
-; INSN:    0x00000010 65780000 01000000 80000000 80000000
-; UPPER:   0x00000010 65780000 01000000 c0000000 c0000000
+; MODASM:  0x00000010 65780000 02000000 00010000 00010000
+; INSN:    0x00000010 65780000 02000000 80000000 80000000
+; UPPER:   0x00000010 65780000 02000000 c0000000 c0000000
 
-; PLAIN64: 0x00000010 65780000 01000000 20000000 40000000
-; PLAIN256: 0x00000010 65780000 01000000 20000000 00010000
+; PLAIN64: 0x00000010 65780000 02000000 20000000 40000000
+; PLAIN256: 0x00000010 65780000 02000000 20000000 00010000
 
 ; NONOTE-NOT: .note.vortex
 

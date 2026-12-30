@@ -548,8 +548,11 @@ parseFeatureBits(bool IsRV64, const FeatureBitset &FeatureBits);
 
 namespace RISCV {
 // The -riscv-vortex-max-regs option: registers per thread the Vortex register
-// windows expose (32 = none).
+// windows expose (32 = none), a multiple of 4 from 32 to 256.
 unsigned getVortexMaxRegs();
+// Whether N is a register count -riscv-vortex-max-regs and .vortex_max_regs
+// accept.
+bool isValidVortexMaxRegs(uint64_t N);
 // Registers per thread code for STI may use: the option on an XVortex
 // subtarget, 32 on any other.
 unsigned getVortexMaxRegs(const MCSubtargetInfo &STI);
@@ -561,7 +564,13 @@ std::optional<unsigned> getVortexWindowWrite(uint32_t Insn);
 // MCInst flags. VortexWindowRelaxChecked: code generation checked that the
 // linker may relax this instruction in register-window code (see
 // RISCVAsmPrinter), so the object streamer keeps its relax feature.
-enum : unsigned { VortexWindowRelaxChecked = 1u << 0 };
+// VortexWindowExact: a window write code generation emitted, whose registers
+// the instructions it widens name as operands, so the object streamer's
+// register count (.note.vortex) needs nothing more from it.
+enum : unsigned {
+  VortexWindowRelaxChecked = 1u << 0,
+  VortexWindowExact = 1u << 1,
+};
 } // namespace RISCV
 
 namespace RISCVRVC {

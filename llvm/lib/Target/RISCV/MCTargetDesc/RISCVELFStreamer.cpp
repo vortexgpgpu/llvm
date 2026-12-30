@@ -131,6 +131,10 @@ void RISCVTargetELFStreamer::emitDirectiveVortexMaxRegs(unsigned MaxRegs) {
   getStreamer().setVortexMaxRegs(MaxRegs);
 }
 
+void RISCVTargetELFStreamer::setVortexInlineAsm(bool On) {
+  getStreamer().setVortexInlineAsm(On);
+}
+
 void RISCVTargetELFStreamer::emitDirectiveVariantCC(MCSymbol &Symbol) {
   getStreamer().getAssembler().registerSymbol(Symbol);
   cast<MCSymbolELF>(Symbol).setOther(ELF::STO_RISCV_VARIANT_CC);
@@ -142,7 +146,8 @@ void RISCVELFStreamer::reset() {
   LastMappingSymbols.clear();
   LastEMS = EMS_None;
   VortexCode = false;
-  VortexMaxWindow = -1;
+  VortexSections.clear();
+  VortexInlineAsm = false;
   NoRelaxSTI.clear();
   VortexDataTail.clear();
 }
@@ -272,7 +277,7 @@ void RISCVELFStreamer::emitValueImpl(const MCExpr *Value, unsigned Size,
   int64_t Abs;
   if (inExecutableSection() &&
       !Value->evaluateAsAbsolute(Abs, getAssemblerPtr()))
-    noteVortexWindow(7);
+    noteVortexLinkTimeWindow();
   MCELFStreamer::emitValueImpl(Value, Size, Loc);
 }
 
@@ -299,22 +304,52 @@ void RISCVELFStreamer::emitValueToOffset(const MCExpr *Offset,
   MCELFStreamer::emitValueToOffset(Offset, Value, Loc);
 }
 
-// .note.vortex: how many registers per thread the object's code needs. Only
-// a window write (vx_rwin or vx_rpfx) reaches a register above x31, so the
-// count is the highest window any of them sets, found from the encoding of
-// every instruction that can be one: the mnemonics, `.insn` and raw `.insn`
-// words, whether from the compiler, inline asm, module asm or an assembler
-// source. Register operands above x31 count too. Data in an executable
-// section is scanned at every byte offset for a window write; a value only
-// the linker knows counts as the highest window. The linker takes the most
-// any input needs and checks the linked code again (lld).
+// .note.vortex: how many registers per thread the object's code needs, never
+// fewer than it uses (the hardware traps above the count). Only a window
+// write (vx_rwin or vx_rpfx) reaches a register above x31, and the compiler
+// names every register its code reaches as an operand: the count is the
+// highest register any instruction names, plus one. A window write the
+// compiler emitted (RISCV::VortexWindowExact) adds nothing more. Any other
+// counts its whole window, up to 32 per window: from inline asm, module asm or
+// an assembler source, as a mnemonic, `.insn` or a raw `.insn` word, as is a
+// register inline asm names (its text runs with the windows at zero, so a
+// register there says nothing exact). Data in an executable section is
+// scanned at every byte offset for a window write; a value only the linker
+// knows counts as the highest window. The linker takes the most any input
+// needs and checks the linked code again (lld).
 bool RISCVELFStreamer::inExecutableSection() const {
   const MCSection *Sec = getCurrentSectionOnly();
   return Sec && (cast<MCSectionELF>(Sec)->getFlags() & ELF::SHF_EXECINSTR);
 }
 
+// The counts of the current section, if it is executable: code elsewhere does
+// not run.
+RISCVELFStreamer::VortexSectionRegs *RISCVELFStreamer::vortexSection() {
+  if (!inExecutableSection())
+    return nullptr;
+  return &VortexSections[getCurrentSectionOnly()];
+}
+
 void RISCVELFStreamer::noteVortexWindow(unsigned Win) {
-  VortexMaxWindow = std::max<int>(VortexMaxWindow, Win);
+  if (VortexSectionRegs *S = vortexSection())
+    S->MaxWindow = std::max<int>(S->MaxWindow, Win);
+}
+
+// A word the linker fills may be a window write to any window: the highest
+// window counts, and the section's note is version 1, so that the linker
+// counts the linked word instead (lld).
+void RISCVELFStreamer::noteVortexLinkTimeWindow() {
+  noteVortexWindow(7);
+  if (VortexSectionRegs *S = vortexSection())
+    S->LinkTime = true;
+}
+
+// Count registers from encoding Enc on.
+void RISCVELFStreamer::noteVortexReg(unsigned Enc, unsigned Count) {
+  if (VortexInlineAsm)
+    noteVortexWindow((Enc + Count - 1) / 32);
+  else if (VortexSectionRegs *S = vortexSection())
+    S->Named = std::max(S->Named, Enc + Count);
 }
 
 void RISCVELFStreamer::noteVortexInstruction(const MCInst &Inst,
@@ -323,10 +358,16 @@ void RISCVELFStreamer::noteVortexInstruction(const MCInst &Inst,
     VortexCode = true;
   if (const MCSection *Sec = getCurrentSectionOnly())
     VortexDataTail.erase(Sec);
+  // every section with code gets a count, if only x0..x31
+  vortexSection();
 
+  const MCRegisterInfo &MRI = *getContext().getRegisterInfo();
   switch (Inst.getOpcode()) {
   case RISCV::VX_RWIN:
   case RISCV::VX_RPFX:
+    if ((Inst.getFlags() & RISCV::VortexWindowExact) && !VortexInlineAsm)
+      break;
+    [[fallthrough]];
   case RISCV::InsnR:
   case RISCV::InsnR4:
   case RISCV::InsnI:
@@ -347,14 +388,38 @@ void RISCVELFStreamer::noteVortexInstruction(const MCInst &Inst,
     // A custom-2 word with a field the linker fills (`.insn i 0x5b, 3, x7,
     // x7, %lo(sym)`) may become a window write to any window.
     else if ((Word & 0x7f) == 0x5b && !Fixups.empty())
-      noteVortexWindow(7);
+      noteVortexLinkTimeWindow();
+    break;
+  }
+  // The assembler forms of the tensor core's group operations name the first
+  // register of a group whose size is an immediate. A TMEM transfer moves n
+  // registers. A WGMMA's accumulator is 8, 16 or 32 registers (flags bits
+  // 2:1; the reserved code counts 32), and its A fragment in registers (flags
+  // bit 3 clear) is x56..x59.
+  case RISCV::VX_TMEM_LD:
+  case RISCV::VX_TMEM_LDF:
+  case RISCV::VX_TMEM_ST:
+  case RISCV::VX_TMEM_STF:
+    if (Inst.getOperand(0).isReg() && Inst.getOperand(2).isImm())
+      noteVortexReg(MRI.getEncodingValue(Inst.getOperand(0).getReg()),
+                    Inst.getOperand(2).getImm());
+    break;
+  case RISCV::VX_WGMMA: {
+    if (!Inst.getOperand(2).isImm())
+      break;
+    unsigned Flags = Inst.getOperand(2).getImm();
+    unsigned SizeCode = (Flags >> 1) & 3;
+    if (Inst.getOperand(0).isReg())
+      noteVortexReg(MRI.getEncodingValue(Inst.getOperand(0).getReg()),
+                    SizeCode < 3 ? 8u << SizeCode : 32);
+    if (!(Flags & 8))
+      noteVortexReg(56, 4);
     break;
   }
   default:
     break;
   }
 
-  const MCRegisterInfo &MRI = *getContext().getRegisterInfo();
   const MCRegisterClass &GPR = MRI.getRegClass(RISCV::GPRRegClassID);
   const MCRegisterClass &GPRF16 = MRI.getRegClass(RISCV::GPRF16RegClassID);
   const MCRegisterClass &GPRF32 = MRI.getRegClass(RISCV::GPRF32RegClassID);
@@ -364,7 +429,7 @@ void RISCVELFStreamer::noteVortexInstruction(const MCInst &Inst,
     // A register group (tuple) counts by each of its registers.
     for (MCRegister R : MRI.subregs_inclusive(MO.getReg()))
       if (GPR.contains(R) || GPRF16.contains(R) || GPRF32.contains(R))
-        noteVortexWindow(MRI.getEncodingValue(R) >> 5);
+        noteVortexReg(MRI.getEncodingValue(R));
   }
 }
 
@@ -395,34 +460,52 @@ void RISCVELFStreamer::noteVortexFill(uint64_t Value, unsigned ValueSize) {
 
 // The note the Vortex loader reads (sw/kernel/scripts/vxbin.py):
 //   namesz = 7, descsz = 12, type = NT_VORTEX_REGS (1), name = "Vortex"
-//   desc = { version (1), registers named (32 x windows),
+//   desc = { version (2), registers named (exact, at least 32),
 //            registers the code was built for (-riscv-vortex-max-regs) }
 // so that a device with fewer registers per thread refuses the kernel instead
-// of running it with the wrong registers. Non-allocated, so the device image
-// does not change. An object with XVortex code that names only x0..x31 and
-// was built for 32 registers carries none: no note means 32.
+// of running it with the wrong registers, and a warp gets as many registers
+// as its code names. Version 1 counts 32 per window: a section with a word
+// the linker fills that may be a window write gets one, as only the linked
+// word tells (the linker then counts the section's windows). An object has one
+// note
+// per executable section, linked to it (SHF_LINK_ORDER, in its group), so
+// that the linker counts only the code it keeps (--gc-sections, COMDAT); the
+// linker writes one note for the output. Non-allocated, so the device image
+// does not change. A section of XVortex code that names only x0..x31, in an
+// object built for 32 registers, has none: no note means 32.
 void RISCVELFStreamer::emitVortexRegsNote() {
   if (!VortexCode)
     return;
-  unsigned Named = 32 * (std::max(VortexMaxWindow, 0) + 1);
-  unsigned BuiltFor =
-      std::max({RISCV::getVortexMaxRegs(), VortexMaxRegs, Named});
-  if (BuiltFor <= 32)
-    return;
-  MCSection *Note =
-      getContext().getELFSection(".note.vortex", ELF::SHT_NOTE, /*Flags=*/0);
-  pushSection();
-  switchSection(Note);
-  emitValueToAlignment(Align(4), 0, 1, 0);
-  emitInt32(7);  // namesz
-  emitInt32(12); // descsz
-  emitInt32(1);  // NT_VORTEX_REGS
-  emitBytes(StringRef("Vortex\0", 7));
-  emitValueToAlignment(Align(4), 0, 1, 0);
-  emitInt32(1); // version
-  emitInt32(Named);
-  emitInt32(BuiltFor);
-  popSection();
+  for (auto &[Sec, Regs] : VortexSections) {
+    unsigned Named = std::max(
+        {32u, Regs.Named, 32 * unsigned(std::max(Regs.MaxWindow, 0) + 1)});
+    unsigned BuiltFor =
+        std::max({RISCV::getVortexMaxRegs(), VortexMaxRegs, Named});
+    if (BuiltFor <= 32)
+      continue;
+    const auto &Text = cast<MCSectionELF>(*Sec);
+    unsigned Flags = ELF::SHF_LINK_ORDER;
+    StringRef Group;
+    if (const MCSymbol *G = Text.getGroup()) {
+      Group = G->getName();
+      Flags |= ELF::SHF_GROUP;
+    }
+    MCSection *Note = getContext().getELFSection(
+        ".note.vortex", ELF::SHT_NOTE, Flags, 0, Group, /*IsComdat=*/true,
+        Text.getUniqueID(), cast<MCSymbolELF>(Text.getBeginSymbol()));
+    pushSection();
+    switchSection(Note);
+    emitValueToAlignment(Align(4), 0, 1, 0);
+    emitInt32(7);  // namesz
+    emitInt32(12); // descsz
+    emitInt32(1);  // NT_VORTEX_REGS
+    emitBytes(StringRef("Vortex\0", 7));
+    emitValueToAlignment(Align(4), 0, 1, 0);
+    emitInt32(Regs.LinkTime ? 1 : 2); // version
+    emitInt32(Named);
+    emitInt32(BuiltFor);
+    popSection();
+  }
 }
 
 namespace llvm {

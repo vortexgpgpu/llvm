@@ -52,6 +52,9 @@ public:
   virtual void emitDirectiveOptionArch(ArrayRef<RISCVOptionArchArg> Args);
   virtual void emitDirectiveVariantCC(MCSymbol &Symbol);
   virtual void emitDirectiveVortexMaxRegs(unsigned MaxRegs);
+  // Inline asm text starts (On) or ends: its window writes and registers
+  // count whole windows in .note.vortex (RISCVELFStreamer).
+  virtual void setVortexInlineAsm(bool On);
   virtual void emitAttribute(unsigned Attribute, unsigned Value);
   virtual void finishAttributeSection();
   virtual void emitTextAttribute(unsigned Attribute, StringRef String);

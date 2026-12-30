@@ -36,12 +36,44 @@
 # RUN:   | FileCheck %s --check-prefix=MAXREGS-ASM
 # RUN: not llvm-mc -triple=riscv32 -mattr=+xvortex %t/maxregs-bad.s 2>&1 \
 # RUN:   | FileCheck %s --check-prefix=MAXREGS-BAD
+# RUN: llvm-mc -triple=riscv32 -mattr=+xvortex -filetype=obj %t/maxregs40.s \
+# RUN:   -o %t/maxregs40.o
+# RUN: llvm-readobj -x .note.vortex %t/maxregs40.o | FileCheck %s --check-prefix=M40
+# RUN: llvm-mc -triple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=44 \
+# RUN:   -filetype=obj %t/plain.s -o %t/plain44.o
+# RUN: llvm-readobj -x .note.vortex %t/plain44.o | FileCheck %s --check-prefix=M44
+# RUN: not llvm-mc -triple=riscv32 -mattr=+xvortex -riscv-vortex-max-regs=42 \
+# RUN:   -filetype=obj %t/plain.s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=OPT-BAD
+# RUN: llvm-mc -triple=riscv32 -mattr=+xvortex -filetype=obj %t/named.s -o %t/named.o
+# RUN: llvm-readobj -x .note.vortex %t/named.o | FileCheck %s --check-prefix=NAMED
+# RUN: llvm-mc -triple=riscv32 -mattr=+xvortex,+zfinx,+xvortextcu -filetype=obj \
+# RUN:   %t/tmem.s -o %t/tmem.o
+# RUN: llvm-readobj -x .note.vortex %t/tmem.o | FileCheck %s --check-prefix=TMEM
+# RUN: llvm-mc -triple=riscv32 -mattr=+xvortex,+zfinx,+xvortextcu -filetype=obj \
+# RUN:   %t/wgmma.s -o %t/wgmma.o
+# RUN: llvm-readobj -x .note.vortex %t/wgmma.o | FileCheck %s --check-prefix=WGMMA
+# RUN: llvm-mc -triple=riscv32 -mattr=+xvortex,+zfinx,+xvortextcu -filetype=obj \
+# RUN:   %t/wgmma-rs.s -o %t/wgmma-rs.o
+# RUN: llvm-readobj -x .note.vortex %t/wgmma-rs.o | FileCheck %s --check-prefix=WGMMA-RS
+# RUN: llvm-mc -triple=riscv32 -mattr=+xvortex -filetype=obj %t/sections.s \
+# RUN:   -o %t/sections.o
+# RUN: llvm-readelf -S -g %t/sections.o | FileCheck %s --check-prefix=SECTIONS
+# RUN: llvm-readobj -x 6 -x 7 -x 8 %t/sections.o | FileCheck %s --check-prefix=SECTIONS-X
 
-# The assembler writes the .note.vortex note of an assembly source from what
-# it assembles: the highest window any window write (vx_rwin, vx_rpfx, also
-# as `.insn`) sets, or any register above x31 names, as 32 registers per
-# window; and the registers built for (-riscv-vortex-max-regs, at least the
-# registers named). Data in an executable section is scanned at every byte
+# The assembler writes the .note.vortex note (version 2) of an assembly
+# source from what it assembles: the registers named, the highest register
+# any instruction names plus one (at least 32), and 32 registers per window
+# for the highest window any window write (vx_rwin, vx_rpfx, also as `.insn`)
+# sets, as the assembler cannot see which registers of the window the code
+# reaches; and the registers built for (-riscv-vortex-max-regs or
+# .vortex_max_regs, a multiple of 4 from 32 to 256, at least the registers
+# named). A tensor-core group operation names its group by its first
+# register: a TMEM transfer counts its n registers, a WGMMA the whole window
+# of its accumulator and x56..x59 for an A fragment in registers. Each
+# executable section with XVortex code has its own note, linked to it
+# (SHF_LINK_ORDER) and in its group, so that the linker counts only the code
+# it keeps. Data in an executable section is scanned at every byte
 # offset for a window write, and a value the linker fills in counts as the
 # highest window, as does a custom-2 instruction with a field the linker fills
 (the linker counts the linked word). `.vortex_max_regs`, which the compiler
@@ -49,17 +81,50 @@ writes into its assembly, records the registers built for. An object without
 XVortex code has no note.
 
 #                  "ex\0\0" version  named    built for
-# W1:     0x00000010 65780000 01000000 40000000 40000000
-# W1-256: 0x00000010 65780000 01000000 40000000 00010000
-# W1-128: 0x00000010 65780000 01000000 40000000 80000000
-# W2:     0x00000010 65780000 01000000 60000000 60000000
-# W5:     0x00000010 65780000 01000000 c0000000 c0000000
+# W1:     0x00000010 65780000 02000000 40000000 40000000
+# W1-256: 0x00000010 65780000 02000000 40000000 00010000
+# W1-128: 0x00000010 65780000 02000000 40000000 80000000
+# W2:     0x00000010 65780000 02000000 60000000 60000000
+# W5:     0x00000010 65780000 02000000 c0000000 c0000000
+# A section with a value the linker fills (that may be a window write) has a
+# version 1 note: the linker counts its linked windows.
 # W7:     0x00000010 65780000 01000000 00010000 00010000
 
 # NONOTE-NOT: .note.vortex
 
 # MAXREGS-ASM: .vortex_max_regs 128
-# MAXREGS-BAD: error: expected 32, 64, 128 or 256
+# MAXREGS-BAD: error: expected a multiple of 4 from 32 to 256
+# MAXREGS-BAD: error: expected a multiple of 4 from 32 to 256
+# MAXREGS-BAD: error: expected a multiple of 4 from 32 to 256
+# OPT-BAD: -riscv-vortex-max-regs must be a multiple of 4 from 32 to 256
+
+# M40:      0x00000010 65780000 02000000 40000000 40000000
+# M44:      0x00000010 65780000 02000000 20000000 2c000000
+# x40 named without a window write: 41.
+# NAMED:    0x00000010 65780000 02000000 29000000 29000000
+# vx_tmem_ld x48, a0, 8 reaches x48..x55, vx_tmem_st x64, a0, 16 x64..x79.
+# TMEM:     0x00000010 65780000 02000000 50000000 50000000
+# vx_wgmma x64, 1, 12: 32 registers (flags bits 2:1 = 2), A in shared
+# memory: x64..x95. vx_wgmma x40, 1, 14: the reserved size code counts 32,
+# x40..x71.
+# WGMMA:    0x00000010 65780000 02000000 60000000 60000000
+# vx_wgmma x32, 1, 3: 16 registers, x32..x47, and A in registers, x56..x59.
+# WGMMA-RS: 0x00000010 65780000 02000000 3c000000 3c000000
+
+# SECTIONS:      [ 2] .text             PROGBITS
+# SECTIONS-NEXT: [ 3] .text.a           PROGBITS
+# SECTIONS-NEXT: [ 4] .group            GROUP
+# SECTIONS-NEXT: [ 5] .text.f           PROGBITS {{.*}} AXG
+# SECTIONS-NEXT: [ 6] .note.vortex      NOTE     {{.*}}   L  2
+# SECTIONS-NEXT: [ 7] .note.vortex      NOTE     {{.*}}   L  3
+# SECTIONS-NEXT: [ 8] .note.vortex      NOTE     {{.*}}  LG  5
+# SECTIONS:      COMDAT group section [ 4] `.group' [f] contains 2 sections:
+# SECTIONS-NEXT:    [Index]    Name
+# SECTIONS-NEXT:    [ 5]   .text.f
+# SECTIONS-NEXT:    [ 8]   .note.vortex
+# SECTIONS-X: 0x00000010 65780000 02000000 21000000 21000000
+# SECTIONS-X: 0x00000010 65780000 02000000 40000000 40000000
+# SECTIONS-X: 0x00000010 65780000 02000000 60000000 60000000
 
 #--- regs.s
   .text
@@ -131,4 +196,39 @@ XVortex code has no note.
   vx_rwin 1, 0, 0, 0
 
 #--- maxregs-bad.s
-  .vortex_max_regs 96
+  .vortex_max_regs 42
+  .vortex_max_regs 28
+  .vortex_max_regs 260
+
+#--- maxregs40.s
+  .vortex_max_regs 40
+  .text
+  vx_rwin 1, 0, 0, 0
+
+#--- named.s
+  .text
+  addi x40, x0, 1
+
+#--- tmem.s
+  .text
+  vx_tmem_ld x48, a0, 8
+  vx_tmem_st x64, a0, 16
+
+#--- wgmma.s
+  .text
+  vx_wgmma x64, 1, 12
+  vx_wgmma x40, 1, 14
+
+#--- wgmma-rs.s
+  .text
+  vx_wgmma x32, 1, 3
+
+#--- sections.s
+## One note per code section: x32 named in .text, window 1 in .text.a,
+## window 2 in the COMDAT .text.f.
+  .text
+  addi x32, x0, 1
+  .section .text.a,"ax",@progbits
+  vx_rwin 1, 0, 0, 0
+  .section .text.f,"axG",@progbits,f,comdat
+  vx_rwin 2, 0, 0, 0

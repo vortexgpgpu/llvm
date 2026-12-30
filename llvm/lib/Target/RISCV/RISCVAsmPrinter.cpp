@@ -88,6 +88,10 @@ public:
 
   void emitInstruction(const MachineInstr *MI) override;
 
+  void emitInlineAsmStart() const override;
+  void emitInlineAsmEnd(const MCSubtargetInfo &StartInfo,
+                        const MCSubtargetInfo *EndInfo) const override;
+
   void emitMachineConstantPoolValue(MachineConstantPoolValue *MCPV) override;
 
   bool PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
@@ -341,6 +345,8 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
           *MI));
   unsigned InstFlags =
       isRelaxableTPRel(*MI) ? RISCV::VortexWindowRelaxChecked : 0;
+  if (MI->getOpcode() == RISCV::VX_RWIN || MI->getOpcode() == RISCV::VX_RPFX)
+    InstFlags |= RISCV::VortexWindowExact;
 
   // Do any auto-generated pseudo lowerings.
   if (MCInst OutInst; lowerPseudoInstExpansion(MI, OutInst)) {
@@ -385,6 +391,21 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
     OutInst.setFlags(InstFlags);
     EmitToStreamer(*OutStreamer, OutInst);
   }
+}
+
+// Inline asm and module asm: the object streamer counts their registers and
+// window writes by whole windows (.note.vortex), as code generation does not
+// see what their text reaches.
+void RISCVAsmPrinter::emitInlineAsmStart() const {
+  if (auto *TS = OutStreamer->getTargetStreamer())
+    static_cast<RISCVTargetStreamer *>(TS)->setVortexInlineAsm(true);
+}
+
+void RISCVAsmPrinter::emitInlineAsmEnd(const MCSubtargetInfo &StartInfo,
+                                       const MCSubtargetInfo *EndInfo) const {
+  if (auto *TS = OutStreamer->getTargetStreamer())
+    static_cast<RISCVTargetStreamer *>(TS)->setVortexInlineAsm(false);
+  AsmPrinter::emitInlineAsmEnd(StartInfo, EndInfo);
 }
 
 // The linker relaxes a TP-relative access (lui %tprel_hi, add %tprel_add, a

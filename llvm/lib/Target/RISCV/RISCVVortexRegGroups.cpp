@@ -151,7 +151,8 @@ bool RISCVVortexRegGroups::runOnMachineFunction(MachineFunction &MF) {
     ++NumSlotRegs;
   }
   MF.clearVRegAllocaSlots();
-  // With one window above window zero there is no window to choose.
+  // With one window above window zero there is no window to choose. A chunk
+  // fills a window, so a partly used last window takes none.
   unsigned Windows =
       RISCV::getVortexMaxRegs(MF.getSubtarget<RISCVSubtarget>()) / 32;
   if (Windows < 3)

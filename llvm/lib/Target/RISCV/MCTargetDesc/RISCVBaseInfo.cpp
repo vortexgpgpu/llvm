@@ -110,12 +110,22 @@ MCRegister getSCSPReg() { return RISCV::X3; }
 static cl::opt<unsigned> VortexMaxRegs(
     "riscv-vortex-max-regs", cl::Hidden, cl::init(32),
     cl::desc("Registers per thread reachable through Vortex register "
-             "windows (32, 64, 128 or 256)"));
+             "windows (a multiple of 4 from 32 to 256)"));
 
+bool RISCV::isValidVortexMaxRegs(uint64_t N) {
+  return N >= 32 && N <= 256 && N % 4 == 0;
+}
+
+// A count that is not a multiple of 32 leaves the last window partly used:
+// its registers from the count up are reserved (RISCVRegisterInfo), and the
+// window passes count the windows rounded up (RISCVVortexRegWindow,
+// RISCVVortexWindowRecolor) or whole only (RISCVVortexRegGroups).
 unsigned RISCV::getVortexMaxRegs() {
   unsigned N = VortexMaxRegs;
-  if (N != 32 && N != 64 && N != 128 && N != 256)
-    report_fatal_error("-riscv-vortex-max-regs must be 32, 64, 128 or 256");
+  if (!isValidVortexMaxRegs(N))
+    report_fatal_error("-riscv-vortex-max-regs must be a multiple of 4 from "
+                       "32 to 256",
+                       /*gen_crash_diag=*/false);
   return N;
 }
 

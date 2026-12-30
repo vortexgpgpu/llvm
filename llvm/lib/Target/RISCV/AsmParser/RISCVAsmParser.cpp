@@ -3497,7 +3497,7 @@ bool RISCVAsmParser::parseDirectiveVariantCC() {
 }
 
 /// parseDirectiveVortexMaxRegs
-///  ::= .vortex_max_regs (32 | 64 | 128 | 256)
+///  ::= .vortex_max_regs N (a multiple of 4 from 32 to 256)
 /// The registers per thread the code is built for (-riscv-vortex-max-regs of
 /// the compile), recorded in .note.vortex.
 bool RISCVAsmParser::parseDirectiveVortexMaxRegs() {
@@ -3505,8 +3505,8 @@ bool RISCVAsmParser::parseDirectiveVortexMaxRegs() {
   int64_t N;
   if (getParser().parseAbsoluteExpression(N))
     return true;
-  if (N != 32 && N != 64 && N != 128 && N != 256)
-    return Error(Loc, "expected 32, 64, 128 or 256");
+  if (!RISCV::isValidVortexMaxRegs(N))
+    return Error(Loc, "expected a multiple of 4 from 32 to 256");
   if (parseEOL())
     return true;
   getTargetStreamer().emitDirectiveVortexMaxRegs(N);

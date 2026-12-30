@@ -992,9 +992,12 @@ bool RISCVVortexWindowRecolor::runOnMachineFunction(MachineFunction &Fn) {
   RegInsts.clear();
   ClassRegs.clear();
   Original.clear();
-  EncReg.assign(RISCV::getVortexMaxRegs(ST), 0);
+  // Whole windows; the registers of a partly used last window from the count
+  // up stay 0 (none).
+  unsigned MaxRegs = RISCV::getVortexMaxRegs(ST);
+  EncReg.assign(alignTo(MaxRegs, 32), 0);
   for (MCPhysReg Reg : RISCV::GPRRegClass)
-    if (encodingOf(Reg) < EncReg.size())
+    if (encodingOf(Reg) < MaxRegs)
       EncReg[encodingOf(Reg)] = Reg;
 
   collect();

@@ -1318,25 +1318,40 @@ void elf::mergeRISCVAttributesSections(Ctx &ctx) {
 // custom-2 opcode 0x5b, funct7 1 or 2, with a 3-bit window in the low bits of
 // the rd, rs1, rs2 and funct3 fields) reaches a register above x31. Each
 // object records the count in a .note.vortex note (owner "Vortex", type 1,
-// desc {version 1, registers named, registers built for}); the Vortex loader
+// desc {version, registers named, registers built for}); the Vortex loader
 // sizes a warp's registers from "named" and refuses a kernel that names more
-// registers than the device has.
+// registers than the device has. Version 1 counts 32 registers per window;
+// version 2 counts the registers exactly (the highest the code names, plus
+// one, at least 32), and 32 per window only for window writes the compiler
+// did not account for. The hardware traps above the count, so it must never
+// come out low.
 //
 // The linker replaces the notes with one. "Built for" is the most any input
-// note records. "Named" comes from the linked code alone, once it is written:
-// relocations applied (a field the linker fills may make a window write) and
-// sections removed by --gc-sections or ICF left out (their windows cost
-// occupancy for nothing). Every executable input section in the output is
-// decoded instruction by instruction in code, and at every halfword in data
-// (an instruction the hardware may fetch starts at one), as the $x and $d
-// mapping symbols mark them. The note has a fixed size, so its contents are
-// patched in after the sections are written.
+// note records. "Named" is the most any input file needs, from the linked
+// code once it is written: relocations applied (a field the linker fills may
+// make a window write) and sections removed by --gc-sections or ICF left out.
+// Every executable input section in the output is decoded instruction by
+// instruction in code, and at every halfword in data (an instruction the
+// hardware may fetch starts at one), as the $x and $d mapping symbols mark
+// them, for the highest window a window write sets. The assembler writes a
+// version 2 note per code section, linked to it (SHF_LINK_ORDER), so a
+// removed section's note goes with it. A section with a version 2 note needs
+// its exact count, or the whole window the scan finds if that is above the
+// count's (a window write the linker filled in); a section of a file with an
+// unlinked version 2 note, that count likewise; any other section needs the
+// windows the scan finds. The scan sees windows, not registers, so within
+// its window a version 2 count stands as written: the assembler writes it
+// from the registers the code names, counting whole windows wherever it
+// cannot tell (see RISCVELFStreamer). The output note is version 2 if any input note is.
+// The note has a fixed size, so its contents are patched in after the
+// sections are written.
 namespace {
 class VortexRegsNoteSection final : public SyntheticSection {
 public:
-  VortexRegsNoteSection(Ctx &ctx, uint32_t builtFor)
+  VortexRegsNoteSection(Ctx &ctx, uint32_t builtFor,
+                        DenseMap<const void *, uint32_t> exact)
       : SyntheticSection(ctx, ".note.vortex", SHT_NOTE, 0, 4),
-        builtFor(builtFor) {}
+        builtFor(builtFor), exact(std::move(exact)) {}
   size_t getSize() const override { return 32; }
   void writeTo(uint8_t *buf) override { write(buf, 32); }
   void write(uint8_t *buf, uint32_t named) const {
@@ -1345,13 +1360,22 @@ public:
     write32le(buf + 4, 12); // descsz
     write32le(buf + 8, 1);  // NT_VORTEX_REGS
     memcpy(buf + 12, "Vortex", 7);
-    write32le(buf + 20, 1); // version
+    write32le(buf + 20, exact.empty() ? 1 : 2); // version
     write32le(buf + 24, named);
     write32le(buf + 28, std::max(builtFor, named));
+  }
+  // The exact count of a code section from its version 2 note, else of its
+  // file's unlinked version 2 note; 0 for none.
+  uint32_t exactOf(const InputSectionBase *sec) const {
+    if (uint32_t e = exact.lookup(sec))
+      return e;
+    return exact.lookup(sec->file);
   }
 
 private:
   uint32_t builtFor;
+  // keyed by code section (linked notes) or by file (unlinked ones)
+  DenseMap<const void *, uint32_t> exact;
 };
 } // namespace
 
@@ -1405,6 +1429,7 @@ void elf::mergeVortexRegsNotes(Ctx &ctx) {
   llvm::TimeTraceScope timeScope("Merge Vortex register notes");
   // The input notes, and whether any input is XVortex code.
   uint32_t builtFor = 32;
+  DenseMap<const void *, uint32_t> exact;
   bool vortex = false;
   size_t place = ctx.inputSections.size();
   for (size_t i = 0; i < ctx.inputSections.size(); ++i) {
@@ -1432,8 +1457,18 @@ void elf::mergeVortexRegsNotes(Ctx &ctx) {
       }
       if (namesz == 7 && type == 1 && descsz >= 12 &&
           StringRef(reinterpret_cast<const char *>(d.data() + 12), 7) ==
-              StringRef("Vortex\0", 7))
+              StringRef("Vortex\0", 7)) {
         builtFor = std::max(builtFor, read32le(d.data() + descOff + 8));
+        if (read32le(d.data() + descOff) >= 2) {
+          const void *key = sec->file;
+          if (sec->flags & SHF_LINK_ORDER)
+            if (auto *isec = dyn_cast<InputSection>(sec))
+              if (InputSection *code = isec->getLinkOrderDep())
+                key = code;
+          uint32_t &e = exact[key];
+          e = std::max({e, 32u, read32le(d.data() + descOff + 4)});
+        }
+      }
       d = d.drop_front(next);
     }
   }
@@ -1445,7 +1480,7 @@ void elf::mergeVortexRegsNotes(Ctx &ctx) {
   });
   ctx.inputSections.insert(
       ctx.inputSections.begin() + std::min(place, ctx.inputSections.size()),
-      make<VortexRegsNoteSection>(ctx, builtFor));
+      make<VortexRegsNoteSection>(ctx, builtFor, std::move(exact)));
 }
 
 // Count the windows of the written output and patch the note (see above).
@@ -1471,7 +1506,7 @@ void elf::writeVortexRegsNote(Ctx &ctx) {
              def->getName().starts_with("$d")))
           mapSyms[def->section].push_back(def);
 
-  int maxWin = -1;
+  uint32_t named = 32;
   for (OutputSection *osec : ctx.outputSections) {
     if (!(osec->flags & SHF_ALLOC) || !(osec->flags & SHF_EXECINSTR) ||
         osec->type != SHT_PROGBITS)
@@ -1486,12 +1521,14 @@ void elf::writeVortexRegsNote(Ctx &ctx) {
       });
       ArrayRef<uint8_t> data(ctx.bufferStart + osec->offset + isec->outSecOff,
                              isec->getSize());
-      maxWin = std::max(maxWin, scanVortexWindows(data, syms));
+      uint32_t windows = 32 * uint32_t(scanVortexWindows(data, syms) + 1);
+      uint32_t e = note->exactOf(isec);
+      // A window write above the exact count's window counts it whole.
+      named = std::max(named, e && windows <= alignTo(e, 32) ? e : windows);
     }
   }
   OutputSection *noteSec = note->getParent();
-  note->write(ctx.bufferStart + noteSec->offset + note->outSecOff,
-              32 * (maxWin + 1 > 0 ? maxWin + 1 : 1));
+  note->write(ctx.bufferStart + noteSec->offset + note->outSecOff, named);
 }
 
 void elf::setRISCVTargetInfo(Ctx &ctx) { ctx.target.reset(new RISCV(ctx)); }
