@@ -107,6 +107,17 @@ def VX_RPFX : RVInst<(outs), (ins uimm3:$wrd, uimm3:$wrs1, uimm3:$wrs2, uimm3:$w
 
 def VX_MOV : Pseudo<(outs GPR:$dst), (ins GPR:$src), [], "vx_mov", "$dst, $src"> {}
 
+// A divergent loop exit from before register allocation until branch
+// relaxation: its vx_pred[_n]s and the exit branch as one terminator, so that
+// the copies, spills and reloads placed at the end of the block run before the
+// vx_preds (VortexBranchDivergence2 modes 0 and 2). Operands: the branch
+// (0 BEQ, 1 BNE) and its two registers, then for each vx_pred in order its
+// kind (0 vx_pred, 1 vx_pred_n), condition and mask, then the target block;
+// the vx_preds' clobbers, early.
+let isBranch = 1, isTerminator = 1, hasSideEffects = 1, mayLoad = 0,
+    mayStore = 0, isCodeGenOnly = 1 in
+def PseudoVX_PRED_BR : Pseudo<(outs), (ins variable_ops), []>;
+
 def CSR_NT : SysReg<"nt", 0xFC0>;
 def CSR_NW : SysReg<"nw", 0xFC1>;
 def CSR_NC : SysReg<"nc", 0xFC2>;

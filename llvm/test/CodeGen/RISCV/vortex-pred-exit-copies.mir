@@ -1,0 +1,220 @@
+# DEFINE: %{llc} = llc -mtriple=riscv32 -mattr=+m,+xvortex -verify-machineinstrs \
+# DEFINE:   -start-before=VortexBranchDivergence-2,0
+# RUN: %{llc} -stop-after=VortexBranchDivergence-2,0 %s -o - \
+# RUN:   | FileCheck %s --check-prefix=FUSE
+# RUN: %{llc} -stop-after=VortexBranchDivergence-2,1 %s -o - \
+# RUN:   | FileCheck %s --check-prefix=EXPAND
+# RUN: %{llc} %s -o - | FileCheck %s --check-prefix=ASM
+
+# Before register allocation the vx_preds of a loop exit and its branch become
+# one terminator, so the exit's copies, spills and reloads go in front of the
+# vx_preds; it is expanded back before branch relaxation. Its clobbers are
+# early: the condition, read after threads park, cannot take a clobbered
+# register, so the copy of t6 is not coalesced into it. A jump to the next
+# block is dropped, inverting the branch when that one targets it. When
+# instruction selection split the block after its vx_pred (a select expanded
+# into a diamond), the vx_pred goes back to its IR position, before the exit
+# branch at the end of the diamond and before a vx_pred there (nested). An
+# unchained instruction scheduled after a vx_pred (a CSR read, a load) moves in
+# front of it.
+
+# FUSE-LABEL: name: fuse
+# FUSE:         %3:gpr = ADDI %2, 1
+# FUSE-NEXT:    PseudoVX_PRED_BR 1, %0, $x0, 1, %0, %1, 1, %0, %2, %bb.2, implicit-def dead early-clobber $x31, implicit-def dead early-clobber $x30
+# FUSE-NEXT:    PseudoBR %bb.1
+
+# FUSE-LABEL: name: split
+# FUSE:       bb.0:
+# FUSE-NOT:     VX_PRED
+# FUSE:         BNE %2, $x0, %bb.2
+# FUSE:       bb.2:
+# FUSE:         {{%[0-9]+}}:gpr = PHI
+# FUSE-NEXT:    PseudoVX_PRED_BR 0, %0, $x0, 0, %0, %1, %bb.4, implicit-def dead early-clobber $x31, implicit-def dead early-clobber $x30
+
+# FUSE-LABEL: name: nested
+# FUSE:       bb.0:
+# FUSE-NOT:     VX_PRED
+# FUSE:       bb.2:
+# FUSE:         {{%[0-9]+}}:gpr = PHI
+# FUSE-NEXT:    PseudoVX_PRED_BR 0, %2, $x0, 1, %0, %1, 0, %2, %1, %bb.4
+
+# FUSE-LABEL: name: unchained
+# FUSE:         %3:gpr = CSRRS 3264, $x0
+# FUSE-NEXT:    %4:gpr = LW %2, 0
+# FUSE-NEXT:    PseudoVX_PRED_BR 0, %0, $x0, 0, %0, %1, %bb.2
+
+# EXPAND-LABEL: name: fuse
+# EXPAND:         renamable $x13 = ADDI renamable $x12, 1
+# EXPAND-NEXT:    VX_PRED_N $x10, $x11, implicit-def dead $x31, implicit-def dead $x30
+# EXPAND-NEXT:    VX_PRED_N $x10, $x12, implicit-def dead $x31, implicit-def dead $x30
+# EXPAND-NEXT:    BNE killed renamable $x10, $x0, %bb.2
+# EXPAND-NOT:     PseudoBR
+# EXPAND-LABEL: name: gather
+# EXPAND:         $x10 = ADDI $x31, 0
+# EXPAND-NEXT:    VX_PRED $x10, $x11, implicit-def dead $x31, implicit-def dead $x30
+# EXPAND-NEXT:    BEQ killed renamable $x10, $x0, %bb.2
+
+# ASM-LABEL: fuse:
+# ASM:         addi a3, a2, 1
+# ASM-NEXT:    vx_pred_n a0, a1
+# ASM-NEXT:    vx_pred_n a0, a2
+# ASM-NEXT:    bnez a0, .LBB0_2
+# ASM-NEXT:  # %bb.1:
+# ASM-NEXT:    mv a0, a3
+
+# ASM-LABEL: gather:
+# ASM:         mv a0, t6
+# ASM-NEXT:    vx_pred a0, a1
+# ASM-NEXT:    beqz a0, .LBB1_2
+
+# ASM-LABEL: invert:
+# ASM:         vx_pred a0, a1
+# ASM-NEXT:    bnez a0, .LBB2_2
+# ASM-NEXT:  # %bb.1:
+# ASM-NEXT:    li a0, 1
+# ASM-NEXT:  .LBB2_2:
+
+--- |
+  define i32 @fuse() { ret i32 0 }
+  define void @gather() { ret void }
+  define i32 @invert() { ret i32 0 }
+  define i32 @split() { ret i32 0 }
+  define i32 @nested() { ret i32 0 }
+  define i32 @unchained() { ret i32 0 }
+...
+---
+name: fuse
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    VX_PRED_N %0, %1, implicit-def dead $x31, implicit-def dead $x30
+    %3:gpr = ADDI %2, 1
+    VX_PRED_N %0, %2, implicit-def dead $x31, implicit-def dead $x30
+    BNE %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    $x10 = COPY %3
+    PseudoRET implicit $x10
+  bb.2:
+    $x10 = COPY %2
+    PseudoRET implicit $x10
+...
+---
+name: gather
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x31, $x11
+    %0:gpr = COPY $x31
+    %1:gpr = COPY $x11
+    VX_PRED %0, %1, implicit-def dead $x31, implicit-def dead $x30
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+---
+name: invert
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    VX_PRED %0, %1, implicit-def dead $x31, implicit-def dead $x30
+    BEQ %0, $x0, %bb.1
+    PseudoBR %bb.2
+  bb.1:
+    %2:gpr = ADDI $x0, 1
+    PseudoBR %bb.2
+  bb.2:
+    %3:gpr = PHI %0, %bb.0, %2, %bb.1
+    $x10 = COPY %3
+    PseudoRET implicit $x10
+...
+---
+name: split
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12, $x13
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    %3:gpr = COPY $x13
+    VX_PRED %0, %1, implicit-def dead $x31, implicit-def dead $x30
+    BNE %2, $x0, %bb.2
+  bb.1:
+    successors: %bb.2
+    %5:gpr = ADDI %3, 1
+  bb.2:
+    successors: %bb.3, %bb.4
+    %4:gpr = PHI %3, %bb.0, %5, %bb.1
+    BEQ %0, $x0, %bb.4
+    PseudoBR %bb.3
+  bb.3:
+    $x10 = COPY %4
+    PseudoRET implicit $x10
+  bb.4:
+    PseudoRET
+...
+---
+name: nested
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12, $x13
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    %3:gpr = COPY $x13
+    VX_PRED_N %0, %1
+    BNE %3, $x0, %bb.2
+  bb.1:
+    successors: %bb.2
+    %5:gpr = ADDI %3, 1
+  bb.2:
+    successors: %bb.3, %bb.4
+    %4:gpr = PHI %3, %bb.0, %5, %bb.1
+    VX_PRED %2, %1
+    BEQ %2, $x0, %bb.4
+    PseudoBR %bb.3
+  bb.3:
+    $x10 = COPY %4
+    PseudoRET implicit $x10
+  bb.4:
+    PseudoRET
+...
+---
+name: unchained
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    VX_PRED %0, %1
+    %3:gpr = CSRRS 3264, $x0
+    %4:gpr = LW %2, 0
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    %5:gpr = ADD %3, %4
+    $x10 = COPY %5
+    PseudoRET implicit $x10
+  bb.2:
+    PseudoRET
+...

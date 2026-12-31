@@ -1289,6 +1289,10 @@ bool RISCVInstrInfo::analyzeBranch(MachineBasicBlock &MBB,
   int NumTerminators = 0;
   for (auto J = I.getReverse(); J != MBB.rend() && isUnpredicatedTerminator(*J);
        J++) {
+    // A Vortex loop exit (vx_preds and a branch) cannot be rewritten as a
+    // plain branch.
+    if (J->getOpcode() == RISCV::PseudoVX_PRED_BR)
+      return true;
     NumTerminators++;
     if (J->getDesc().isUnconditionalBranch() ||
         J->getDesc().isIndirectBranch()) {
@@ -1631,6 +1635,10 @@ bool RISCVInstrInfo::isBranchOffsetInRange(unsigned BranchOp,
   case RISCV::JAL:
   case RISCV::PseudoBR:
     return isIntN(21, BrOffset);
+  case RISCV::PseudoVX_PRED_BR:
+    // VortexBranchDivergence2 expands it before branch relaxation; its BEQ/BNE
+    // follows its vx_preds (assumed fewer than 64)
+    return isIntN(13, BrOffset) && isIntN(13, BrOffset - 256);
   case RISCV::PseudoJump:
     return isIntN(32, SignExtend64(BrOffset + 0x800, XLen));
   }
@@ -1861,6 +1869,10 @@ unsigned RISCVInstrInfo::getInstSizeInBytes(const MachineInstr &MI) const {
     return 0;
 
   unsigned Opcode = MI.getOpcode();
+
+  // its vx_preds and the branch (VortexBranchDivergence2)
+  if (Opcode == RISCV::PseudoVX_PRED_BR)
+    return 4 * (MI.getNumExplicitOperands() - 1) / 3;
 
   if (Opcode == TargetOpcode::INLINEASM ||
       Opcode == TargetOpcode::INLINEASM_BR) {
