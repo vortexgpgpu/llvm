@@ -20075,6 +20075,30 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
     case Intrinsic::riscv_vx_tmem_ld:
     case Intrinsic::riscv_vx_tmem_st:
       return performVortexTCUCombine(N, IntNo, DCI);
+    case Intrinsic::riscv_vx_wmma8p:
+    case Intrinsic::riscv_vx_wmma4p:
+      // The packed fragments (i64 lanes) exist on XLEN 64 only. Checked
+      // before type legalization, which cannot expand the intrinsic.
+      if (!Subtarget.is64Bit())
+        report_fatal_error("vx_wmma on packed (i64) fragments needs RV64",
+                           /*gen_crash_diag=*/false);
+      return SDValue();
+    case Intrinsic::riscv_vx_ldm:
+    case Intrinsic::riscv_vx_stm: {
+      // The fragment and address lanes are XLEN bits: i32 on RV32, i64 (two
+      // packed fragment words a lane) on RV64. Others would reach type
+      // legalization, which cannot split or promote the intrinsic.
+      bool IsLdm = IntNo == Intrinsic::riscv_vx_ldm;
+      EVT FragVT = IsLdm ? N->getValueType(0) : N->getOperand(2).getValueType();
+      EVT AddrVT = N->getOperand(IsLdm ? 2 : 3).getValueType();
+      if (FragVT.getVectorElementType() != XLenVT ||
+          AddrVT.getVectorElementType() != XLenVT)
+        report_fatal_error(Twine(IsLdm ? "vx_ldm" : "vx_stm") +
+                               " needs fragment and address lanes of XLEN "
+                               "bits (i32 on RV32, i64 on RV64)",
+                           /*gen_crash_diag=*/false);
+      return SDValue();
+    }
     case Intrinsic::riscv_vx_tmem_alloc:
     case Intrinsic::riscv_vx_tmem_dealloc:
     case Intrinsic::riscv_vx_tc_mma:

@@ -2226,11 +2226,7 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
     case Intrinsic::riscv_vx_wmma4p:
       if (!Subtarget->hasVendorXVortexTCU())
         break;
-      if ((IntNo == Intrinsic::riscv_vx_wmma8p ||
-           IntNo == Intrinsic::riscv_vx_wmma4p) &&
-          !Subtarget->is64Bit())
-        report_fatal_error("vx_wmma on packed (i64) fragments needs RV64",
-                           /*gen_crash_diag=*/false);
+      // The packed forms on RV32 are rejected in PerformDAGCombine.
       selectVXWmma(Node, (IntNo == Intrinsic::riscv_vx_wmma8 ||
                           IntNo == Intrinsic::riscv_vx_wmma8p)
                              ? 8
