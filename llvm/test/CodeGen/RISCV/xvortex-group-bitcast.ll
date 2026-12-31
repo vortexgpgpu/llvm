@@ -90,12 +90,7 @@ define float @i2f_lane(i32 %a, i32 %b, i32 %c, i32 %d) {
 ;
 ; RV64-LABEL: i2f_lane:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    addi sp, sp, -16
-; RV64-NEXT:    .cfi_def_cfa_offset 16
-; RV64-NEXT:    sw a2, 8(sp)
-; RV64-NEXT:    flw fa0, 8(sp)
-; RV64-NEXT:    addi sp, sp, 16
-; RV64-NEXT:    .cfi_def_cfa_offset 0
+; RV64-NEXT:    fmv.w.x fa0, a2
 ; RV64-NEXT:    ret
   %v0 = insertelement <4 x i32> poison, i32 %a, i32 0
   %v1 = insertelement <4 x i32> %v0, i32 %b, i32 1

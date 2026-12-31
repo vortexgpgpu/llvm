@@ -7338,6 +7338,39 @@ static SDValue lowerXVortexVariableLane(SDValue Op, SelectionDAG &DAG,
   return DAG.getLoad(VecVT, DL, Chain, Slot, SlotInfo, SlotAlign);
 }
 
+// A lane of a bitcast between fixed vectors of one lane count and lane size,
+// one of them an illegal type, is the bitcast of the source's lane. Without
+// RVV such a vector is an XVortex register group whose type legalization
+// splits it into lanes (v8f32 on RV64 Zdinx, which a TMEM load returns); the
+// vector bitcast would go through the stack, a store and a reload per lane.
+static SDValue combineXVortexLaneOfBitcast(SDNode *N, SelectionDAG &DAG,
+                                           const RISCVSubtarget &Subtarget) {
+  if (Subtarget.useRVVForFixedLengthVectors())
+    return SDValue();
+  SDValue Vec = N->getOperand(0);
+  if (Vec.getOpcode() != ISD::BITCAST)
+    return SDValue();
+  SDValue Src = Vec.getOperand(0);
+  // A lane of a loaded vector is left to the generic load narrowing, which
+  // loads the lane alone as the result type (lw or lh, with no bitcast).
+  if (ISD::isNormalLoad(Src.getNode()))
+    return SDValue();
+  EVT VecVT = Vec.getValueType();
+  EVT SrcVT = Src.getValueType();
+  const TargetLowering &TLI = DAG.getTargetLoweringInfo();
+  if (!VecVT.isFixedLengthVector() || !SrcVT.isFixedLengthVector() ||
+      VecVT.getVectorNumElements() != SrcVT.getVectorNumElements() ||
+      VecVT.getScalarSizeInBits() != SrcVT.getScalarSizeInBits() ||
+      N->getValueType(0) != VecVT.getVectorElementType() ||
+      (TLI.isTypeLegal(VecVT) && TLI.isTypeLegal(SrcVT)))
+    return SDValue();
+  SDLoc DL(N);
+  SDValue Elt = DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL,
+                            SrcVT.getVectorElementType(), Src,
+                            N->getOperand(1));
+  return DAG.getBitcast(N->getValueType(0), Elt);
+}
+
 // A variable lane of an XVortex group loaded only for this extract is loaded
 // from its own address. DAGCombiner does this for a normal load before type
 // legalization; this covers a group whose lanes type legalization promoted
@@ -19953,6 +19986,8 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
     break;
   case ISD::EXTRACT_VECTOR_ELT:
     if (SDValue V = combineXVortexVariableLaneOfLoad(N, DAG, *this))
+      return V;
+    if (SDValue V = combineXVortexLaneOfBitcast(N, DAG, Subtarget))
       return V;
     break;
   case RISCVISD::VFMV_V_F_VL: {
