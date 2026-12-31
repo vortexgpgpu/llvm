@@ -2226,7 +2226,14 @@ void RISCVDAGToDAGISel::Select(SDNode *Node) {
     case Intrinsic::riscv_vx_wmma4p:
       if (!Subtarget->hasVendorXVortexTCU())
         break;
-      // The packed forms on RV32 are rejected in PerformDAGCombine.
+      // The packed forms on RV32 are rejected in PerformDAGCombine. A
+      // fragment's group (2 mod 4) exists only above x31, with register
+      // windows: say so instead of failing in the register allocator.
+      if (unsigned MaxRegs = RISCV::getVortexMaxRegs(*Subtarget); MaxRegs < 64)
+        report_fatal_error("vx_wmma needs at least 64 registers per thread "
+                           "(-riscv-vortex-max-regs=" +
+                               Twine(MaxRegs) + ")",
+                           /*gen_crash_diag=*/false);
       selectVXWmma(Node, (IntNo == Intrinsic::riscv_vx_wmma8 ||
                           IntNo == Intrinsic::riscv_vx_wmma8p)
                              ? 8
