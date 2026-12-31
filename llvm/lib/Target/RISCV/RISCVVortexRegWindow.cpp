@@ -349,7 +349,8 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
     // model (an ALU pair ties with a load, RISCVSchedVortex.td), and it goes
     // either way on the pipeline: a tied reorder that puts a load's user in
     // front of the instruction a vx_pred waits for delays the vx_pred by the
-    // load's real latency. So a tie keeps the region's own order.
+    // load's real latency. So a tie keeps the region's own order, unless it
+    // only fills a fixed-latency shadow (TieFill below).
     bool Keep = Cycle <= Given;
     uint32_t WinNew = 0, WinGiven = 0;
     if (Keep && ReorderGain) {
