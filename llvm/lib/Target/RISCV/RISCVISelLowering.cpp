@@ -7351,6 +7351,10 @@ static SDValue combineXVortexLaneOfBitcast(SDNode *N, SelectionDAG &DAG,
   if (Vec.getOpcode() != ISD::BITCAST)
     return SDValue();
   SDValue Src = Vec.getOperand(0);
+  // A lane of a loaded vector is left to the generic load narrowing, which
+  // loads the lane alone as the result type (lw or lh, with no bitcast).
+  if (ISD::isNormalLoad(Src.getNode()))
+    return SDValue();
   EVT VecVT = Vec.getValueType();
   EVT SrcVT = Src.getValueType();
   const TargetLowering &TLI = DAG.getTargetLoweringInfo();
