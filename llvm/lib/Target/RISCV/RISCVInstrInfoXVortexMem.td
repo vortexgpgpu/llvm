@@ -162,7 +162,7 @@ multiclass VXGroupSpill<RegisterClass RC, int NumRegs> {
 
 let hasSideEffects = 0 in {
 defm PseudoVX_GPRG2 : VXGroupSpill<GPRG2, 2>;
-defm PseudoVX_GPRG4 : VXGroupSpill<GPRG4, 4>;
+defm PseudoVX_GPRG4 : VXGroupSpill<GPRG4A2, 4>;
 defm PseudoVX_GPRG8 : VXGroupSpill<GPRG8A2, 8>;
 defm PseudoVX_GPRG16 : VXGroupSpill<GPRG16, 16>;
 defm PseudoVX_GPRG32 : VXGroupSpill<GPRG32, 32>;
@@ -220,6 +220,16 @@ class VXStmGroup<RegisterClass FragRC, RegisterClass AddrRC>
               "$rs2, ${imm12}(${rs1})">,
       Sched<[WriteSTW, ReadStoreData, ReadMemBase]>;
 
+multiclass VXLdmStmPat<ValueType FragVT, RegisterClass FragRC,
+                       ValueType AddrVT, RegisterClass AddrRC,
+                       Instruction Ldm, Instruction Stm> {
+  def : Pat<(FragVT (int_riscv_vx_ldm (AddrVT AddrRC:$rs1), timm:$imm)),
+            (Ldm AddrRC:$rs1, timm:$imm)>;
+  def : Pat<(int_riscv_vx_stm (FragVT FragRC:$rs2), (AddrVT AddrRC:$rs1),
+                              timm:$imm),
+            (Stm FragRC:$rs2, AddrRC:$rs1, timm:$imm)>;
+}
+
 let Predicates = [HasVendorXVortex, IsRV32] in {
 // VX_LDM<NR>_J<J>: NR fragment registers, J address registers. The hardware
 // adds each register's offset to the field (VX_uop_packld, SimX frag_reg),
@@ -236,17 +246,52 @@ def VX_STM4_J4 : VXStmGroup<GPRG4, GPRG4>;
 def VX_STM8_J2 : VXStmGroup<GPRG8A2, GPRG2>;
 def VX_STM8_J4 : VXStmGroup<GPRG8A2, GPRG4>;
 
-multiclass VXLdmStmPat<ValueType FragVT, RegisterClass FragRC,
-                       ValueType AddrVT, RegisterClass AddrRC,
-                       Instruction Ldm, Instruction Stm> {
-  def : Pat<(FragVT (int_riscv_vx_ldm (AddrVT AddrRC:$rs1), timm:$imm)),
-            (Ldm AddrRC:$rs1, timm:$imm)>;
-  def : Pat<(int_riscv_vx_stm (FragVT FragRC:$rs2), (AddrVT AddrRC:$rs1),
-                              timm:$imm),
-            (Stm FragRC:$rs2, AddrRC:$rs1, timm:$imm)>;
-}
 defm : VXLdmStmPat<v4i32, GPRG4, v2i32, GPRG2, VX_LDM4_J2, VX_STM4_J2>;
 defm : VXLdmStmPat<v4i32, GPRG4, v4i32, GPRG4, VX_LDM4_J4, VX_STM4_J4>;
 defm : VXLdmStmPat<v8i32, GPRG8A2, v2i32, GPRG2, VX_LDM8_J2, VX_STM8_J2>;
 defm : VXLdmStmPat<v8i32, GPRG8A2, v4i32, GPRG4, VX_LDM8_J4, VX_STM8_J4>;
 } // Predicates = [HasVendorXVortex, IsRV32]
+
+// On RV64 a fragment register lane holds two 32-bit fragment words (the
+// packed TCU layout, XB = 8), so the fragment and address lanes are i64. A
+// 4-register fragment takes any even base (GPRG4A2) as well, which holds the
+// packed A at 2 mod 4 and the packed B and C at 0 mod 4; a 2-register one is
+// the packed B of the one-sub-block shapes (NT 16, 4). An 8-register one is a
+// sparse fragment (shapes 1 and 3), which stays unpacked on RV64.
+// The intrinsics' immediate is an i32; the instruction's simm12 is XLenVT.
+def VXLdmImmXLen : SDNodeXForm<timm, [{
+  return CurDAG->getTargetConstant(N->getSExtValue(), SDLoc(N),
+                                   Subtarget->getXLenVT());
+}]>;
+
+multiclass VXLdmStmPat64<ValueType FragVT, RegisterClass FragRC,
+                         ValueType AddrVT, RegisterClass AddrRC,
+                         Instruction Ldm, Instruction Stm> {
+  def : Pat<(FragVT (int_riscv_vx_ldm (AddrVT AddrRC:$rs1), timm:$imm)),
+            (Ldm AddrRC:$rs1, (VXLdmImmXLen timm:$imm))>;
+  def : Pat<(int_riscv_vx_stm (FragVT FragRC:$rs2), (AddrVT AddrRC:$rs1),
+                              timm:$imm),
+            (Stm FragRC:$rs2, AddrRC:$rs1, (VXLdmImmXLen timm:$imm))>;
+}
+
+let Predicates = [HasVendorXVortex, IsRV64] in {
+def VX_LDM2_J2_RV64 : VXLdmGroup<GPRG2, GPRG2>;
+def VX_LDM2_J4_RV64 : VXLdmGroup<GPRG2, GPRG4>;
+def VX_LDM4_J2_RV64 : VXLdmGroup<GPRG4A2, GPRG2>;
+def VX_LDM4_J4_RV64 : VXLdmGroup<GPRG4A2, GPRG4>;
+def VX_LDM8_J2_RV64 : VXLdmGroup<GPRG8A2, GPRG2>;
+def VX_LDM8_J4_RV64 : VXLdmGroup<GPRG8A2, GPRG4>;
+def VX_STM2_J2_RV64 : VXStmGroup<GPRG2, GPRG2>;
+def VX_STM2_J4_RV64 : VXStmGroup<GPRG2, GPRG4>;
+def VX_STM4_J2_RV64 : VXStmGroup<GPRG4A2, GPRG2>;
+def VX_STM4_J4_RV64 : VXStmGroup<GPRG4A2, GPRG4>;
+def VX_STM8_J2_RV64 : VXStmGroup<GPRG8A2, GPRG2>;
+def VX_STM8_J4_RV64 : VXStmGroup<GPRG8A2, GPRG4>;
+
+defm : VXLdmStmPat64<v2i64, GPRG2, v2i64, GPRG2, VX_LDM2_J2_RV64, VX_STM2_J2_RV64>;
+defm : VXLdmStmPat64<v2i64, GPRG2, v4i64, GPRG4, VX_LDM2_J4_RV64, VX_STM2_J4_RV64>;
+defm : VXLdmStmPat64<v4i64, GPRG4A2, v2i64, GPRG2, VX_LDM4_J2_RV64, VX_STM4_J2_RV64>;
+defm : VXLdmStmPat64<v4i64, GPRG4A2, v4i64, GPRG4, VX_LDM4_J4_RV64, VX_STM4_J4_RV64>;
+defm : VXLdmStmPat64<v8i64, GPRG8A2, v2i64, GPRG2, VX_LDM8_J2_RV64, VX_STM8_J2_RV64>;
+defm : VXLdmStmPat64<v8i64, GPRG8A2, v4i64, GPRG4, VX_LDM8_J4_RV64, VX_STM8_J4_RV64>;
+} // Predicates = [HasVendorXVortex, IsRV64]
