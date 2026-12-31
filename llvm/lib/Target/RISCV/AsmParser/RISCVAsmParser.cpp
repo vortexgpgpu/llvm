@@ -1514,17 +1514,27 @@ unsigned RISCVAsmParser::validateTargetOperandClass(MCParsedAsmOperand &AsmOp,
   }
 
   // XVortexTCU: a fragment or accumulator group operand names the group's
-  // first register.
+  // first register. vx_wmma and vx_wgmma have more than one form (RV64 adds
+  // the packed one), so the operand may hold the group an earlier candidate
+  // made of it, and it is left as it is when the class rejects it.
   if (Kind == MCK_VXTcuCB8 || Kind == MCK_VXTcuA8 || Kind == MCK_VXTcuB4 ||
-      Kind == MCK_VXTcuAcc8) {
-    unsigned RCID = Kind == MCK_VXTcuCB8   ? RISCV::VXTcuCB8RegClassID
-                    : Kind == MCK_VXTcuA8  ? RISCV::VXTcuA8RegClassID
-                    : Kind == MCK_VXTcuB4  ? RISCV::VXTcuB4RegClassID
-                                           : RISCV::VXTcuAcc8RegClassID;
-    Op.Reg.RegNum = getContext().getRegisterInfo()->getMatchingSuperReg(
-        Reg, RISCV::sub_gpr_lane0, &RISCVMCRegisterClasses[RCID]);
-    if (!Op.Reg.RegNum)
+      Kind == MCK_VXTcuA4 || Kind == MCK_VXTcuAcc8) {
+    unsigned RCID = Kind == MCK_VXTcuCB8  ? RISCV::VXTcuCB8RegClassID
+                    : Kind == MCK_VXTcuA8 ? RISCV::VXTcuA8RegClassID
+                    : Kind == MCK_VXTcuB4 ? RISCV::VXTcuB4RegClassID
+                    : Kind == MCK_VXTcuA4 ? RISCV::VXTcuA4RegClassID
+                                          : RISCV::VXTcuAcc8RegClassID;
+    const MCRegisterInfo *RI = getContext().getRegisterInfo();
+    MCRegister Base = Reg;
+    if (!RISCVMCRegisterClasses[RISCV::GPRRegClassID].contains(Base))
+      Base = RI->getSubReg(Reg, RISCV::sub_gpr_lane0);
+    if (!Base)
       return Match_InvalidOperand;
+    MCRegister Group = RI->getMatchingSuperReg(Base, RISCV::sub_gpr_lane0,
+                                               &RISCVMCRegisterClasses[RCID]);
+    if (!Group)
+      return Match_InvalidOperand;
+    Op.Reg.RegNum = Group;
     return Match_Success;
   }
 

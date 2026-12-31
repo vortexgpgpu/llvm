@@ -147,10 +147,14 @@ void MachineLateInstrsCleanup::removeRedundantDef(MachineInstr *MI) {
 // Return true if MI is a potential candidate for reuse/removal and if so
 // also the register it defines in DefedReg.  A candidate is a simple
 // instruction that does not touch memory, has only one register definition
-// and the only reg it may use is FrameReg. Typically this is an immediate
-// load or a load-address instruction.
+// and the only regs it may use are FrameReg and registers the target defines
+// as constant (TargetRegisterInfo::isConstantPhysReg, such as a hardwired zero
+// register that a copy of zero or an immediate load reads). A reserved
+// register that this function merely never writes is not constant: a call can
+// change it. Typically this is an immediate load or a load-address
+// instruction.
 static bool isCandidate(const MachineInstr *MI, Register &DefedReg,
-                        Register FrameReg) {
+                        Register FrameReg, const TargetRegisterInfo &TRI) {
   DefedReg = MCRegister::NoRegister;
   bool SawStore = true;
   if (!MI->isSafeToMove(SawStore) || MI->isImplicitDef() || MI->isInlineAsm())
@@ -163,7 +167,9 @@ static bool isCandidate(const MachineInstr *MI, Register &DefedReg,
           DefedReg = MO.getReg();
         else
           return false;
-      } else if (MO.getReg() && MO.getReg() != FrameReg)
+      } else if (MO.getReg() && MO.getReg() != FrameReg &&
+                 !(MO.getReg().isPhysical() &&
+                   TRI.isConstantPhysReg(MO.getReg())))
         return false;
     } else if (!(MO.isImm() || MO.isCImm() || MO.isFPImm() || MO.isCPI() ||
                  MO.isGlobal() || MO.isSymbol()))
@@ -207,7 +213,7 @@ bool MachineLateInstrsCleanup::processBlock(MachineBasicBlock *MBB) {
     }
 
     Register DefedReg;
-    bool IsCandidate = isCandidate(&MI, DefedReg, FrameReg);
+    bool IsCandidate = isCandidate(&MI, DefedReg, FrameReg, *TRI);
 
     // Check for an earlier identical and reusable instruction.
     if (IsCandidate && MBBDefs.hasIdentical(DefedReg, &MI)) {

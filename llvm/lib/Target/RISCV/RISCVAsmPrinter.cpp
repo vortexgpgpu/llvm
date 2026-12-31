@@ -387,6 +387,11 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
   }
 }
 
+// Whether the machine outliner created F (it names them OUTLINED_FUNCTION_*).
+static bool isOutlinedFunction(const Function &F) {
+  return F.getName().starts_with("OUTLINED_FUNCTION_");
+}
+
 // The linker relaxes a TP-relative access (lui %tprel_hi, add %tprel_add, a
 // load, store or addi with %tprel_lo) by deleting the lui and the add and
 // writing tp into the base field of the %tprel_lo instruction; the object
@@ -402,6 +407,14 @@ void RISCVAsmPrinter::emitInstruction(const MachineInstr *MI) {
 // relaxed together or not at all. They must all be in this function: a lui
 // and add outlined into another function (the machine outliner) without
 // their %tprel_lo, or a %tprel_lo without them, keeps the symbol unrelaxed.
+// That check sees one function only, so it cannot tell a split access when
+// the function also holds a complete one to the same symbol: an outlined
+// function, or its caller, could then have the lui and add of an access
+// whose %tprel_lo is on the other side of the call marked, and the linker
+// would delete them while that %tprel_lo still reads their result. So a
+// function the outliner made, and a function that calls or tail-calls one,
+// keep all of them. By default the outliner takes code from minsize functions
+// only; with -enable-machine-outliner it takes code from any function.
 // A function with inline asm, or with a TP-relative operand other than a
 // global, keeps all of them. Deleting the lui and the add (8 bytes) keeps
 // the fetch parity after the access; a window write between them moves to
@@ -410,6 +423,8 @@ void RISCVAsmPrinter::findRelaxableTPRel(const MachineFunction &MF) {
   RelaxableTPRel.clear();
   if (!STI->hasFeature(RISCV::FeatureRelax) || !STI->hasVendorXVortex() ||
       RISCV::getVortexMaxRegs(*STI) <= 32)
+    return;
+  if (isOutlinedFunction(MF.getFunction()))
     return;
   const RISCVRegisterInfo *TRI = STI->getRegisterInfo();
   // Per symbol: whether every access is safe, and the parts seen (bit 0 a
@@ -425,6 +440,11 @@ void RISCVAsmPrinter::findRelaxableTPRel(const MachineFunction &MF) {
         return;
       if (MI.isMetaInstruction())
         continue;
+      if (MI.isCall() && any_of(MI.operands(), [](const MachineOperand &MO) {
+            return MO.isGlobal() && isa<Function>(MO.getGlobal()) &&
+                   isOutlinedFunction(*cast<Function>(MO.getGlobal()));
+          }))
+        return;
       for (unsigned I = 0, E = MI.getNumOperands(); I != E; ++I) {
         const MachineOperand &MO = MI.getOperand(I);
         unsigned Flag = MO.getTargetFlags() & RISCVII::MO_DIRECT_FLAG_MASK;
@@ -534,7 +554,7 @@ bool RISCVAsmPrinter::PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
       Reg = TRI->getSubReg(Reg, RISCV::sub_fpr32_g8_0);
     else if (RISCV::GPRG2RegClass.contains(Reg))
       Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_even);
-    else if (RISCV::GPRG4RegClass.contains(Reg))
+    else if (RISCV::GPRG4A2RegClass.contains(Reg))
       Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_lane0);
     else if (RISCV::GPRG8A2RegClass.contains(Reg))
       Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_lane0);
