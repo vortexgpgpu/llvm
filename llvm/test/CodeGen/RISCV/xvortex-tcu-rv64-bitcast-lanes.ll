@@ -41,9 +41,17 @@ define void @tmem_ld_i32_lanes(i32 %a, ptr %p) {
   ret void
 }
 
-; A variable lane still goes through the stack.
+; A variable lane still goes through the stack, but only once: the f32 lanes
+; are stored as they are (8 sw, with no realigned frame for a v8f32 slot), and
+; the i32 lane is reloaded from the lane address.
 ; CHECK-LABEL: tmem_ld_var_lane:
+; CHECK-NOT:     s0
+; CHECK:         andi a1, a1, 7
 ; CHECK:         vx_tmem_ld.f x{{[0-9]+}}, a0, 8
+; CHECK-COUNT-8: sw x{{[0-9]+}}, {{[0-9]+}}(sp)
+; CHECK-NOT:     sw
+; CHECK:         lw a0, 0(a{{[0-9]+}})
+; CHECK-NOT:     s0
 ; CHECK:         ret
 define i32 @tmem_ld_var_lane(i32 %a, i64 %k) {
   %v = call <8 x float> @llvm.riscv.vx.tmem.ld.v8f32(i32 %a, i32 1)
