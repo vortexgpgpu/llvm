@@ -222,7 +222,11 @@ class RISCVRegHiWithSubRegs<bits<8> Enc, string n, list<Register> subregs,
   let AltNames = alt;
 }
 
-let RegAltNameIndices = [ABIRegAltName] in {
+// x32-x255 are reached only through vx_rwin/vx_rpfx and are never
+// compressible, so they cost as much as x16-x31. With a cost of 0 they would
+// look as cheap as GPRC, and the greedy allocator's search for a cheaper
+// register would take the last free one in the order: the top of the file.
+let RegAltNameIndices = [ABIRegAltName], CostPerUse = [0, 1] in {
   foreach I = 32-255 in {
     def X#I#_H : RISCVRegHi<I, "x"#I, ["x"#I]>;
     let SubRegIndices = [sub_16] in
