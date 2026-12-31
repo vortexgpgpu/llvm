@@ -25,8 +25,8 @@ define void @gemm_loop(ptr %a, ptr %b, ptr %c, i32 %n) {
 ; CHECK:         lw x52, 0(a1)
 ; CHECK-NOT:     mv
 ; CHECK:         vx_wmma x32, x42, x52, 2, 0
-; CHECK-NEXT:    vx_pred_n a5, a2
-; CHECK-NEXT:    beqz a5, .LBB0_1
+; CHECK-NEXT:    vx_pred_n [[C:a[0-9]]], {{a[0-9]}}
+; CHECK-NEXT:    beqz [[C]], .LBB0_1
 entry:
   %cv = load <8 x float>, ptr %c, align 4
   %c0 = extractelement <8 x float> %cv, i32 0

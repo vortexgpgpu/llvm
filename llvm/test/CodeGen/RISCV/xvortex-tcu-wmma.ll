@@ -13,7 +13,7 @@ declare void @llvm.riscv.vx.tcu.ld(ptr, i32, i32)
 define void @gemm_loop(ptr %a, ptr %b, ptr %c, i32 %n) {
 ; CHECK-LABEL: gemm_loop:
 ; CHECK:       # %bb.0: # %entry
-; CHECK-NEXT:    mv a4, a2
+; CHECK-NEXT:    mv a5, a2
 ; CHECK-NEXT:    vx_rwin 1, 0, 0, 0
 ; CHECK-NEXT:    lw x39, 28(a2)
 ; CHECK-NEXT:    lw x38, 24(a2)
@@ -24,7 +24,7 @@ define void @gemm_loop(ptr %a, ptr %b, ptr %c, i32 %n) {
 ; CHECK-NEXT:    lw x33, 4(a2)
 ; CHECK-NEXT:    lw x32, 0(a2)
 ; CHECK-NEXT:    vx_rpfx 0, 0, 0, 0
-; CHECK-NEXT:    csrr a2, tmask
+; CHECK-NEXT:    csrr a4, tmask
 ; CHECK-NEXT:  .LBB0_1: # %loop
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
 ; CHECK-NEXT:    vx_rwin 1, 0, 0, 0
@@ -50,21 +50,21 @@ define void @gemm_loop(ptr %a, ptr %b, ptr %c, i32 %n) {
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
 ; CHECK-NEXT:    addi a1, a1, 32
 ; CHECK-NEXT:    addi a0, a0, 32
-; CHECK-NEXT:    seqz a5, a3
+; CHECK-NEXT:    seqz a2, a3
 ; CHECK-NEXT:    vx_rpfx 1, 1, 1, 0
 ; CHECK-NEXT:    vx_wmma x32, x42, x52, 2, 0
-; CHECK-NEXT:    vx_pred_n a5, a2
-; CHECK-NEXT:    beqz a5, .LBB0_1
+; CHECK-NEXT:    vx_pred_n a2, a4
+; CHECK-NEXT:    beqz a2, .LBB0_1
 ; CHECK-NEXT:  # %bb.2: # %exit
 ; CHECK-NEXT:    vx_rwin 0, 0, 1, 0
-; CHECK-NEXT:    sw x36, 16(a4)
-; CHECK-NEXT:    sw x37, 20(a4)
-; CHECK-NEXT:    sw x38, 24(a4)
-; CHECK-NEXT:    sw x39, 28(a4)
-; CHECK-NEXT:    sw x32, 0(a4)
-; CHECK-NEXT:    sw x33, 4(a4)
-; CHECK-NEXT:    sw x34, 8(a4)
-; CHECK-NEXT:    sw x35, 12(a4)
+; CHECK-NEXT:    sw x36, 16(a5)
+; CHECK-NEXT:    sw x37, 20(a5)
+; CHECK-NEXT:    sw x38, 24(a5)
+; CHECK-NEXT:    sw x39, 28(a5)
+; CHECK-NEXT:    sw x32, 0(a5)
+; CHECK-NEXT:    sw x33, 4(a5)
+; CHECK-NEXT:    sw x34, 8(a5)
+; CHECK-NEXT:    sw x35, 12(a5)
 ; CHECK-NEXT:    vx_rwin 0, 0, 0, 0
 ; CHECK-NEXT:    ret
 entry:

@@ -1,0 +1,204 @@
+# RUN: rm -rf %t && split-file %s %t
+# DEFINE: %{llc} = not llc -mtriple=riscv32 -mattr=+m,+xvortex -o /dev/null \
+# DEFINE:   -start-before=VortexBranchDivergence-2,0 -stop-after=VortexBranchDivergence-2,0
+# RUN: %{llc} %t/store.mir 2>&1 | FileCheck %s --check-prefix=STORE
+# RUN: %{llc} %t/nobranch.mir 2>&1 | FileCheck %s --check-prefix=NOBRANCH
+# RUN: %{llc} %t/othercond.mir 2>&1 | FileCheck %s --check-prefix=OTHERCOND
+# RUN: %{llc} %t/volatile.mir 2>&1 | FileCheck %s --check-prefix=VOLATILE
+# RUN: %{llc} %t/impuse.mir 2>&1 | FileCheck %s --check-prefix=IMPUSE
+# RUN: %{llc} %t/call.mir 2>&1 | FileCheck %s --check-prefix=CALL
+# RUN: %{llc} %t/atomic.mir 2>&1 | FileCheck %s --check-prefix=ATOMIC
+# RUN: not llc -mtriple=riscv32 -mattr=+m,+xvortex -o /dev/null \
+# RUN:   -start-before=VortexBranchDivergence-2,1 \
+# RUN:   -stop-after=VortexBranchDivergence-2,1 %t/clobbered.mir 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=CLOBBERED
+
+# A vx_pred comes only from VortexBranchDivergence1, right before the exiting
+# branch on its condition. Anything else stops the compilation, and so does a
+# condition or mask in a register the vx_pred clobbers at expansion (the
+# clobbers are early, so register allocation never assigns one).
+
+# STORE: LLVM ERROR: vortex divergence: loop exit in store (store:BB0): a call, store, volatile or atomic access after a vx_pred
+# NOBRANCH: LLVM ERROR: vortex divergence: loop exit in nobranch (nobranch:BB0): vx_pred without a beq/bne exit branch
+# OTHERCOND: LLVM ERROR: vortex divergence: loop exit in othercond (othercond:BB0): the exit branch does not test the vx_pred's condition
+# VOLATILE: LLVM ERROR: vortex divergence: loop exit in volatile (volatile:BB0): a call, store, volatile or atomic access after a vx_pred
+# IMPUSE: LLVM ERROR: vortex divergence: loop exit in impuse (impuse:BB0): a vx_pred with an implicit use
+# CALL: LLVM ERROR: vortex divergence: loop exit in call (call:BB0): a call, store, volatile or atomic access after a vx_pred
+# ATOMIC: LLVM ERROR: vortex divergence: loop exit in atomic (atomic:BB0): a call, store, volatile or atomic access after a vx_pred
+# CLOBBERED: LLVM ERROR: vortex divergence: a loop exit's condition or mask in a register its vx_pred clobbers
+
+#--- store.mir
+--- |
+  define void @store() { ret void }
+...
+---
+name: store
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    VX_PRED %0, %1
+    SW %1, %2, 0 :: (store (s32))
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+
+#--- nobranch.mir
+--- |
+  define void @nobranch() { ret void }
+...
+---
+name: nobranch
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x10, $x11
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    VX_PRED %0, %1
+    PseudoRET
+...
+
+#--- othercond.mir
+--- |
+  define void @othercond() { ret void }
+...
+---
+name: othercond
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    VX_PRED %0, %1
+    BEQ %2, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+
+#--- volatile.mir
+--- |
+  define void @volatile() { ret void }
+...
+---
+name: volatile
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    VX_PRED %0, %1
+    %3:gpr = LW %2, 0 :: (volatile load (s32))
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+
+#--- impuse.mir
+--- |
+  define void @impuse() { ret void }
+...
+---
+name: impuse
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    VX_PRED %0, %1, implicit $x12
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+
+#--- call.mir
+--- |
+  declare void @f()
+  define void @call() { ret void }
+...
+---
+name: call
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    VX_PRED %0, %1
+    PseudoCALL target-flags(riscv-call) @f, csr_ilp32_lp64, implicit-def dead $x1, implicit-def $x2
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+
+#--- atomic.mir
+--- |
+  define void @atomic() { ret void }
+...
+---
+name: atomic
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x10, $x11, $x12
+    %0:gpr = COPY $x10
+    %1:gpr = COPY $x11
+    %2:gpr = COPY $x12
+    VX_PRED %0, %1
+    %3:gpr = LW %2, 0 :: (load monotonic (s32))
+    BEQ %0, $x0, %bb.2
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
+
+#--- clobbered.mir
+--- |
+  define void @clobbered() { ret void }
+...
+---
+name: clobbered
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x11, $x31
+    PseudoVX_PRED_BR 0, $x31, $x0, 0, $x31, $x11, %bb.2, implicit-def dead early-clobber $x31, implicit-def dead early-clobber $x30
+    PseudoBR %bb.1
+  bb.1:
+    PseudoRET
+  bb.2:
+    PseudoRET
+...
