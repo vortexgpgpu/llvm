@@ -103,6 +103,12 @@ static cl::opt<bool> ReorderBoundary(
     "riscv-vortex-rwin-reorder-boundary", cl::Hidden, cl::init(true),
     cl::desc("Count the instruction after a region (a branch, vx_pred, ...) "
              "when comparing a reordered region's cycles with its own order's"));
+static cl::opt<bool> ReorderTieFill(
+    "riscv-vortex-rwin-reorder-tie-fill", cl::Hidden, cl::init(true),
+    cl::desc("With -riscv-vortex-rwin-reorder-gain=2, also keep a tied "
+             "reorder that issues the region's instructions sooner in total "
+             "(it fills a latency shadow) when none of the instructions it "
+             "moves up reads a value loaded in the region"));
 static cl::opt<bool> ParityTieBreak(
     "riscv-vortex-rwin-parity-tiebreak", cl::Hidden, cl::init(true),
     cl::desc("With -riscv-vortex-rwin-parity, count a window write that does "
@@ -262,6 +268,7 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
         Ready.push_back(U);
     int8_t Cur[NumFields] = {AnyWin, AnyWin, AnyWin, AnyWin};
     SmallVector<MachineInstr *, 64> Order;
+    SmallVector<unsigned, 64> OrderU; // Order as region indices
     // Issue cycle of each scheduled instruction, and the cycle the next one
     // issues in at the earliest.
     std::vector<unsigned> Issue(NU, 0);
@@ -304,6 +311,7 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
           Cur[F] = R[U].W[F];
       SUnit &SU = DAG.SUnits[U];
       Order.push_back(SU.getInstr());
+      OrderU.push_back(U);
       for (const SDep &D : SU.Succs) {
         unsigned S = D.getSUnit()->NodeNum;
         if (S < NU && --Preds[S] == 0)
@@ -370,12 +378,42 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
       WinGiven = WinCost([&](unsigned K) { return DAG.SUnits[K].getInstr(); });
       Keep = WinNew < WinGiven || (ReorderGain == 2 && Cycle < Given);
     }
+    // The tie guess comes from loads (slot-rounded, variable on the
+    // pipeline). A tie whose moved-up instructions read no value loaded in
+    // the region rests on fixed latencies only, and if it issues the region
+    // sooner in total it fills a latency shadow the region's own order leaves
+    // empty (an independent lui between an fcvt and the fmul waiting for it):
+    // the warp then holds the issue slot for fewer cycles. Keep that one.
+    bool TieFill = false;
+    if (!Keep && ReorderTieFill && ReorderGain == 2 && Cycle == Given &&
+        WinNew == WinGiven) {
+      // Loaded[U]: U reads, directly or through the region, a value one of
+      // the region's loads produces.
+      std::vector<bool> Loaded(NU, false);
+      for (unsigned U = 0; U < NU; ++U)
+        for (const SDep &D : DAG.SUnits[U].Preds) {
+          unsigned P = D.getSUnit()->NodeNum;
+          if (P < NU && D.getKind() == SDep::Data &&
+              (Loaded[P] || DAG.SUnits[P].getInstr()->mayLoad()))
+            Loaded[U] = true;
+        }
+      uint64_t SumNew = 0, SumGiven = 0;
+      bool MovesLoaded = false;
+      for (unsigned K = 0; K < NU; ++K) {
+        unsigned U = OrderU[K];
+        SumNew += Issue[U];
+        SumGiven += GivenIssue[U];
+        MovesLoaded |= K < U && Loaded[U];
+      }
+      TieFill = Keep = !MovesLoaded && SumNew < SumGiven;
+    }
     LLVM_DEBUG({
       dbgs() << "reorder " << printMBBReference(MBB) << ": " << NU
              << " instrs, " << Cycle << " cycles against " << Given;
       if (Cycle <= Given && ReorderGain)
         dbgs() << ", window cost " << WinNew << " against " << WinGiven;
-      dbgs() << (Keep ? "" : ", order kept") << "\n";
+      dbgs() << (TieFill ? ", tie fills a shadow" : "")
+             << (Keep ? "" : ", order kept") << "\n";
     });
     if (Keep)
       for (MachineInstr *MI : Order)

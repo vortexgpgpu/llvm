@@ -1,0 +1,44 @@
+# DEFINE: %{llc} = llc -mtriple=riscv32 -mattr=+xvortex,+zfinx \
+# DEFINE:   -riscv-vortex-max-regs=64 -verify-machineinstrs \
+# DEFINE:   -start-before=riscv-vortex-reg-window
+# RUN: %{llc} %s -o - | FileCheck %s --check-prefix=FILL
+# RUN: %{llc} -riscv-vortex-rwin-reorder-tie-fill=0 %s -o - \
+# RUN:   | FileCheck %s --check-prefix=KEPT
+
+# The divergent arm of gfx_pipeline_om's fragment kernel: 1.0 / (x * s). The
+# fmul waits for the fcvt, the fdiv for the fmul and the lui. Both orders end
+# in the same cycle, a tie. But the region's own order leaves the fcvt's
+# latency empty and issues the lui after the fmul; the reorder issues the lui
+# in the fcvt's shadow. No moved-up instruction reads a loaded value, so the
+# tie rests on fixed latencies and the reorder is kept (FILL): keeping the
+# given order cost the om fragment launch 4.7 % at XLEN 64. With the rule off
+# (KEPT) the tie keeps the region's order. The tied reorder of a loaded value
+# stays out: see vortex-rwin-reorder-boundary.mir.
+
+# FILL-LABEL: shadow:
+# FILL:         fcvt.s.w a7, t4
+# FILL-NEXT:    lui t5, 260096
+# FILL-NEXT:    fmul.s a7, a7, a6
+# FILL-NEXT:    fdiv.s a7, t5, a7
+
+# KEPT-LABEL: shadow:
+# KEPT:         fcvt.s.w a7, t4
+# KEPT-NEXT:    fmul.s a7, a7, a6
+# KEPT-NEXT:    lui t5, 260096
+# KEPT-NEXT:    fdiv.s a7, t5, a7
+
+--- |
+  define void @shadow() { ret void }
+...
+---
+name: shadow
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x16, $x29
+    $x17_w = FCVT_S_W_INX $x29, 7
+    $x17_w = FMUL_S_INX $x17_w, $x16_w, 7
+    $x30 = LUI 260096
+    $x17_w = FDIV_S_INX $x30_w, $x17_w, 7
+    PseudoRET implicit $x17
+...
