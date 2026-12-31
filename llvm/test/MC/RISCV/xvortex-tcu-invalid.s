@@ -35,16 +35,17 @@ vx_wmma 0, 2, 0
 vx_wgmma 0, 1, 28
 
 # The groups keep the register banks of the fixed map: C/D and B start at
-# 0 mod 4, A at 2 mod 4; none crosses a window or holds x0.
+# 0 mod 4, A at 2 mod 4; none crosses a window or holds x0. A base only the
+# half-size groups of XLEN 64 allow reports that it needs RV64.
 # CHECK: :[[@LINE+1]]:9: error: invalid operand for instruction
 vx_wmma x34, x42, x56, 2, 0
 # CHECK: :[[@LINE+1]]:14: error: invalid operand for instruction
 vx_wmma x32, x40, x56, 2, 0
 # CHECK: :[[@LINE+1]]:19: error: invalid operand for instruction
 vx_wmma x32, x42, x58, 2, 0
-# CHECK: :[[@LINE+1]]:14: error: invalid operand for instruction
+# CHECK: :[[@LINE+1]]:1: error: instruction requires the following: RV64I Base Instruction Set{{$}}
 vx_wmma x32, x58, x56, 2, 0
-# CHECK: :[[@LINE+1]]:9: error: invalid operand for instruction
+# CHECK: :[[@LINE+1]]:1: error: instruction requires the following: RV64I Base Instruction Set{{$}}
 vx_wmma x60, x42, x56, 2, 0
 # CHECK: :[[@LINE+1]]:9: error: invalid operand for instruction
 vx_wmma x0, x42, x56, 2, 0
@@ -55,8 +56,9 @@ vx_wmma x32, x10, x56, 2, 0
 # CHECK: :[[@LINE+1]]:24: error: immediate must be an integer in the range [0, 31]
 vx_wmma x32, x42, x56, 32, 0
 
-# A vx_wgmma accumulator is an aligned group of 8 or more, never x0's.
-# CHECK: :[[@LINE+1]]:10: error: invalid operand for instruction
+# A vx_wgmma accumulator is an aligned group of 8 or more (4 or more on RV64),
+# never x0's.
+# CHECK: :[[@LINE+1]]:1: error: instruction requires the following: RV64I Base Instruction Set{{$}}
 vx_wgmma x36, 1, 12
 # CHECK: :[[@LINE+1]]:10: error: invalid operand for instruction
 vx_wgmma x0, 1, 12

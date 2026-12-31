@@ -107,10 +107,16 @@ def VX_WMMA : VXWmma<VXTcuCB8>;
 def VX_WMMA_B4 : VXWmma<VXTcuB4>;
 }
 
-// The packed forms (XLEN 64) encode alike too.
+// The packed forms (XLEN 64) encode alike too. The quad form is also the
+// assembler and disassembler form of XLEN 64: its bases (C/D and B any quad at
+// 0 mod 4 but x0's, A any quad at 2 mod 4 above x31) take in those of the
+// pair-B form and of the unpacked forms. Its decoder table is tried on RV64
+// only, so RV32 keeps the unpacked forms' bases.
 let Predicates = [HasVendorXVortexTCU, IsRV64], hasSideEffects = 0,
-    mayLoad = 1, mayStore = 0, isCodeGenOnly = 1 in {
+    mayLoad = 1, mayStore = 0 in {
+let DecoderNamespace = "RV64XVortex" in
 def VX_WMMA_P : VXWmma<VXTcuB4, VXTcuB4, VXTcuA4>;
+let isCodeGenOnly = 1 in
 def VX_WMMA_P_B2 : VXWmma<VXTcuB2, VXTcuB4, VXTcuA4>;
 }
 
@@ -238,6 +244,14 @@ def VX_WGMMA_SS4 : VXWGMMASS<GPRG4>;
 def VX_WGMMA_RS4P : VXWGMMARS<GPRG4, VXTCUAFragX56P>;
 def VX_WGMMA_RS8P : VXWGMMARS<GPRG8, VXTCUAFragX56P>;
 }
+
+// The assembler and disassembler form of XLEN 64: the accumulator is any
+// aligned quad but x0's (VXTcuB4 has those quads), which takes in the octets
+// of the unpacked form. RV64 only, as for vx_wmma.
+let Predicates = [HasVendorXVortexTCU, IsRV64], hasSideEffects = 1,
+    mayLoad = 1, mayStore = 0, DecoderNamespace = "RV64XVortex" in
+def VX_WGMMA_P : VXWGMMABase<(outs), (ins VXTcuB4:$rd, uimm5:$fmts,
+                                           uimm4:$flags)>;
 
 //===----------------------------------------------------------------------===//
 // Barriers, tensor memory and asynchronous tensor ops
