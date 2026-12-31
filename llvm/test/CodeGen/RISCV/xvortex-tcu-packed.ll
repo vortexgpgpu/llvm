@@ -21,9 +21,12 @@
 ; C/D and an 8-word B are quads at 0 mod 4, A a quad at 2 mod 4 and a 4-word B
 ; a pair; vx_wgmma's accumulator of NRC words is a group of NRC / 2 registers
 ; and its register A fragment x56..x57. The encodings are the unpacked ones.
-; The object, written directly or assembled from the .s, disassembles (OBJ,
-; which shows the fields in window 1): every group base the packed forms
-; allocate is one the assembler and the disassembler accept.
+; In the assembly a C/D and a 4-register accumulator start at 0 mod 4 (a
+; window-0 name, or x<n> with n = 0 mod 4).
+; The object, written directly or assembled from the .s, disassembles (OBJ):
+; every group base the packed forms allocate is one the assembler and the
+; disassembler accept. OBJ shows the bases in window 1, where the 8- and
+; 16-register accumulators show their alignment too.
 
 declare { i64, i64, i64, i64 } @llvm.riscv.vx.wmma8p(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i32, i32, i32)
 declare { i64, i64, i64, i64 } @llvm.riscv.vx.wmma4p(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i32, i32, i32)
@@ -38,7 +41,7 @@ declare <8 x i64> @llvm.riscv.vx.wgmma.rsp.v8i64(<8 x i64>, <2 x i64>, i32, i32,
 ; CHECK-LABEL: wmma8p_loop:
 ; CHECK:       .LBB0_1:
 ; CHECK-NOT:     mv
-; CHECK:         vx_wmma [[C:[a-z0-9]+]], x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 1, 0
+; CHECK:         vx_wmma [[C:(tp|s0|a2|a6|s4|s8|t3|x[0-9]*([02468][048]|[13579][26]))]], x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 1, 0
 ; CHECK-NOT:     mv
 ; CHECK:         beqz
 ; CHECK-NEXT:    # %bb.
@@ -99,7 +102,7 @@ exit:
 
 ; A 4-word B is a pair at 0 mod 4, like every B (out of the banks of A).
 ; CHECK-LABEL: wmma4p:
-; CHECK:         vx_wmma {{[a-z0-9]+}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
+; CHECK:         vx_wmma {{(tp|s0|a2|a6|s4|s8|t3|x[0-9]*([02468][048]|[13579][26]))}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
 ; OBJ-LABEL: <wmma4p>:
 ; OBJ:           vx_wmma x{{(32|36|40|44|48|52|56|60)}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
 define { i64, i64, i64, i64 } @wmma4p(i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %b0, i64 %b1) {
@@ -109,7 +112,7 @@ define { i64, i64, i64, i64 } @wmma4p(i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %a
 
 ; B arriving in a0/a1 (x10, 2 mod 4) moves to a pair at 0 mod 4.
 ; CHECK-LABEL: wmma4p_b_a0:
-; CHECK:         vx_wmma {{[a-z0-9]+}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
+; CHECK:         vx_wmma {{(tp|s0|a2|a6|s4|s8|t3|x[0-9]*([02468][048]|[13579][26]))}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
 ; OBJ-LABEL: <wmma4p_b_a0>:
 ; OBJ:           vx_wmma x{{(32|36|40|44|48|52|56|60)}}, x{{(34|38|42|46|50|54|58)}}, x{{(32|36|40|44|48|52|56|60)}}, 3, 1
 define { i64, i64, i64, i64 } @wmma4p_b_a0(i64 %b0, i64 %b1, i64 %c0, i64 %c1, i64 %c2, i64 %c3, i64 %a0, i64 %a1, i64 %a2, i64 %a3) {
@@ -119,7 +122,7 @@ define { i64, i64, i64, i64 } @wmma4p_b_a0(i64 %b0, i64 %b1, i64 %c0, i64 %c1, i
 
 ; Flags: bit 3 A in shared memory, bits 2:1 the accumulator's words (8, 16, 32).
 ; CHECK-LABEL: ss8p:
-; CHECK:         vx_wgmma {{[a-z0-9]+}}, 1, 8
+; CHECK:         vx_wgmma {{(tp|s0|a2|a6|s4|s8|t3|x[0-9]*([02468][048]|[13579][26]))}}, 1, 8
 ; OBJ-LABEL: <ss8p>:
 ; OBJ:           vx_wgmma x{{(32|36|40|44|48|52|56|60)}}, 1, 8
 define <4 x i64> @ss8p(<4 x i64> %c, i32 %a, i32 %b) {
@@ -149,7 +152,7 @@ define <16 x i64> @ss32p(<16 x i64> %c, i32 %a, i32 %b) {
 ; CHECK-LABEL: rs8p:
 ; CHECK-DAG:     mv x56, a{{[0-9]}}
 ; CHECK-DAG:     mv x57, a{{[0-9]}}
-; CHECK:         vx_wgmma {{[a-z0-9]+}}, 1, 0
+; CHECK:         vx_wgmma {{(tp|s0|a2|a6|s4|s8|t3|x[0-9]*([02468][048]|[13579][26]))}}, 1, 0
 ; OBJ-LABEL: <rs8p>:
 ; OBJ:           vx_wgmma x{{(32|36|40|44|48|52|56|60)}}, 1, 0
 define <4 x i64> @rs8p(<4 x i64> %c, <2 x i64> %a, i32 %b) {
