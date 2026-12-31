@@ -3,9 +3,10 @@
 ; under Zfinx/Zdinx). With a GPR PHI the Zfinx/Zdinx cases and RV32 with D
 ; (f64 in a 32-bit GPR) crashed in copyPhysReg, and with F/D the value made a
 ; round trip through an integer register (no fmv.x.w or fmv.x.d with F/D).
-; The last vx_join and the conversion may come in either order.
+; The last vx_join and the conversion may come in either order. On RV64 with
+; Zdinx and Zicond both selects are integer selects (ZINX64): no branch.
 ; RUN: llc -mtriple=riscv64 -mattr=+m,+zdinx,+zicond,+xvortex -target-abi=lp64 \
-; RUN:   -verify-machineinstrs < %s | FileCheck %s --check-prefixes=ALL,S32,S64
+; RUN:   -verify-machineinstrs < %s | FileCheck %s --check-prefix=ZINX64
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zdinx,+zicond,+xvortex -target-abi=ilp32 \
 ; RUN:   -verify-machineinstrs < %s | FileCheck %s --check-prefixes=ALL,S64
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -target-abi=ilp32 \
@@ -28,6 +29,10 @@ define i32 @select_f32(float %x, i1 %c) {
 ; S32-DAG: vx_join
 ; S32-DAG: vx_join
 ; ALL-DAG: fcvt.w.s
+; ZINX64-LABEL: select_f32:
+; ZINX64-NOT: vx_split
+; ZINX64: czero.nez
+; ZINX64-NEXT: fcvt.w.s
 ; FD-LABEL: select_f32:
 ; FD-NOT: fmv.x.w
 ; FD: fcvt.w.s
@@ -45,6 +50,10 @@ define i32 @select_f64(double %x, i1 %c) {
 ; S64-DAG: vx_join
 ; S64-DAG: vx_join
 ; S64-DAG: fcvt.w.d
+; ZINX64-LABEL: select_f64:
+; ZINX64-NOT: vx_split
+; ZINX64: czero.nez
+; ZINX64-NEXT: fcvt.w.d
 ; FD-LABEL: select_f64:
 ; FD-NOT: fmv.x.d
 ; FD: ret

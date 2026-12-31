@@ -9511,14 +9511,37 @@ SDValue RISCVTargetLowering::lowerSELECT(SDValue Op, SelectionDAG &DAG) const {
     return DAG.getNode(ISD::VSELECT, DL, VT, CondSplat, TrueV, FalseV);
   }
 
-  // Zfinx keeps f32 in GPRs, so an f32 select is an integer select; branchless
-  // matters on Vortex, where a divergent branch costs a split/join.
-  if (Subtarget.hasStdExtZicond() && Subtarget.hasStdExtZfinx() &&
-      VT == MVT::f32 && XLenVT == MVT::i32) {
-    SDValue Sel = DAG.getNode(ISD::SELECT, DL, MVT::i32, CondV,
-                              DAG.getBitcast(MVT::i32, TrueV),
-                              DAG.getBitcast(MVT::i32, FalseV));
-    return DAG.getBitcast(VT, Sel);
+  // Zfinx keeps f32 in GPRs (Zdinx f64 too on RV64), so such an FP select is
+  // an integer select on the same register: branchless matters on Vortex,
+  // where a divergent branch costs a split/join. A select that is a min or
+  // max of its compare's operands became FMINNUM/FMAXNUM in the DAG combine
+  // and does not reach here.
+  if (Subtarget.hasStdExtZicond() || Subtarget.hasVendorXVentanaCondOps()) {
+    if (Subtarget.hasStdExtZfinx() && VT == MVT::f32 && XLenVT == MVT::i32) {
+      SDValue Sel = DAG.getNode(ISD::SELECT, DL, MVT::i32, CondV,
+                                DAG.getBitcast(MVT::i32, TrueV),
+                                DAG.getBitcast(MVT::i32, FalseV));
+      return DAG.getBitcast(VT, Sel);
+    }
+    if (Subtarget.hasStdExtZfinx() && VT == MVT::f32 && XLenVT == MVT::i64) {
+      // The upper 32 bits do not matter; a constant keeps its bits, so that
+      // the integer select still folds a zero into one czero.
+      auto ToXLen = [&](SDValue V) {
+        if (auto *C = dyn_cast<ConstantFPSDNode>(V))
+          return DAG.getConstant(
+              C->getValueAPF().bitcastToAPInt().zext(64), DL, MVT::i64);
+        return DAG.getNode(RISCVISD::FMV_X_ANYEXTW_RV64, DL, MVT::i64, V);
+      };
+      SDValue Sel = DAG.getNode(ISD::SELECT, DL, MVT::i64, CondV,
+                                ToXLen(TrueV), ToXLen(FalseV));
+      return DAG.getNode(RISCVISD::FMV_W_X_RV64, DL, VT, Sel);
+    }
+    if (Subtarget.hasStdExtZdinx() && VT == MVT::f64 && XLenVT == MVT::i64) {
+      SDValue Sel = DAG.getNode(ISD::SELECT, DL, MVT::i64, CondV,
+                                DAG.getBitcast(MVT::i64, TrueV),
+                                DAG.getBitcast(MVT::i64, FalseV));
+      return DAG.getBitcast(VT, Sel);
+    }
   }
 
   // When Zicond or XVentanaCondOps is present, emit CZERO_EQZ and CZERO_NEZ
