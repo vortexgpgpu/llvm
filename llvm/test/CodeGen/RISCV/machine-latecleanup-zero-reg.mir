@@ -1,0 +1,100 @@
+# RUN: llc -mtriple=riscv64 -mattr=+zfinx -run-pass=machine-latecleanup \
+# RUN:   -o - %s | FileCheck %s
+
+# An instruction that reads the zero register reads a constant, like an
+# immediate: a copy of zero or an immediate load that repeats one its
+# predecessors left in the same register is removed, as for a lui. Here the
+# zeroed accumulators of a loop are set before the loop's trip test (for the
+# path that skips the loop) and again in its preheader; the second set goes.
+# A redefinition in between (clobber) keeps it.
+#
+# Only a register the target defines as constant counts. gp is reserved and
+# this function never writes it, but a callee may: the copy of gp after the
+# call must stay (reserved). The frame pointer is s0, which the call
+# preserves, so the call does not end the scan on its own.
+
+--- |
+  define void @guarded() { ret void }
+  define void @clobber() { ret void }
+  declare void @f()
+  define void @reserved() "frame-pointer"="all" { ret void }
+...
+
+---
+name: guarded
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: guarded
+  ; CHECK:       bb.0:
+  ; CHECK:         $x12_w = COPY $x0_w
+  ; CHECK-NEXT:    $x13 = ADDI $x0, 0
+  ; CHECK-NEXT:    $x14 = ADDI $x0, 5
+  ; CHECK-NEXT:    BEQ $x10, $x0, %bb.2
+  ; CHECK:       bb.1:
+  ; CHECK-NOT:     COPY $x0_w
+  ; CHECK-NOT:     ADDI $x0
+  ; CHECK:         $x12 = ADD $x12, $x11
+  ; CHECK:       bb.2:
+  bb.0:
+    liveins: $x10, $x11
+    $x12_w = COPY $x0_w
+    $x13 = ADDI $x0, 0
+    $x14 = ADDI $x0, 5
+    BEQ $x10, $x0, %bb.2
+
+  bb.1:
+    liveins: $x10, $x11
+    $x12_w = COPY $x0_w
+    $x13 = ADDI $x0, 0
+    $x14 = ADDI $x0, 5
+    $x12 = ADD $x12, $x11
+    $x13 = ADD $x13, $x11
+    $x14 = ADD $x14, $x11
+
+  bb.2:
+    liveins: $x12, $x13, $x14
+    PseudoRET implicit $x12, implicit $x13, implicit $x14
+...
+---
+name: clobber
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: clobber
+  ; CHECK:       bb.1:
+  ; CHECK:         $x12_w = COPY $x0_w
+  ; CHECK-NEXT:    $x13 = ADDI $x0, 5
+  bb.0:
+    liveins: $x10, $x11
+    $x12_w = COPY $x0_w
+    $x13 = ADDI $x0, 5
+    $x12 = ADD $x12, $x11
+    $x13 = ADD $x13, $x11
+    BEQ $x10, $x0, %bb.2
+
+  bb.1:
+    liveins: $x10, $x11
+    $x12_w = COPY $x0_w
+    $x13 = ADDI $x0, 5
+    $x12 = ADD $x12, $x11
+    $x13 = ADD $x13, $x11
+
+  bb.2:
+    liveins: $x12, $x13
+    PseudoRET implicit $x12, implicit $x13
+...
+---
+name: reserved
+tracksRegLiveness: true
+body: |
+  ; CHECK-LABEL: name: reserved
+  ; CHECK:         $x9 = COPY $x3
+  ; CHECK-NEXT:    PseudoCALL
+  ; CHECK-NEXT:    $x9 = COPY $x3
+  ; CHECK-NEXT:    $x10 = ADD $x9, $x9
+  bb.0:
+    $x9 = COPY $x3
+    PseudoCALL target-flags(riscv-call) @f, csr_ilp32_lp64, implicit-def $x1
+    $x9 = COPY $x3
+    $x10 = ADD $x9, $x9
+    PseudoRET implicit $x10
+...
