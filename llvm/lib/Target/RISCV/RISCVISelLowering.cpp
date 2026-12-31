@@ -19,6 +19,7 @@
 #include "RISCVRegisterInfo.h"
 #include "RISCVSelectionDAGInfo.h"
 #include "RISCVSubtarget.h"
+#include "llvm/ADT/IntEqClasses.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Analysis/MemoryLocation.h"
@@ -19005,13 +19006,15 @@ static SDValue combineScalarCTPOPToVCPOP(SDNode *N, SelectionDAG &DAG,
   return DAG.getZExtOrTrunc(Pop, DL, VT);
 }
 
-// The lanes of a Vortex tensor-core register group (an f32 vector).
+// The lanes of a Vortex tensor-core register group: an f32 vector, or on
+// XLEN 64 an i64 vector, whose lanes pack two 32-bit words each.
 static void appendVortexGroupLanes(SDValue Group, const SDLoc &DL,
                                    SelectionDAG &DAG,
                                    SmallVectorImpl<SDValue> &Ops) {
   EVT VT = Group.getValueType();
   for (unsigned I = 0, E = VT.getVectorNumElements(); I < E; ++I)
-    Ops.push_back(DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL, MVT::f32, Group,
+    Ops.push_back(DAG.getNode(ISD::EXTRACT_VECTOR_ELT, DL,
+                              VT.getVectorElementType(), Group,
                               DAG.getVectorIdxConstant(I, DL)));
 }
 
@@ -19040,10 +19043,20 @@ static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
   EVT GroupVT = MVT::Other; // the vector type of the result, if a group
   switch (IntNo) {
   case Intrinsic::riscv_vx_wgmma_ss:
-  case Intrinsic::riscv_vx_wgmma_rs: {
-    bool RS = IntNo == Intrinsic::riscv_vx_wgmma_rs;
+  case Intrinsic::riscv_vx_wgmma_rs:
+  case Intrinsic::riscv_vx_wgmma_rsp: {
+    bool RS = IntNo != Intrinsic::riscv_vx_wgmma_ss;
     Opc = RS ? RISCVISD::VX_WGMMA_RS : RISCVISD::VX_WGMMA_SS;
     GroupVT = N->getValueType(0);
+    // The packed forms (i64 lanes, two words each) exist on XLEN 64 only.
+    bool Packed = GroupVT.getVectorElementType() == MVT::i64;
+    if (Packed != (IntNo == Intrinsic::riscv_vx_wgmma_rsp) && RS)
+      report_fatal_error("vx_wgmma: the register A fragment and the "
+                         "accumulator must both be packed or both not",
+                         /*gen_crash_diag=*/false);
+    if (Packed && XLenVT != MVT::i64)
+      report_fatal_error("vx_wgmma on packed (i64) groups needs RV64",
+                         /*gen_crash_diag=*/false);
     appendVortexGroupLanes(N->getOperand(2), DL, DAG, Ops); // C
     if (RS)
       appendVortexGroupLanes(N->getOperand(3), DL, DAG, Ops); // A fragment
@@ -19081,7 +19094,8 @@ static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
     StringRef Name = IntNo == Intrinsic::riscv_vx_tmem_ld   ? "vx_tmem_ld"
                      : IntNo == Intrinsic::riscv_vx_tmem_st ? "vx_tmem_st"
                                                             : "vx_wgmma";
-    if (IntNo == Intrinsic::riscv_vx_wgmma_rs)
+    if (IntNo == Intrinsic::riscv_vx_wgmma_rs ||
+        IntNo == Intrinsic::riscv_vx_wgmma_rsp)
       report_fatal_error("vx_wgmma with its A fragment in registers needs at "
                          "least 64 registers per thread "
                          "(-riscv-vortex-max-regs=" +
@@ -19098,7 +19112,7 @@ static SDValue performVortexTCUCombine(SDNode *N, unsigned IntNo,
   if (!GroupVT.isVector())
     return DCI.CombineTo(N, DAG.getNode(Opc, DL, MVT::Other, Ops));
   unsigned NumLanes = GroupVT.getVectorNumElements();
-  SmallVector<EVT, 33> VTs(NumLanes, MVT::f32);
+  SmallVector<EVT, 33> VTs(NumLanes, GroupVT.getVectorElementType());
   VTs.push_back(MVT::Other);
   SDValue Node = DAG.getNode(Opc, DL, DAG.getVTList(VTs), Ops);
   SmallVector<SDValue, 32> Lanes;
@@ -20057,9 +20071,34 @@ SDValue RISCVTargetLowering::PerformDAGCombine(SDNode *N,
       return SDValue();
     case Intrinsic::riscv_vx_wgmma_ss:
     case Intrinsic::riscv_vx_wgmma_rs:
+    case Intrinsic::riscv_vx_wgmma_rsp:
     case Intrinsic::riscv_vx_tmem_ld:
     case Intrinsic::riscv_vx_tmem_st:
       return performVortexTCUCombine(N, IntNo, DCI);
+    case Intrinsic::riscv_vx_wmma8p:
+    case Intrinsic::riscv_vx_wmma4p:
+      // The packed fragments (i64 lanes) exist on XLEN 64 only. Checked
+      // before type legalization, which cannot expand the intrinsic.
+      if (!Subtarget.is64Bit())
+        report_fatal_error("vx_wmma on packed (i64) fragments needs RV64",
+                           /*gen_crash_diag=*/false);
+      return SDValue();
+    case Intrinsic::riscv_vx_ldm:
+    case Intrinsic::riscv_vx_stm: {
+      // The fragment and address lanes are XLEN bits: i32 on RV32, i64 (two
+      // packed fragment words a lane) on RV64. Others would reach type
+      // legalization, which cannot split or promote the intrinsic.
+      bool IsLdm = IntNo == Intrinsic::riscv_vx_ldm;
+      EVT FragVT = IsLdm ? N->getValueType(0) : N->getOperand(2).getValueType();
+      EVT AddrVT = N->getOperand(IsLdm ? 2 : 3).getValueType();
+      if (FragVT.getVectorElementType() != XLenVT ||
+          AddrVT.getVectorElementType() != XLenVT)
+        report_fatal_error(Twine(IsLdm ? "vx_ldm" : "vx_stm") +
+                               " needs fragment and address lanes of XLEN "
+                               "bits (i32 on RV32, i64 on RV64)",
+                           /*gen_crash_diag=*/false);
+      return SDValue();
+    }
     case Intrinsic::riscv_vx_tmem_alloc:
     case Intrinsic::riscv_vx_tmem_dealloc:
     case Intrinsic::riscv_vx_tc_mma:
@@ -24519,71 +24558,188 @@ void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
           if (MO.isReg() && MO.getReg().isVirtual())
             KeepLo(MI, MO.getReg());
       }
-    // An 8-register group takes the 8-aligned class of its value type. A
-    // group copied to or from an operand that wants another even base (the
-    // A operand of a register-named vx_wmma, at 2 mod 4) could never share
-    // its registers: widen such a group to any even base of a window
-    // (GPRG8A2) where every instruction that names it allows that (a vx_ldm
-    // or vx_stm fragment, a copy), so the coalescer can join it with the
-    // operand. The other groups keep the 8-aligned class: under pressure an
-    // octet at 2 mod 4 would block two aligned ones.
-    const TargetRegisterClass *G8 = &RISCV::GPRG8RegClass;
-    const TargetRegisterClass *G8A2 = &RISCV::GPRG8A2RegClass;
+    // A register group takes the aligned class of its value type (an octet
+    // GPRG8, a quad GPRG4). A group copied to or from an operand that wants
+    // another even base (the A operand of a register-named vx_wmma, at 2 mod
+    // 4) could never share its registers: widen such a group to any even base
+    // of a window (the even class, GPRG8A2 or GPRG4A2) where every
+    // instruction that names it allows that (a vx_ldm or vx_stm fragment, a
+    // copy), so the coalescer can join it with the operand. The other groups
+    // keep the aligned class: under pressure a group at 2 mod 4 would block
+    // two aligned ones. This is done for the octets (the A of RV32) and, on
+    // RV64, for the quads (the packed A).
     const TargetInstrInfo *TII = Subtarget.getInstrInfo();
-    // Whether Reg is a group whose registers cannot be 8-aligned.
-    auto IsOddGroup = [&](Register Reg) {
-      if (!Reg.isVirtual())
+    auto WidenOddGroups = [&](const TargetRegisterClass *AlignedRC,
+                              const TargetRegisterClass *EvenRC) {
+      // Whether Reg is a group whose registers cannot be aligned.
+      auto IsOddGroup = [&](Register Reg) {
+        if (!Reg.isVirtual())
+          return false;
+        const TargetRegisterClass *RC = MRI.getRegClass(Reg);
+        return EvenRC->hasSubClassEq(RC) &&
+               !TRI.getCommonSubClass(RC, AlignedRC);
+      };
+      // Whether the value of Reg reaches such a group, or comes from one,
+      // through a copy of it or of its lanes and a REG_SEQUENCE.
+      auto MeetsOddGroup = [&](Register Reg) {
+        for (MachineInstr &UseMI : MRI.use_nodbg_instructions(Reg)) {
+          if (!UseMI.isCopy())
+            continue;
+          Register Dst = UseMI.getOperand(0).getReg();
+          if (IsOddGroup(Dst))
+            return true;
+          if (Dst.isVirtual())
+            for (MachineInstr &SeqMI : MRI.use_nodbg_instructions(Dst))
+              if (SeqMI.isRegSequence() &&
+                  IsOddGroup(SeqMI.getOperand(0).getReg()))
+                return true;
+        }
+        for (MachineInstr &DefMI : MRI.def_instructions(Reg)) {
+          if (DefMI.isCopy() && IsOddGroup(DefMI.getOperand(1).getReg()))
+            return true;
+          if (DefMI.isRegSequence())
+            for (unsigned Op = 1, E = DefMI.getNumOperands(); Op < E; Op += 2) {
+              Register Src = DefMI.getOperand(Op).getReg();
+              if (!Src.isVirtual())
+                continue;
+              MachineInstr *SrcMI = MRI.getUniqueVRegDef(Src);
+              if (SrcMI && SrcMI->isCopy() &&
+                  IsOddGroup(SrcMI->getOperand(1).getReg()))
+                return true;
+            }
+        }
         return false;
-      const TargetRegisterClass *RC = MRI.getRegClass(Reg);
-      return G8A2->hasSubClassEq(RC) && !TRI.getCommonSubClass(RC, G8);
-    };
-    // Whether the value of Reg reaches such a group, or comes from one,
-    // through a copy of it or of its lanes and a REG_SEQUENCE.
-    auto MeetsOddGroup = [&](Register Reg) {
-      for (MachineInstr &UseMI : MRI.use_nodbg_instructions(Reg)) {
-        if (!UseMI.isCopy())
-          continue;
-        Register Dst = UseMI.getOperand(0).getReg();
-        if (IsOddGroup(Dst))
-          return true;
-        if (Dst.isVirtual())
-          for (MachineInstr &SeqMI : MRI.use_nodbg_instructions(Dst))
-            if (SeqMI.isRegSequence() &&
-                IsOddGroup(SeqMI.getOperand(0).getReg()))
-              return true;
-      }
-      for (MachineInstr &DefMI : MRI.def_instructions(Reg)) {
-        if (DefMI.isCopy() && IsOddGroup(DefMI.getOperand(1).getReg()))
-          return true;
-        if (DefMI.isRegSequence())
-          for (unsigned Op = 1, E = DefMI.getNumOperands(); Op < E; Op += 2) {
-            Register Src = DefMI.getOperand(Op).getReg();
-            if (!Src.isVirtual())
+      };
+      // A group a PHI carries is widened with the PHI's inputs that the
+      // coalescer can join with it after PHI elimination: one left in the
+      // aligned class would pull the others back to it (a fragment loaded in a
+      // loop and carried to the next iteration then pays a move per register
+      // and iteration). Such groups form a web; when one of them meets an odd
+      // group, every group of the web takes the class that every instruction
+      // naming any of them allows. An input that is live at the same time as
+      // the PHI (double buffering: the next fragment is loaded while the PHI's
+      // is still to be read) cannot be joined; widening it too would only make
+      // the allocator chase the odd operand with both and spill, so the web
+      // stops there. An input is joined only in two cases where it is not live
+      // at the same time as the PHI:
+      //  - the input comes from a block the PHI's block does not reach, and
+      //    only PHIs of that block read it, on edges from such blocks (it dies
+      //    on entry), or
+      //  - it is defined in the block it comes from, that block cannot reach
+      //    itself without passing the PHI's block, and every reader of the PHI
+      //    is an instruction of that block before that definition.
+      // The test is per PHI and input. Joining is transitive, so two inputs of
+      // one web are not checked against each other; the web only picks
+      // register classes, and the coalescer still decides what it joins.
+      IntEqClasses Webs(MRI.getNumVirtRegs());
+      auto IsWebReg = [&](Register Reg) {
+        return Reg.isVirtual() && MRI.getRegClass(Reg) == AlignedRC;
+      };
+      // The blocks reachable from a PHI's block, by block number.
+      DenseMap<const MachineBasicBlock *, BitVector> Reach;
+      auto ReachableFrom =
+          [&](const MachineBasicBlock *H) -> const BitVector & {
+        auto [It, New] = Reach.try_emplace(H, MF.getNumBlockIDs());
+        if (New) {
+          SmallVector<const MachineBasicBlock *, 16> Work(H->successors());
+          while (!Work.empty()) {
+            const MachineBasicBlock *B = Work.pop_back_val();
+            if (It->second.test(B->getNumber()))
               continue;
-            MachineInstr *SrcMI = MRI.getUniqueVRegDef(Src);
-            if (SrcMI && SrcMI->isCopy() &&
-                IsOddGroup(SrcMI->getOperand(1).getReg()))
-              return true;
+            It->second.set(B->getNumber());
+            append_range(Work, B->successors());
           }
+        }
+        return It->second;
+      };
+      auto JoinsPHI = [&](const MachineInstr &PHI, Register In,
+                          const MachineBasicBlock *Pred) {
+        const MachineBasicBlock *H = PHI.getParent();
+        const BitVector &Reached = ReachableFrom(H);
+        if (!Reached.test(Pred->getNumber()))
+          return all_of(
+              MRI.use_nodbg_operands(In), [&](const MachineOperand &MO) {
+                const MachineInstr &UseMI = *MO.getParent();
+                return UseMI.isPHI() && UseMI.getParent() == H &&
+                       !Reached.test(
+                           UseMI.getOperand(UseMI.getOperandNo(&MO) + 1)
+                               .getMBB()
+                               ->getNumber());
+              });
+        const MachineInstr *Def = MRI.getUniqueVRegDef(In);
+        if (!Def || Def->getParent() != Pred || Def->isPHI())
+          return false;
+        // Pred must not reach itself again without passing the PHI's block (an
+        // inner loop that exits straight to an outer header): on that cycle the
+        // PHI's value is read again after In is defined.
+        SmallPtrSet<const MachineBasicBlock *, 16> Seen;
+        SmallVector<const MachineBasicBlock *, 16> Work(Pred->successors());
+        while (!Work.empty()) {
+          const MachineBasicBlock *B = Work.pop_back_val();
+          if (B == H || !Seen.insert(B).second)
+            continue;
+          if (B == Pred)
+            return false;
+          append_range(Work, B->successors());
+        }
+        for (const MachineInstr &UseMI :
+             MRI.use_nodbg_instructions(PHI.getOperand(0).getReg())) {
+          if (UseMI.isPHI() || UseMI.getParent() != Pred)
+            return false;
+          auto It = std::find_if(Pred->begin(), Pred->end(),
+                                 [&](const MachineInstr &MI) {
+                                   return &MI == &UseMI || &MI == Def;
+                                 });
+          if (&*It != &UseMI)
+            return false;
+        }
+        return true;
+      };
+      for (MachineBasicBlock &MBB : MF)
+        for (MachineInstr &MI : MBB.phis()) {
+          Register Dst = MI.getOperand(0).getReg();
+          if (!IsWebReg(Dst))
+            continue;
+          for (unsigned Op = 1, E = MI.getNumOperands(); Op < E; Op += 2) {
+            const MachineOperand &In = MI.getOperand(Op);
+            if (!In.getSubReg() && IsWebReg(In.getReg()) &&
+                JoinsPHI(MI, In.getReg(), MI.getOperand(Op + 1).getMBB()))
+              Webs.join(Dst.virtRegIndex(), In.getReg().virtRegIndex());
+          }
+        }
+      Webs.compress();
+      SmallVector<SmallVector<Register, 1>> WebRegs(Webs.getNumClasses());
+      for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
+        Register Reg = Register::index2VirtReg(I);
+        if (!MRI.reg_nodbg_empty(Reg) && MRI.getRegClass(Reg) == AlignedRC)
+          WebRegs[Webs[I]].push_back(Reg);
       }
-      return false;
+      // The class every operand of the web's groups allows, starting at
+      // EvenRC; null if one of them allows none of it.
+      auto WebClass = [&](ArrayRef<Register> Web) {
+        const TargetRegisterClass *RC = EvenRC;
+        for (Register Reg : Web)
+          for (MachineOperand &MO : MRI.reg_nodbg_operands(Reg)) {
+            MachineInstr *MI = MO.getParent();
+            RC = MI->getRegClassConstraintEffect(MI->getOperandNo(&MO), RC, TII,
+                                                 &TRI);
+            if (!RC)
+              return RC;
+          }
+        return RC;
+      };
+      for (ArrayRef<Register> Web : WebRegs) {
+        if (none_of(Web, MeetsOddGroup))
+          continue;
+        const TargetRegisterClass *RC = WebClass(Web);
+        if (RC && RC != AlignedRC)
+          for (Register Reg : Web)
+            MRI.setRegClass(Reg, RC);
+      }
     };
-    for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
-      Register Reg = Register::index2VirtReg(I);
-      if (MRI.reg_nodbg_empty(Reg) || MRI.getRegClass(Reg) != G8 ||
-          !MeetsOddGroup(Reg))
-        continue;
-      const TargetRegisterClass *RC = G8A2;
-      for (MachineOperand &MO : MRI.reg_nodbg_operands(Reg)) {
-        MachineInstr *MI = MO.getParent();
-        RC = MI->getRegClassConstraintEffect(MI->getOperandNo(&MO), RC, TII,
-                                             &TRI);
-        if (!RC)
-          break;
-      }
-      if (RC && RC != G8)
-        MRI.setRegClass(Reg, RC);
-    }
+    WidenOddGroups(&RISCV::GPRG8RegClass, &RISCV::GPRG8A2RegClass);
+    if (Subtarget.is64Bit())
+      WidenOddGroups(&RISCV::GPRG4RegClass, &RISCV::GPRG4A2RegClass);
   }
 
   ArrayRef<MCPhysReg> GatherRegs =

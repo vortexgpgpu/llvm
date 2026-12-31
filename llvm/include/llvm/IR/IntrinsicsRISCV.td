@@ -199,6 +199,21 @@ let TargetPrefix = "riscv" in {
   def int_riscv_vx_wmma8 : VortexWmmaIntrinsic<8>;
   def int_riscv_vx_wmma4 : VortexWmmaIntrinsic<4>;
 
+  // wmma8p / wmma4p: the XLEN-64 forms, whose fragments pack two 32-bit words
+  // per register. Results: D's 4 registers. Operands: C's 4, A's 4 and B's 4
+  // or 2 registers (i64), then fmt_d, fmt_s and the flags, immediates.
+  class VortexWmmaPackedIntrinsic<int NB>
+      : Intrinsic<!listsplat(llvm_i64_ty, 4),
+                  !listconcat(!listsplat(llvm_i64_ty, !add(8, NB)),
+                              !listsplat(llvm_i32_ty, 3)),
+                  [IntrReadMem, IntrInaccessibleMemOnly, IntrWillReturn,
+                   IntrConvergent, IntrNoCallback, IntrNoFree,
+                   ImmArg<ArgIndex<!add(8, NB)>>,
+                   ImmArg<ArgIndex<!add(9, NB)>>,
+                   ImmArg<ArgIndex<!add(10, NB)>>]>;
+  def int_riscv_vx_wmma8p : VortexWmmaPackedIntrinsic<4>;
+  def int_riscv_vx_wmma4p : VortexWmmaPackedIntrinsic<2>;
+
   // tcu.ld(addr, slot, fmt): the sparse (slot 0, 1) or MX (16, 17) metadata
   // for input format fmt from addr, into the TCU's metadata store.
   def int_riscv_vx_tcu_ld
@@ -225,6 +240,15 @@ let TargetPrefix = "riscv" in {
   def int_riscv_vx_wgmma_rs
       : Intrinsic<[llvm_anyvector_ty],
                   [LLVMMatchType<0>, llvm_v4f32_ty, llvm_i32_ty, llvm_i32_ty,
+                   llvm_i32_ty, llvm_i32_ty],
+                  [IntrReadMem, IntrHasSideEffects, ImmArg<ArgIndex<3>>,
+                   ImmArg<ArgIndex<4>>, ImmArg<ArgIndex<5>>]>;
+  // XLEN 64 packs two words per register: an accumulator of NRC words is an
+  // i64 vector of NRC / 2 lanes (wgmma.ss on it), and the register A fragment
+  // two i64 lanes (wgmma.rsp).
+  def int_riscv_vx_wgmma_rsp
+      : Intrinsic<[llvm_anyvector_ty],
+                  [LLVMMatchType<0>, llvm_v2i64_ty, llvm_i32_ty, llvm_i32_ty,
                    llvm_i32_ty, llvm_i32_ty],
                   [IntrReadMem, IntrHasSideEffects, ImmArg<ArgIndex<3>>,
                    ImmArg<ArgIndex<4>>, ImmArg<ArgIndex<5>>]>;

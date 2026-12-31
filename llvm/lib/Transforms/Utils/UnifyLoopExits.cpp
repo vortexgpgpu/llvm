@@ -18,7 +18,6 @@
 
 #include "llvm/Transforms/Utils/UnifyLoopExits.h"
 #include "llvm/ADT/MapVector.h"
-#include "llvm/Analysis/DomTreeUpdater.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Dominators.h"
@@ -111,6 +110,35 @@ static void restoreSSA(const DominatorTree &DT, const Loop *L,
     }
   }
 
+  if (ExternalUsers.empty())
+    return;
+
+  // The loop blocks that dominate each incoming (exiting) block: its chain of
+  // dominator tree ancestors up to the loop header, which holds every loop
+  // block dominating it. Looking a def's block up in this set answers the
+  // dominance query below. The tree is not updated for the hubs while the
+  // loops are processed (see runImpl); only this chain inside the loop is
+  // relied on, which those hubs do not change.
+  SmallVector<SmallPtrSet<const BasicBlock *, 8>, 8> InDominators(
+      Incoming.size());
+  for (auto [In, Dominators] : zip_equal(Incoming, InDominators))
+    for (auto *N = DT.getNode(In); N && L->contains(N->getBlock());
+         N = N->getIDom())
+      Dominators.insert(N->getBlock());
+
+  // Same result as `Def->getParent() == In || DT.dominates(Def, In)`. The
+  // invoke case asks the tree directly, so it would see the stale tree; it
+  // is not reached, because both pass entry points accept only functions
+  // whose terminators are branches, returns and unreachable.
+  auto DefDominates = [&](const Instruction *Def, unsigned InIdx) {
+    const BasicBlock *In = Incoming[InIdx];
+    if (isa<InvokeInst>(Def))
+      return Def->getParent() == In || DT.dominates(Def, In);
+    // An unreachable block is dominated by every def.
+    return !DT.isReachableFromEntry(In) ||
+           InDominators[InIdx].contains(Def->getParent());
+  };
+
   for (const auto &II : ExternalUsers) {
     // For each Def used outside the loop, create NewPhi in
     // LoopExitBlock. NewPhi receives Def only along exiting blocks that
@@ -121,9 +149,9 @@ static void restoreSSA(const DominatorTree &DT, const Loop *L,
     auto NewPhi =
         PHINode::Create(Def->getType(), Incoming.size(),
                         Def->getName() + ".moved", LoopExitBlock->begin());
-    for (auto *In : Incoming) {
+    for (auto [InIdx, In] : enumerate(Incoming)) {
       LLVM_DEBUG(dbgs() << "predecessor " << In->getName() << ": ");
-      if (Def->getParent() == In || DT.dominates(Def, In)) {
+      if (DefDominates(Def, InIdx)) {
         LLVM_DEBUG(dbgs() << "dominated\n");
         NewPhi->addIncoming(Def, In);
       } else {
@@ -173,19 +201,15 @@ static bool unifyLoopExits(DominatorTree &DT, LoopInfo &LI, Loop *L) {
                       << (Succ1 ? Succ1->getName() : "<none>") << "}\n");
   }
 
+  // The dominator tree is not updated here: runImpl rebuilds it once all
+  // loops are done (see there). restoreSSA only asks how blocks of this loop
+  // dominate each other, which no hub changes.
   SmallVector<BasicBlock *, 8> GuardBlocks;
-  DomTreeUpdater DTU(DT, DomTreeUpdater::UpdateStrategy::Eager);
-  BasicBlock *LoopExitBlock = CHub.finalize(
-      &DTU, GuardBlocks, "loop.exit", MaxBooleansInControlFlowHub.getValue());
+  BasicBlock *LoopExitBlock =
+      CHub.finalize(/*DTU=*/nullptr, GuardBlocks, "loop.exit",
+                    MaxBooleansInControlFlowHub.getValue());
 
   restoreSSA(DT, L, ExitingBlocks, LoopExitBlock);
-
-#if defined(EXPENSIVE_CHECKS)
-  assert(DT.verify(DominatorTree::VerificationLevel::Full));
-#else
-  assert(DT.verify(DominatorTree::VerificationLevel::Fast));
-#endif // EXPENSIVE_CHECKS
-  L->verifyLoop();
 
   // The guard blocks were created outside the loop, so they need to become
   // members of the parent loop.
@@ -193,23 +217,50 @@ static bool unifyLoopExits(DominatorTree &DT, LoopInfo &LI, Loop *L) {
     for (auto *G : GuardBlocks) {
       ParentLoop->addBasicBlockToLoop(G, LI);
     }
-    ParentLoop->verifyLoop();
   }
-
-#if defined(EXPENSIVE_CHECKS)
-  LI.verify(DT);
-#endif // EXPENSIVE_CHECKS
 
   return true;
 }
 
-static bool runImpl(LoopInfo &LI, DominatorTree &DT) {
+static bool runImpl(Function &F, LoopInfo &LI, DominatorTree &DT) {
 
   bool Changed = false;
   auto Loops = LI.getLoopsInPreorder();
   for (auto *L : Loops) {
     LLVM_DEBUG(dbgs() << "Processing loop:\n"; L->print(dbgs()));
     Changed |= unifyLoopExits(DT, LI, L);
+  }
+
+  // The dominator tree is rebuilt once, after all loops. Updating it after
+  // each loop's hub cost a rebuild of the subtree under each deleted exit
+  // edge's nearest common dominator, which lies before the loop, so on a
+  // function of many loops in sequence each loop paid for the rest of the
+  // function. The tree is not needed in between: restoreSSA asks only
+  // whether a block of the loop being processed dominates one of its exiting
+  // blocks, and every dominator of a loop block that lies below the loop
+  // header is in the loop (a path from the header to the block stays in the
+  // loop). The hubs created before are all outside that loop (a loop comes
+  // after its ancestors in preorder, and a hub sits in the parent loop of the
+  // loop it serves), and every path into the loop enters through its header,
+  // so they change no dominance between its blocks.
+  if (Changed)
+    DT.recalculate(F);
+
+  // Verify the updated analyses once per function. Every check below walks
+  // the whole function (the dominator tree) or a whole loop (its parent
+  // loop), so running them after each loop made the pass quadratic in the
+  // number of loops in builds with assertions enabled.
+  if (Changed) {
+#if defined(EXPENSIVE_CHECKS)
+    assert(DT.verify(DominatorTree::VerificationLevel::Full));
+#else
+    assert(DT.verify(DominatorTree::VerificationLevel::Fast));
+#endif // EXPENSIVE_CHECKS
+    for (auto *L : Loops)
+      L->verifyLoop();
+#if defined(EXPENSIVE_CHECKS)
+    LI.verify(DT);
+#endif // EXPENSIVE_CHECKS
   }
   return Changed;
 }
@@ -222,7 +273,7 @@ bool UnifyLoopExitsLegacyPass::runOnFunction(Function &F) {
 
   assert(hasOnlySimpleTerminator(F) && "Unsupported block terminator.");
 
-  return runImpl(LI, DT);
+  return runImpl(F, LI, DT);
 }
 
 namespace llvm {
@@ -231,10 +282,14 @@ PreservedAnalyses UnifyLoopExitsPass::run(Function &F,
                                           FunctionAnalysisManager &AM) {
   LLVM_DEBUG(dbgs() << "===== Unifying loop exits in function " << F.getName()
                     << "\n");
+  // The legacy pass asserts this; the pass handles only these terminators.
+  if (!hasOnlySimpleTerminator(F))
+    return PreservedAnalyses::all();
+
   auto &LI = AM.getResult<LoopAnalysis>(F);
   auto &DT = AM.getResult<DominatorTreeAnalysis>(F);
 
-  if (!runImpl(LI, DT))
+  if (!runImpl(F, LI, DT))
     return PreservedAnalyses::all();
   PreservedAnalyses PA;
   PA.preserve<LoopAnalysis>();

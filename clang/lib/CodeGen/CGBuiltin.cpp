@@ -23204,6 +23204,12 @@ Value *CodeGenFunction::EmitRISCVVortexTcuLanes(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_vx_wmma4:
     ID = Intrinsic::riscv_vx_wmma4;
     break;
+  case RISCV::BI__builtin_riscv_vx_wmma8p:
+    ID = Intrinsic::riscv_vx_wmma8p;
+    break;
+  case RISCV::BI__builtin_riscv_vx_wmma4p:
+    ID = Intrinsic::riscv_vx_wmma4p;
+    break;
   }
   SmallVector<Value *, 32> Args;
   for (Value *Op : Ops) {
@@ -23525,6 +23531,12 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_vx_ldm4_j4:
   case RISCV::BI__builtin_riscv_vx_ldm8_j2:
   case RISCV::BI__builtin_riscv_vx_ldm8_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm2p_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm2p_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm4p_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm4p_j4:
+  case RISCV::BI__builtin_riscv_vx_ldm8p_j2:
+  case RISCV::BI__builtin_riscv_vx_ldm8p_j4:
     ID = Intrinsic::riscv_vx_ldm;
     IntrinsicTypes = {ResultType, Ops[0]->getType()};
     break;
@@ -23532,6 +23544,12 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_vx_stm4_j4:
   case RISCV::BI__builtin_riscv_vx_stm8_j2:
   case RISCV::BI__builtin_riscv_vx_stm8_j4:
+  case RISCV::BI__builtin_riscv_vx_stm2p_j2:
+  case RISCV::BI__builtin_riscv_vx_stm2p_j4:
+  case RISCV::BI__builtin_riscv_vx_stm4p_j2:
+  case RISCV::BI__builtin_riscv_vx_stm4p_j4:
+  case RISCV::BI__builtin_riscv_vx_stm8p_j2:
+  case RISCV::BI__builtin_riscv_vx_stm8p_j4:
     ID = Intrinsic::riscv_vx_stm;
     IntrinsicTypes = {Ops[0]->getType(), Ops[1]->getType()};
     break;
@@ -23552,6 +23570,8 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   // the builtins pass as vectors.
   case RISCV::BI__builtin_riscv_vx_wmma8:
   case RISCV::BI__builtin_riscv_vx_wmma4:
+  case RISCV::BI__builtin_riscv_vx_wmma8p:
+  case RISCV::BI__builtin_riscv_vx_wmma4p:
     return EmitRISCVVortexTcuLanes(BuiltinID, Ops, ResultType);
   case RISCV::BI__builtin_riscv_vx_tcu_ld:
     ID = Intrinsic::riscv_vx_tcu_ld;
@@ -23562,12 +23582,20 @@ Value *CodeGenFunction::EmitRISCVBuiltinExpr(unsigned BuiltinID,
   case RISCV::BI__builtin_riscv_vx_wgmma_ss_8:
   case RISCV::BI__builtin_riscv_vx_wgmma_ss_16:
   case RISCV::BI__builtin_riscv_vx_wgmma_ss_32:
+  case RISCV::BI__builtin_riscv_vx_wgmma_ss_8p:
+  case RISCV::BI__builtin_riscv_vx_wgmma_ss_16p:
+  case RISCV::BI__builtin_riscv_vx_wgmma_ss_32p:
     ID = Intrinsic::riscv_vx_wgmma_ss;
     IntrinsicTypes = {ResultType};
     break;
   case RISCV::BI__builtin_riscv_vx_wgmma_rs_8:
   case RISCV::BI__builtin_riscv_vx_wgmma_rs_16:
     ID = Intrinsic::riscv_vx_wgmma_rs;
+    IntrinsicTypes = {ResultType};
+    break;
+  case RISCV::BI__builtin_riscv_vx_wgmma_rs_8p:
+  case RISCV::BI__builtin_riscv_vx_wgmma_rs_16p:
+    ID = Intrinsic::riscv_vx_wgmma_rsp;
     IntrinsicTypes = {ResultType};
     break;
   case RISCV::BI__builtin_riscv_vx_tmem_ld_8:

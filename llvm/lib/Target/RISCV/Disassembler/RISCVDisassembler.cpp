@@ -307,6 +307,12 @@ static DecodeStatus DecodeVXTcuB4RegisterClass(MCInst &Inst, uint32_t RegNo,
   return decodeVXTcuFrag<RISCV::VXTcuB4RegClassID>(Inst, RegNo, Decoder);
 }
 
+static DecodeStatus DecodeVXTcuA4RegisterClass(MCInst &Inst, uint32_t RegNo,
+                                               uint64_t Address,
+                                               const MCDisassembler *Decoder) {
+  return decodeVXTcuFrag<RISCV::VXTcuA4RegClassID>(Inst, RegNo, Decoder);
+}
+
 static DecodeStatus
 DecodeVXTcuAcc8RegisterClass(MCInst &Inst, uint32_t RegNo, uint64_t Address,
                              const MCDisassembler *Decoder) {
@@ -864,6 +870,10 @@ DecodeStatus RISCVDisassembler::getInstruction32(MCInst &MI, uint64_t &Size,
                         "Qualcomm uC Interrupts custom opcode table");
   TRY_TO_DECODE_FEATURE(RISCV::FeatureStdExtZfinx, DecoderTableXVortexZfinx32,
                         "Vortex custom opcode table (Float in Integer)");
+  TRY_TO_DECODE(STI.hasFeature(RISCV::FeatureVendorXVortexTCU) &&
+                    STI.hasFeature(RISCV::Feature64Bit),
+                DecoderTableRV64XVortex32,
+                "RV64 Vortex custom opcode table (packed TCU groups)");
   TRY_TO_DECODE_FEATURE(RISCV::FeatureVendorXVortex, DecoderTableXVortex32,
                         "Vortex custom opcode table");
   TRY_TO_DECODE(true, DecoderTable32, "RISCV32 table");
