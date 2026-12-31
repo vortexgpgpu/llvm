@@ -1,34 +1,114 @@
-# DEFINE: %{llc} = llc -mtriple=riscv32 -mattr=+xvortex,+zfinx \
-# DEFINE:   -riscv-vortex-max-regs=64 -verify-machineinstrs \
-# DEFINE:   -start-before=riscv-vortex-reg-window
-# RUN: %{llc} %s -o - | FileCheck %s --check-prefix=FILL
-# RUN: %{llc} -riscv-vortex-rwin-reorder-tie-fill=0 %s -o - \
-# RUN:   | FileCheck %s --check-prefix=KEPT
+# DEFINE: %{llc} = llc -mattr=+m,+xvortex,+zfinx -riscv-vortex-max-regs=64 \
+# DEFINE:   -verify-machineinstrs -start-before=riscv-vortex-reg-window
+# RUN: %{llc} -mtriple=riscv32 %s -o - | FileCheck %s \
+# RUN:   --check-prefixes=SHADOW-FILL,DOWN-FILL,SOONER-MOVED,PULLED-KEPT,REGROUP-KEPT
+# RUN: %{llc} -mtriple=riscv64 %s -o - | FileCheck %s \
+# RUN:   --check-prefixes=SHADOW-FILL,DOWN-FILL,SOONER-MOVED,PULLED-KEPT,REGROUP-KEPT
+# RUN: %{llc} -mtriple=riscv32 -riscv-vortex-rwin-reorder-tie-fill=0 %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=SHADOW-KEPT,DOWN-KEPT,SOONER-MOVED,PULLED-KEPT,REGROUP-KEPT
+# RUN: %{llc} -mtriple=riscv32 -riscv-vortex-rwin-reorder-miss-slots=0 %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=SHADOW-FILL,DOWN-FILL,SOONER-MOVED,PULLED-FILL,REGROUP-KEPT
+# RUN: %{llc} -mtriple=riscv64 -riscv-vortex-rwin-reorder-gain=window %s -o - \
+# RUN:   | FileCheck %s --check-prefixes=SHADOW-KEPT,DOWN-KEPT,SOONER-KEPT,PULLED-KEPT,REGROUP-KEPT
+# RUN: %{llc} -mtriple=riscv32 -riscv-vortex-rwin-reorder-gain=always %s -o - \
+# RUN:   | FileCheck %s --check-prefix=REGROUP-MOVED
 
-# The divergent arm of gfx_pipeline_om's fragment kernel: 1.0 / (x * s). The
-# fmul waits for the fcvt, the fdiv for the fmul and the lui. Both orders end
-# in the same cycle, a tie. But the region's own order leaves the fcvt's
-# latency empty and issues the lui after the fmul; the reorder issues the lui
-# in the fcvt's shadow. No moved-up instruction reads a loaded value, so the
-# tie rests on fixed latencies and the reorder is kept (FILL): keeping the
-# given order cost the om fragment launch 4.7 % at XLEN 64. With the rule off
-# (KEPT) the tie keeps the region's order. The tied reorder of a loaded value
-# stays out: see vortex-rwin-reorder-boundary.mir.
+# Ties of the region's own order with the reorder: both end in the same slot,
+# the instruction after the region included, at the same window cost. A tie
+# is kept (FILL) when the reorder issues the region sooner in total and still
+# ends no later when every load of the region misses; otherwise the region
+# keeps its order (KEPT).
 
-# FILL-LABEL: shadow:
-# FILL:         fcvt.s.w a7, t4
-# FILL-NEXT:    lui t5, 260096
-# FILL-NEXT:    fmul.s a7, a7, a6
-# FILL-NEXT:    fdiv.s a7, t5, a7
+# shadow: 1.0 / (x * s). The fmul waits for the fcvt, the fdiv for the fmul
+# and the lui. The reorder issues the independent lui in the fcvt's latency.
+# There is no load, so the miss changes nothing.
+# SHADOW-FILL-LABEL: shadow:
+# SHADOW-FILL:         fcvt.s.w a7, t4
+# SHADOW-FILL-NEXT:    lui t5, 260096
+# SHADOW-FILL-NEXT:    fmul.s a7, a7, a6
+# SHADOW-FILL-NEXT:    fdiv.s a7, t5, a7
+# SHADOW-KEPT-LABEL: shadow:
+# SHADOW-KEPT:         fcvt.s.w a7, t4
+# SHADOW-KEPT-NEXT:    fmul.s a7, a7, a6
+# SHADOW-KEPT-NEXT:    lui t5, 260096
+# SHADOW-KEPT-NEXT:    fdiv.s a7, t5, a7
 
-# KEPT-LABEL: shadow:
-# KEPT:         fcvt.s.w a7, t4
-# KEPT-NEXT:    fmul.s a7, a7, a6
-# KEPT-NEXT:    lui t5, 260096
-# KEPT-NEXT:    fdiv.s a7, t5, a7
+# down: the div's user ends the region in both orders. The reorder issues the
+# independent lui ahead of the add of the loaded value, which moves down a
+# slot: with the load missing, the add still issues as soon, so it is kept.
+# DOWN-FILL-LABEL: down:
+# DOWN-FILL:         div s4, t0, t1
+# DOWN-FILL-NEXT:    lw t5, 0(a6)
+# DOWN-FILL-NEXT:    lui a2, 1
+# DOWN-FILL-NEXT:    add s1, t5, s1
+# DOWN-FILL-NEXT:    addi s5, s4, 1
+# DOWN-KEPT-LABEL: down:
+# DOWN-KEPT:         div s4, t0, t1
+# DOWN-KEPT-NEXT:    lw t5, 0(a6)
+# DOWN-KEPT-NEXT:    add s1, t5, s1
+# DOWN-KEPT-NEXT:    lui a2, 1
+# DOWN-KEPT-NEXT:    addi s5, s4, 1
+
+# sooner: not a tie. The reorder issues the fcvt chain in the load's latency
+# and ends sooner, so it is kept unless only a lower window cost counts
+# (-riscv-vortex-rwin-reorder-gain=window).
+# SOONER-MOVED-LABEL: sooner:
+# SOONER-MOVED:         lw t5, 0(a6)
+# SOONER-MOVED-NEXT:    fcvt.s.w a7, t4
+# SOONER-MOVED-NEXT:    lui t6, 260096
+# SOONER-MOVED-NEXT:    fmul.s a7, a7, a6
+# SOONER-MOVED-NEXT:    add s1, t5, s1
+# SOONER-MOVED-NEXT:    fdiv.s a7, t6, a7
+# SOONER-KEPT-LABEL: sooner:
+# SOONER-KEPT:         lw t5, 0(a6)
+# SOONER-KEPT-NEXT:    add s1, t5, s1
+# SOONER-KEPT-NEXT:    fcvt.s.w a7, t4
+# SOONER-KEPT-NEXT:    fmul.s a7, a7, a6
+# SOONER-KEPT-NEXT:    lui t6, 260096
+# SOONER-KEPT-NEXT:    fdiv.s a7, t6, a7
+
+# pulled: vx_pred_n waits for the fmul. The reorder pulls the lui to the
+# front, so the add of the loaded value keeps its position in the order but
+# issues ahead of the fmul. The two orders tie, but with the load missing the
+# add holds the fmul back, and the vx_pred_n with it: the order is kept. With
+# no miss counted (-riscv-vortex-rwin-reorder-miss-slots=0) it is not.
+# PULLED-KEPT-LABEL: pulled:
+# PULLED-KEPT:         lw t5, 0(a6)
+# PULLED-KEPT-NEXT:    fdiv.s a7, t0, t1
+# PULLED-KEPT-NEXT:    fmul.s s2, a7, t2
+# PULLED-KEPT-NEXT:    add s1, t5, s1
+# PULLED-KEPT-NEXT:    lui a2, 1
+# PULLED-KEPT-NEXT:    vx_pred_n s2, s0
+# PULLED-FILL-LABEL: pulled:
+# PULLED-FILL:         lw t5, 0(a6)
+# PULLED-FILL-NEXT:    fdiv.s a7, t0, t1
+# PULLED-FILL-NEXT:    lui a2, 1
+# PULLED-FILL-NEXT:    add s1, t5, s1
+# PULLED-FILL-NEXT:    fmul.s s2, a7, t2
+# PULLED-FILL-NEXT:    vx_pred_n s2, s0
+
+# regroup: three independent adds, no stall in either order. The reorder
+# groups the two window-1 adds, but the branch after the region reads x45 in
+# window 1, so both orders take the same window writes, and both issue the
+# region in the same slots: nothing fills a shadow, the order is kept. Only
+# -riscv-vortex-rwin-reorder-gain=always keeps such a reorder.
+# REGROUP-KEPT-LABEL: regroup:
+# REGROUP-KEPT:         add x42, x43, x43
+# REGROUP-KEPT-NEXT:    vx_rpfx
+# REGROUP-KEPT-NEXT:    add a0, a1, a2
+# REGROUP-KEPT-NEXT:    add x44, x46, x47
+# REGROUP-MOVED-LABEL: regroup:
+# REGROUP-MOVED:         add x42, x43, x43
+# REGROUP-MOVED-NEXT:    vx_rpfx
+# REGROUP-MOVED-NEXT:    add x44, x46, x47
+# REGROUP-MOVED-NEXT:    add a0, a1, a2
 
 --- |
   define void @shadow() { ret void }
+  define void @down() { ret void }
+  define void @sooner() { ret void }
+  define void @pulled() { ret void }
+  define void @regroup() { ret void }
 ...
 ---
 name: shadow
@@ -41,4 +121,63 @@ body: |
     $x30 = LUI 260096
     $x17_w = FDIV_S_INX $x30_w, $x17_w, 7
     PseudoRET implicit $x17
+...
+---
+name: down
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x5, $x6, $x9, $x16
+    $x20 = DIV $x5, $x6
+    $x30 = LW $x16, 0
+    $x9 = ADD $x30, $x9
+    $x12 = LUI 1
+    $x21 = ADDI $x20, 1
+    PseudoRET implicit $x9, implicit $x12, implicit $x21
+...
+---
+name: sooner
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x9, $x16, $x29
+    $x30 = LW $x16, 0
+    $x9 = ADD $x30, $x9
+    $x17_w = FCVT_S_W_INX $x29, 7
+    $x17_w = FMUL_S_INX $x17_w, $x16_w, 7
+    $x31 = LUI 260096
+    $x17_w = FDIV_S_INX $x31_w, $x17_w, 7
+    PseudoRET implicit $x17, implicit $x9
+...
+---
+name: pulled
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x5, $x6, $x7, $x8, $x9, $x16
+    $x30 = LW $x16, 0
+    $x17_w = FDIV_S_INX $x5_w, $x6_w, 7
+    $x18_w = FMUL_S_INX $x17_w, $x7_w, 7
+    $x9 = ADD $x30, $x9
+    $x12 = LUI 1
+    VX_PRED_N $x18, $x8
+    PseudoRET implicit $x9, implicit $x12
+...
+---
+name: regroup
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $x11, $x12, $x43, $x45, $x46, $x47
+    $x42 = ADD $x43, $x43
+    $x10 = ADD $x11, $x12
+    $x44 = ADD $x46, $x47
+    BEQ $x45, $x0, %bb.2
+  bb.1:
+    liveins: $x10, $x42, $x44
+    PseudoRET implicit $x10, implicit $x42, implicit $x44
+  bb.2:
+    liveins: $x10
+    PseudoRET implicit $x10
 ...

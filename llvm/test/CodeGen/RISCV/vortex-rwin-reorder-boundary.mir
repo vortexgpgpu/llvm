@@ -4,7 +4,9 @@
 # RUN: %{llc} %s -o - | FileCheck %s --check-prefix=KEPT
 # RUN: %{llc} -riscv-vortex-rwin-reorder-boundary=0 %s -o - \
 # RUN:   | FileCheck %s --check-prefix=MOVED
-# RUN: %{llc} -riscv-vortex-rwin-reorder-gain=0 %s -o - \
+# RUN: %{llc} -riscv-vortex-rwin-reorder-gain=always %s -o - \
+# RUN:   | FileCheck %s --check-prefix=MOVED
+# RUN: %{llc} -riscv-vortex-rwin-reorder-miss-slots=0 %s -o - \
 # RUN:   | FileCheck %s --check-prefix=MOVED
 
 # A loop body that ends in vx_pred_n (a region boundary) reading the seqz.
@@ -13,10 +15,12 @@
 # the vx_pred_n still waits for the seqz, which issues in the same slot in both
 # orders: counting the boundary, the two orders tie. A tie is a guess of the
 # slot-rounded model (an ALU pair ties with a load), and on the real pipeline
-# the add then waits for the load in front of the seqz, so the region keeps
-# its own order unless the reorder issues sooner or needs fewer window writes.
-# Without the boundary (MOVED, first run) the model sees a gain; without the
-# gain rule (MOVED, second run) it keeps the tie.
+# the add then waits for the load in front of the seqz. The reorder issues
+# the region sooner in total, but with the load missing the add holds the
+# seqz back, so the tie-fill rule (vortex-rwin-reorder-tie-fill.mir) keeps
+# the region's order (KEPT). Without the boundary (MOVED, first run) the
+# model sees a gain; without the gain rule (MOVED, second run) it keeps the
+# tie; with no miss counted (MOVED, third run) the tie fills a shadow.
 
 # KEPT-LABEL: pred:
 # KEPT:         xor t6, a6, a1
