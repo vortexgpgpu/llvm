@@ -3,11 +3,13 @@
 ; RUN:   | FileCheck %s --check-prefix=RV32
 ; RUN: llc -mtriple=riscv64 -mattr=+zfinx,+zicond -verify-machineinstrs < %s \
 ; RUN:   | FileCheck %s --check-prefix=RV64
+; RUN: llc -mtriple=riscv64 -mattr=+zfinx,+xventanacondops -verify-machineinstrs \
+; RUN:   < %s | FileCheck %s --check-prefix=VT64
 
-; Under Zfinx an f32 lives in a GPR, so Zicond selects it without a branch, at
-; XLEN 32 and 64 alike. A min or max the DAG combine can form (no NaNs, or
-; llvm.minnum) keeps its fmin.s / fmax.s: it is formed before the select is
-; lowered. Without nnan, a select of an olt is not fmin.s (NaN operands), so
+; Under Zfinx an f32 lives in a GPR, so Zicond (or XVentanaCondOps) selects it
+; without a branch, at XLEN 32 and 64 alike. A min or max the DAG combine can
+; form (no NaNs, or llvm.minnum) keeps its fmin.s / fmax.s: it is formed before
+; the select is lowered. Without nnan, a select of an olt is not fmin.s (NaN operands), so
 ; fmin_select stays a compare and a select.
 
 define float @fmin_select(float %a, float %b) {
@@ -32,6 +34,17 @@ define float @fmin_select(float %a, float %b) {
 ; RV64-NEXT:    or a0, a0, a1
 ; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: fmin_select:
+; VT64:       # %bb.0:
+; VT64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w def $x10
+; VT64-NEXT:    flt.s a2, a0, a1
+; VT64-NEXT:    vt.maskcn a1, a1, a2
+; VT64-NEXT:    vt.maskc a0, a0, a2
+; VT64-NEXT:    or a0, a0, a1
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
   %c = fcmp olt float %a, %b
   %r = select i1 %c, float %a, float %b
   ret float %r
@@ -53,6 +66,14 @@ define float @select_zero(i1 %c, float %a) {
 ; RV64-NEXT:    czero.eqz a0, a1, a0
 ; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: select_zero:
+; VT64:       # %bb.0:
+; VT64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; VT64-NEXT:    andi a0, a0, 1
+; VT64-NEXT:    vt.maskc a0, a1, a0
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
   %r = select i1 %c, float %a, float 0.0
   ret float %r
 }
@@ -79,6 +100,17 @@ define float @select_f32(i1 %c, float %a, float %b) {
 ; RV64-NEXT:    or a0, a0, a2
 ; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: select_f32:
+; VT64:       # %bb.0:
+; VT64-NEXT:    # kill: def $x12_w killed $x12_w def $x12
+; VT64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; VT64-NEXT:    andi a0, a0, 1
+; VT64-NEXT:    vt.maskcn a2, a2, a0
+; VT64-NEXT:    vt.maskc a0, a1, a0
+; VT64-NEXT:    or a0, a0, a2
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
   %r = select i1 %c, float %a, float %b
   ret float %r
 }
@@ -105,6 +137,17 @@ define float @select_cmp(float %a, float %b, float %x, float %y) {
 ; RV64-NEXT:    or a0, a0, a1
 ; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: select_cmp:
+; VT64:       # %bb.0:
+; VT64-NEXT:    # kill: def $x13_w killed $x13_w def $x13
+; VT64-NEXT:    # kill: def $x12_w killed $x12_w def $x12
+; VT64-NEXT:    flt.s a0, a0, a1
+; VT64-NEXT:    vt.maskcn a1, a3, a0
+; VT64-NEXT:    vt.maskc a0, a2, a0
+; VT64-NEXT:    or a0, a0, a1
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
   %c = fcmp olt float %a, %b
   %r = select i1 %c, float %x, float %y
   ret float %r
@@ -133,6 +176,17 @@ define float @select_bits(i1 %c, float %x, float %y) {
 ; RV64-NEXT:    or a0, a0, a2
 ; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: select_bits:
+; VT64:       # %bb.0:
+; VT64-NEXT:    # kill: def $x12_w killed $x12_w def $x12
+; VT64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; VT64-NEXT:    andi a0, a0, 1
+; VT64-NEXT:    vt.maskcn a2, a2, a0
+; VT64-NEXT:    vt.maskc a0, a1, a0
+; VT64-NEXT:    or a0, a0, a2
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
   %xi = bitcast float %x to i32
   %yi = bitcast float %y to i32
   %s = select i1 %c, i32 %xi, i32 %yi
@@ -150,6 +204,11 @@ define float @fmin_nnan(float %a, float %b) {
 ; RV64:       # %bb.0:
 ; RV64-NEXT:    fmin.s a0, a0, a1
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: fmin_nnan:
+; VT64:       # %bb.0:
+; VT64-NEXT:    fmin.s a0, a0, a1
+; VT64-NEXT:    ret
   %c = fcmp nnan olt float %a, %b
   %r = select nnan i1 %c, float %a, float %b
   ret float %r
@@ -165,6 +224,11 @@ define float @fmax_nnan(float %a, float %b) {
 ; RV64:       # %bb.0:
 ; RV64-NEXT:    fmax.s a0, a0, a1
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: fmax_nnan:
+; VT64:       # %bb.0:
+; VT64-NEXT:    fmax.s a0, a0, a1
+; VT64-NEXT:    ret
   %c = fcmp nnan ogt float %a, %b
   %r = select nnan i1 %c, float %a, float %b
   ret float %r
@@ -180,6 +244,11 @@ define float @fmin_call(float %a, float %b) {
 ; RV64:       # %bb.0:
 ; RV64-NEXT:    fmin.s a0, a0, a1
 ; RV64-NEXT:    ret
+;
+; VT64-LABEL: fmin_call:
+; VT64:       # %bb.0:
+; VT64-NEXT:    fmin.s a0, a0, a1
+; VT64-NEXT:    ret
   %r = call float @llvm.minnum.f32(float %a, float %b)
   ret float %r
 }

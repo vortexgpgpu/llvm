@@ -5,9 +5,8 @@
 ; The Zfinx/Zicond lowering of an FP select does not depend on whether its
 ; condition is uniform. A select on a uniform condition (vx.uniform) is
 ; branch-free like one on a divergent condition: no vx_split, no branch.
-; A uniform branch would avoid the czero/or data dependency, but in Vortex
-; shaders the uniformity analysis sees the kernel argument and the CSR reads
-; as divergent, so a divergence test would not keep it there.
+; A uniform branch would avoid the czero/or data dependency; the lowering
+; does not keep one.
 
 define float @select_uniform(i32 %a, float %x, float %y) {
 ; CHECK-LABEL: select_uniform:
