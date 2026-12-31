@@ -1,0 +1,191 @@
+# RUN: llc -mtriple=riscv32 -mattr=+zfinx,+xvortex,+xvortextcu \
+# RUN:   -riscv-vortex-max-regs=64 -run-pass=finalize-isel -o - %s | FileCheck %s
+
+# A group a PHI carries is widened with an input defined in the block it comes
+# from only if that block cannot reach itself without passing the PHI's block.
+# Here the PHI %4 of the outer loop header bb.2 takes %8 from the inner loop
+# bb.4, which exits straight to bb.2: bb.4 runs again with %4 still to be read
+# (VX_STM8_J4) after %8 is defined, so the two are live together and %8 is
+# widened alone, for the vx_wmma A operand it feeds. %4 and %0 keep the
+# 8-aligned class.
+
+# CHECK-LABEL: name: ldm_a_inner
+# CHECK:       registers:
+# CHECK-NEXT:    - { id: 0, class: gprg8,
+# CHECK:         - { id: 4, class: gprg8,
+# CHECK:         - { id: 8, class: gprg8a2,
+
+---
+name: ldm_a_inner
+tracksRegLiveness: true
+registers:
+  - { id: 0, class: gprg8 }
+  - { id: 1, class: gpr }
+  - { id: 2, class: gprg8 }
+  - { id: 3, class: gpr }
+  - { id: 4, class: gprg8 }
+  - { id: 5, class: gpr }
+  - { id: 6, class: gpr }
+  - { id: 7, class: gpr }
+  - { id: 8, class: gprg8 }
+  - { id: 9, class: gpr }
+  - { id: 10, class: gpr }
+  - { id: 11, class: gpr }
+  - { id: 12, class: gpr }
+  - { id: 13, class: gpr }
+  - { id: 14, class: gprg4 }
+  - { id: 15, class: gpr }
+  - { id: 16, class: gpr }
+  - { id: 17, class: gpr }
+  - { id: 18, class: gpr }
+  - { id: 19, class: gpr }
+  - { id: 20, class: gprg4 }
+  - { id: 21, class: gpr }
+  - { id: 22, class: gpr }
+  - { id: 23, class: gpr }
+  - { id: 24, class: gpr }
+  - { id: 25, class: gpr }
+  - { id: 26, class: gprf32 }
+  - { id: 27, class: gprf32 }
+  - { id: 28, class: gprf32 }
+  - { id: 29, class: gprf32 }
+  - { id: 30, class: gprf32 }
+  - { id: 31, class: gprf32 }
+  - { id: 32, class: gprf32 }
+  - { id: 33, class: gprf32 }
+  - { id: 34, class: gprf32 }
+  - { id: 35, class: gprf32 }
+  - { id: 36, class: gprf32 }
+  - { id: 37, class: gprf32 }
+  - { id: 38, class: gprf32 }
+  - { id: 39, class: gprf32 }
+  - { id: 40, class: gprf32 }
+  - { id: 41, class: gprf32 }
+  - { id: 42, class: gprf32 }
+  - { id: 43, class: gprf32 }
+  - { id: 44, class: gprf32 }
+  - { id: 45, class: gprf32 }
+  - { id: 46, class: gprf32 }
+  - { id: 47, class: gprf32 }
+  - { id: 48, class: gprf32 }
+  - { id: 49, class: gprf32 }
+  - { id: 50, class: vxtcucb8 }
+  - { id: 51, class: vxtcucb8 }
+  - { id: 52, class: vxtcua8 }
+  - { id: 53, class: vxtcuacc8 }
+  - { id: 54, class: gprf32 }
+  - { id: 55, class: gprf32 }
+  - { id: 56, class: gprf32 }
+  - { id: 57, class: gprf32 }
+  - { id: 58, class: gprf32 }
+  - { id: 59, class: gprf32 }
+  - { id: 60, class: gprf32 }
+  - { id: 61, class: gprf32 }
+  - { id: 62, class: gpr }
+  - { id: 63, class: gpr }
+liveins:
+  - { reg: '$x10', virtual-reg: '%10' }
+  - { reg: '$x11', virtual-reg: '%11' }
+  - { reg: '$x12', virtual-reg: '%12' }
+  - { reg: '$x13', virtual-reg: '%13' }
+body: |
+  bb.0:
+    successors: %bb.2(0x80000000)
+    liveins: $x10, $x11, $x12, $x13
+
+    %13:gpr = COPY $x13
+    %12:gpr = COPY $x12
+    %11:gpr = COPY $x11
+    %10:gpr = COPY $x10
+    %16:gpr = LW %10, 12
+    %17:gpr = LW %10, 8
+    %18:gpr = LW %10, 4
+    %19:gpr = LW %10, 0
+    %20:gprg4 = REG_SEQUENCE killed %19, %subreg.sub_gpr_lane0, killed %18, %subreg.sub_gpr_lane1, killed %17, %subreg.sub_gpr_lane2, killed %16, %subreg.sub_gpr_lane3
+    %14:gprg4 = COPY %20
+    early-clobber %0:gprg8 = VX_LDM8_J4 %20, 4
+    %21:gpr = COPY $x0
+    %15:gpr = COPY %21
+    %1:gpr = CSRRS 3268, $x0
+    PseudoBR %bb.2
+
+  bb.2:
+    successors: %bb.3(0x7c000000), %bb.5(0x04000000)
+
+    %3:gpr = PHI %15, %bb.0, %5, %bb.4
+    %4:gprg8 = PHI %0, %bb.0, %8, %bb.4
+    %5:gpr = ADDI %3, 1
+    %22:gpr = SLT %5, %13
+    %23:gpr = VX_MOV killed %22
+    VX_PRED %23, %1
+    BEQ %23, $x0, %bb.5
+    PseudoBR %bb.3
+
+  bb.3:
+    successors: %bb.4(0x80000000)
+
+    %25:gpr = COPY $x0
+    %24:gpr = COPY %25
+    %6:gpr = CSRRS 3268, $x0
+
+  bb.4:
+    successors: %bb.4(0x7c000000), %bb.2(0x04000000)
+
+    %7:gpr = PHI %24, %bb.3, %9, %bb.4
+    VX_STM8_J4 %4, %14, 4
+    %26:gprf32 = LW_INX %12, 28
+    %27:gprf32 = LW_INX %12, 24
+    %28:gprf32 = LW_INX %12, 20
+    %29:gprf32 = LW_INX %12, 16
+    %30:gprf32 = LW_INX %12, 12
+    %31:gprf32 = LW_INX %12, 8
+    %32:gprf32 = LW_INX %12, 4
+    %33:gprf32 = LW_INX %12, 0
+    early-clobber %8:gprg8 = VX_LDM8_J4 %14, 36
+    %34:gprf32 = COPY %8.sub_32
+    %35:gprf32 = COPY %8.sub_gpr_lane1_then_sub_32
+    %36:gprf32 = COPY %8.sub_gpr_lane2_then_sub_32
+    %37:gprf32 = COPY %8.sub_gpr_lane3_then_sub_32
+    %38:gprf32 = COPY %8.sub_gpr_lane4_then_sub_32
+    %39:gprf32 = COPY %8.sub_gpr_lane5_then_sub_32
+    %40:gprf32 = COPY %8.sub_gpr_lane6_then_sub_32
+    %41:gprf32 = COPY %8.sub_gpr_lane7_then_sub_32
+    %42:gprf32 = LW_INX %11, 28
+    %43:gprf32 = LW_INX %11, 24
+    %44:gprf32 = LW_INX %11, 20
+    %45:gprf32 = LW_INX %11, 16
+    %46:gprf32 = LW_INX %11, 12
+    %47:gprf32 = LW_INX %11, 8
+    %48:gprf32 = LW_INX %11, 4
+    %49:gprf32 = LW_INX %11, 0
+    %50:vxtcucb8 = REG_SEQUENCE killed %49, %subreg.sub_32, killed %48, %subreg.sub_gpr_lane1_then_sub_32, killed %47, %subreg.sub_gpr_lane2_then_sub_32, killed %46, %subreg.sub_gpr_lane3_then_sub_32, killed %45, %subreg.sub_gpr_lane4_then_sub_32, killed %44, %subreg.sub_gpr_lane5_then_sub_32, killed %43, %subreg.sub_gpr_lane6_then_sub_32, killed %42, %subreg.sub_gpr_lane7_then_sub_32
+    %51:vxtcucb8 = REG_SEQUENCE killed %33, %subreg.sub_32, killed %32, %subreg.sub_gpr_lane1_then_sub_32, killed %31, %subreg.sub_gpr_lane2_then_sub_32, killed %30, %subreg.sub_gpr_lane3_then_sub_32, killed %29, %subreg.sub_gpr_lane4_then_sub_32, killed %28, %subreg.sub_gpr_lane5_then_sub_32, killed %27, %subreg.sub_gpr_lane6_then_sub_32, killed %26, %subreg.sub_gpr_lane7_then_sub_32
+    %52:vxtcua8 = REG_SEQUENCE killed %34, %subreg.sub_32, killed %35, %subreg.sub_gpr_lane1_then_sub_32, killed %36, %subreg.sub_gpr_lane2_then_sub_32, killed %37, %subreg.sub_gpr_lane3_then_sub_32, killed %38, %subreg.sub_gpr_lane4_then_sub_32, killed %39, %subreg.sub_gpr_lane5_then_sub_32, killed %40, %subreg.sub_gpr_lane6_then_sub_32, killed %41, %subreg.sub_gpr_lane7_then_sub_32
+    %53:vxtcuacc8 = VX_WMMA %51, killed %52, killed %50, 2, 0
+    %54:gprf32 = COPY %53.sub_gpr_lane7_then_sub_32
+    %55:gprf32 = COPY %53.sub_gpr_lane6_then_sub_32
+    %56:gprf32 = COPY %53.sub_gpr_lane5_then_sub_32
+    %57:gprf32 = COPY %53.sub_gpr_lane4_then_sub_32
+    %58:gprf32 = COPY %53.sub_gpr_lane3_then_sub_32
+    %59:gprf32 = COPY %53.sub_gpr_lane2_then_sub_32
+    %60:gprf32 = COPY %53.sub_gpr_lane1_then_sub_32
+    %61:gprf32 = COPY %53.sub_32
+    SW_INX killed %61, %12, 0
+    SW_INX killed %60, %12, 4
+    SW_INX killed %59, %12, 8
+    SW_INX killed %58, %12, 12
+    SW_INX killed %57, %12, 16
+    SW_INX killed %56, %12, 20
+    SW_INX killed %55, %12, 24
+    SW_INX killed %54, %12, 28
+    %9:gpr = ADDI %7, 1
+    %62:gpr = SLT %9, %13
+    %63:gpr = VX_MOV killed %62
+    VX_PRED %63, %6
+    BNE %63, $x0, %bb.4
+    PseudoBR %bb.2
+
+  bb.5:
+    PseudoRET
+
+...

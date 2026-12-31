@@ -291,16 +291,6 @@ BasicBlock *ControlFlowHub::finalize(
   if (Outgoing.size() < 2)
     return Outgoing.front();
 
-  SmallVector<DominatorTree::UpdateType, 16> Updates;
-  if (DTU) {
-    for (auto [BB, Succ0, Succ1] : Branches) {
-      if (Succ0)
-        Updates.push_back({DominatorTree::Delete, BB, Succ0});
-      if (Succ1)
-        Updates.push_back({DominatorTree::Delete, BB, Succ1});
-    }
-  }
-
   SmallVector<WeakVH, 8> DeletionCandidates;
   convertToGuardPredicates(Branches, Outgoing.getArrayRef(), GuardBlocks,
                            DeletionCandidates, Prefix, MaxControlFlowBooleans);
@@ -313,10 +303,17 @@ BasicBlock *ControlFlowHub::finalize(
   reconnectPhis(Outgoing.back(), GuardBlocks.back(), Branches, FirstGuardBlock);
 
   if (DTU) {
+    // The dominator tree applies a batch of updates one at a time, in the
+    // order given. List the new edges before the deleted ones: every outgoing
+    // block then stays reachable (through the hub) while its old incoming
+    // edges are deleted, and each deletion only rebuilds the subtree under the
+    // nearest common dominator of the edge's ends, which is local to the hub.
+    // Deleting first would transiently disconnect the outgoing blocks that
+    // are reached only from the incoming blocks, and the tree would be rebuilt
+    // from the nearest common dominator of everything they reach, which can
+    // be most of the function. The resulting dominator tree is the same.
+    SmallVector<DominatorTree::UpdateType, 16> Updates;
     int NumGuards = GuardBlocks.size();
-
-    for (auto [BB, Succ0, Succ1] : Branches)
-      Updates.push_back({DominatorTree::Insert, BB, FirstGuardBlock});
 
     for (int I = 0; I != NumGuards - 1; ++I) {
       Updates.push_back({DominatorTree::Insert, GuardBlocks[I], Outgoing[I]});
@@ -329,6 +326,16 @@ BasicBlock *ControlFlowHub::finalize(
                        Outgoing[NumGuards - 1]});
     Updates.push_back({DominatorTree::Insert, GuardBlocks[NumGuards - 1],
                        Outgoing[NumGuards]});
+
+    for (auto [BB, Succ0, Succ1] : Branches)
+      Updates.push_back({DominatorTree::Insert, BB, FirstGuardBlock});
+
+    for (auto [BB, Succ0, Succ1] : Branches) {
+      if (Succ0)
+        Updates.push_back({DominatorTree::Delete, BB, Succ0});
+      if (Succ1)
+        Updates.push_back({DominatorTree::Delete, BB, Succ1});
+    }
     DTU->applyUpdates(Updates);
   }
 

@@ -19,6 +19,7 @@
 #include "RISCVRegisterInfo.h"
 #include "RISCVSelectionDAGInfo.h"
 #include "RISCVSubtarget.h"
+#include "llvm/ADT/IntEqClasses.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Analysis/MemoryLocation.h"
@@ -24584,21 +24585,131 @@ void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
         }
         return false;
       };
+      // A group a PHI carries is widened with the PHI's inputs that the
+      // coalescer can join with it after PHI elimination: one left 8-aligned
+      // would pull the others back to it (a fragment loaded in a loop and
+      // carried to the next iteration then pays a move per register and
+      // iteration). Such groups form a web; when one of them meets an odd
+      // group, every group of the web takes the class that every instruction
+      // naming any of them allows. An input that is live at the same time as
+      // the PHI (double buffering: the next fragment is loaded while the PHI's
+      // is still to be read) cannot be joined; widening it too would only make
+      // the allocator chase the odd operand with both and spill, so the web
+      // stops there. An input is joined only in two cases where it is not live
+      // at the same time as the PHI:
+      //  - the input comes from a block the PHI's block does not reach, and
+      //    only PHIs of that block read it, on edges from such blocks (it dies
+      //    on entry), or
+      //  - it is defined in the block it comes from, that block cannot reach
+      //    itself without passing the PHI's block, and every reader of the PHI
+      //    is an instruction of that block before that definition.
+      // The test is per PHI and input. Joining is transitive, so two inputs of
+      // one web are not checked against each other; the web only picks
+      // register classes, and the coalescer still decides what it joins.
+      IntEqClasses Webs(MRI.getNumVirtRegs());
+      auto IsWebReg = [&](Register Reg) {
+        return Reg.isVirtual() && MRI.getRegClass(Reg) == AlignedRC;
+      };
+      // The blocks reachable from a PHI's block, by block number.
+      DenseMap<const MachineBasicBlock *, BitVector> Reach;
+      auto ReachableFrom =
+          [&](const MachineBasicBlock *H) -> const BitVector & {
+        auto [It, New] = Reach.try_emplace(H, MF.getNumBlockIDs());
+        if (New) {
+          SmallVector<const MachineBasicBlock *, 16> Work(H->successors());
+          while (!Work.empty()) {
+            const MachineBasicBlock *B = Work.pop_back_val();
+            if (It->second.test(B->getNumber()))
+              continue;
+            It->second.set(B->getNumber());
+            append_range(Work, B->successors());
+          }
+        }
+        return It->second;
+      };
+      auto JoinsPHI = [&](const MachineInstr &PHI, Register In,
+                          const MachineBasicBlock *Pred) {
+        const MachineBasicBlock *H = PHI.getParent();
+        const BitVector &Reached = ReachableFrom(H);
+        if (!Reached.test(Pred->getNumber()))
+          return all_of(
+              MRI.use_nodbg_operands(In), [&](const MachineOperand &MO) {
+                const MachineInstr &UseMI = *MO.getParent();
+                return UseMI.isPHI() && UseMI.getParent() == H &&
+                       !Reached.test(
+                           UseMI.getOperand(UseMI.getOperandNo(&MO) + 1)
+                               .getMBB()
+                               ->getNumber());
+              });
+        const MachineInstr *Def = MRI.getUniqueVRegDef(In);
+        if (!Def || Def->getParent() != Pred || Def->isPHI())
+          return false;
+        // Pred must not reach itself again without passing the PHI's block (an
+        // inner loop that exits straight to an outer header): on that cycle the
+        // PHI's value is read again after In is defined.
+        SmallPtrSet<const MachineBasicBlock *, 16> Seen;
+        SmallVector<const MachineBasicBlock *, 16> Work(Pred->successors());
+        while (!Work.empty()) {
+          const MachineBasicBlock *B = Work.pop_back_val();
+          if (B == H || !Seen.insert(B).second)
+            continue;
+          if (B == Pred)
+            return false;
+          append_range(Work, B->successors());
+        }
+        for (const MachineInstr &UseMI :
+             MRI.use_nodbg_instructions(PHI.getOperand(0).getReg())) {
+          if (UseMI.isPHI() || UseMI.getParent() != Pred)
+            return false;
+          auto It = std::find_if(Pred->begin(), Pred->end(),
+                                 [&](const MachineInstr &MI) {
+                                   return &MI == &UseMI || &MI == Def;
+                                 });
+          if (&*It != &UseMI)
+            return false;
+        }
+        return true;
+      };
+      for (MachineBasicBlock &MBB : MF)
+        for (MachineInstr &MI : MBB.phis()) {
+          Register Dst = MI.getOperand(0).getReg();
+          if (!IsWebReg(Dst))
+            continue;
+          for (unsigned Op = 1, E = MI.getNumOperands(); Op < E; Op += 2) {
+            const MachineOperand &In = MI.getOperand(Op);
+            if (!In.getSubReg() && IsWebReg(In.getReg()) &&
+                JoinsPHI(MI, In.getReg(), MI.getOperand(Op + 1).getMBB()))
+              Webs.join(Dst.virtRegIndex(), In.getReg().virtRegIndex());
+          }
+        }
+      Webs.compress();
+      SmallVector<SmallVector<Register, 1>> WebRegs(Webs.getNumClasses());
       for (unsigned I = 0, E = MRI.getNumVirtRegs(); I != E; ++I) {
         Register Reg = Register::index2VirtReg(I);
-        if (MRI.reg_nodbg_empty(Reg) || MRI.getRegClass(Reg) != AlignedRC ||
-            !MeetsOddGroup(Reg))
-          continue;
+        if (!MRI.reg_nodbg_empty(Reg) && MRI.getRegClass(Reg) == AlignedRC)
+          WebRegs[Webs[I]].push_back(Reg);
+      }
+      // The class every operand of the web's groups allows, starting at
+      // EvenRC; null if one of them allows none of it.
+      auto WebClass = [&](ArrayRef<Register> Web) {
         const TargetRegisterClass *RC = EvenRC;
-        for (MachineOperand &MO : MRI.reg_nodbg_operands(Reg)) {
-          MachineInstr *MI = MO.getParent();
-          RC = MI->getRegClassConstraintEffect(MI->getOperandNo(&MO), RC, TII,
-                                               &TRI);
-          if (!RC)
-            break;
-        }
+        for (Register Reg : Web)
+          for (MachineOperand &MO : MRI.reg_nodbg_operands(Reg)) {
+            MachineInstr *MI = MO.getParent();
+            RC = MI->getRegClassConstraintEffect(MI->getOperandNo(&MO), RC, TII,
+                                                 &TRI);
+            if (!RC)
+              return RC;
+          }
+        return RC;
+      };
+      for (ArrayRef<Register> Web : WebRegs) {
+        if (none_of(Web, MeetsOddGroup))
+          continue;
+        const TargetRegisterClass *RC = WebClass(Web);
         if (RC && RC != AlignedRC)
-          MRI.setRegClass(Reg, RC);
+          for (Register Reg : Web)
+            MRI.setRegClass(Reg, RC);
       }
     };
     WidenOddGroups(&RISCV::GPRG8RegClass, &RISCV::GPRG8A2RegClass);
