@@ -85,6 +85,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/RISCVISAInfo.h"
 #include "llvm/TargetParser/Triple.h"
 #include <algorithm>
 #include <atomic>
@@ -4170,9 +4171,24 @@ bool CompilerInvocation::ParseLangArgs(LangOptions &Opts, ArgList &Args,
   Opts.Blocks = Args.hasArg(OPT_fblocks) || (Opts.OpenCL
     && Opts.OpenCLVersion == 200);
 
+  // Vortex (RISC-V with the XVortex extension) runs SIMT warps: kernels reach
+  // its barrier, split, vote and shuffle operations through inline asm, which
+  // must not be duplicated or moved across divergent control flow.
+  // The features resolve as the target resolves them: the last of +xvortex
+  // and -xvortex wins, and an extension that implies XVortex enables it.
+  bool IsVortex = false;
+  if (T.isRISCV()) {
+    auto ISA = llvm::RISCVISAInfo::parseFeatures(
+        T.isRISCV64() ? 64 : 32, Args.getAllArgValues(OPT_target_feature));
+    if (ISA)
+      IsVortex = (*ISA)->hasExtension("xvortex");
+    else
+      llvm::consumeError(ISA.takeError()); // the target reports it
+  }
   bool HasConvergentOperations = Opts.OpenMPIsTargetDevice || Opts.OpenCL ||
                                  Opts.CUDAIsDevice || Opts.SYCLIsDevice ||
-                                 Opts.HLSL || T.isAMDGPU() || T.isNVPTX();
+                                 Opts.HLSL || T.isAMDGPU() || T.isNVPTX() ||
+                                 IsVortex;
   Opts.ConvergentFunctions =
       Args.hasFlag(OPT_fconvergent_functions, OPT_fno_convergent_functions,
                    HasConvergentOperations);
