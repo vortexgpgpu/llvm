@@ -49,7 +49,9 @@ def stm8_j2 : RISCVXVortexBuiltin<"void(_Vector<8, unsigned int>, _Vector<2, uns
 def stm8_j4 : RISCVXVortexBuiltin<"void(_Vector<8, unsigned int>, _Vector<4, unsigned int>, _Constant int)">;
 } // Features = "xvortex,32bit"
 // RV64: a fragment register holds two 32-bit words (the packed TCU layout),
-// so the fragment and address lanes are 64-bit.
+// so the fragment and address lanes are 64-bit. A packed fragment has 2 or 4
+// registers (_2p, _4p). The 8-register forms (_8p) move the sparse shapes (1
+// and 3), which stay unpacked on RV64; no packed fragment has 8 registers.
 let Features = "xvortex,64bit" in {
 def ldm2p_j2 : RISCVXVortexBuiltin<"_Vector<2, uint64_t>(_Vector<2, uint64_t>, _Constant int)">;
 def ldm2p_j4 : RISCVXVortexBuiltin<"_Vector<2, uint64_t>(_Vector<4, uint64_t>, _Constant int)">;

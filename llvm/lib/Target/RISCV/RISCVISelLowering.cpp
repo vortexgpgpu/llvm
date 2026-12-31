@@ -24558,15 +24558,16 @@ void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
           if (MO.isReg() && MO.getReg().isVirtual())
             KeepLo(MI, MO.getReg());
       }
-    // An 8-register group takes the 8-aligned class of its value type. A
-    // group copied to or from an operand that wants another even base (the
-    // A operand of a register-named vx_wmma, at 2 mod 4) could never share
-    // its registers: widen such a group to any even base of a window
-    // (GPRG8A2) where every instruction that names it allows that (a vx_ldm
-    // or vx_stm fragment, a copy), so the coalescer can join it with the
-    // operand. The other groups keep the 8-aligned class: under pressure an
-    // octet at 2 mod 4 would block two aligned ones. On RV64 the same holds
-    // for a 4-register group and the packed A operand (2 mod 4, GPRG4A2).
+    // A register group takes the aligned class of its value type (an octet
+    // GPRG8, a quad GPRG4). A group copied to or from an operand that wants
+    // another even base (the A operand of a register-named vx_wmma, at 2 mod
+    // 4) could never share its registers: widen such a group to any even base
+    // of a window (the even class, GPRG8A2 or GPRG4A2) where every
+    // instruction that names it allows that (a vx_ldm or vx_stm fragment, a
+    // copy), so the coalescer can join it with the operand. The other groups
+    // keep the aligned class: under pressure a group at 2 mod 4 would block
+    // two aligned ones. This is done for the octets (the A of RV32) and, on
+    // RV64, for the quads (the packed A).
     const TargetInstrInfo *TII = Subtarget.getInstrInfo();
     auto WidenOddGroups = [&](const TargetRegisterClass *AlignedRC,
                               const TargetRegisterClass *EvenRC) {
@@ -24610,10 +24611,10 @@ void RISCVTargetLowering::finalizeLowering(MachineFunction &MF) const {
         return false;
       };
       // A group a PHI carries is widened with the PHI's inputs that the
-      // coalescer can join with it after PHI elimination: one left 8-aligned
-      // would pull the others back to it (a fragment loaded in a loop and
-      // carried to the next iteration then pays a move per register and
-      // iteration). Such groups form a web; when one of them meets an odd
+      // coalescer can join with it after PHI elimination: one left in the
+      // aligned class would pull the others back to it (a fragment loaded in a
+      // loop and carried to the next iteration then pays a move per register
+      // and iteration). Such groups form a web; when one of them meets an odd
       // group, every group of the web takes the class that every instruction
       // naming any of them allows. An input that is live at the same time as
       // the PHI (double buffering: the next fragment is loaded while the PHI's

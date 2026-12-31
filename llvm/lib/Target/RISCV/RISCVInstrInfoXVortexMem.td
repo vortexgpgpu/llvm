@@ -256,7 +256,8 @@ defm : VXLdmStmPat<v8i32, GPRG8A2, v4i32, GPRG4, VX_LDM8_J4, VX_STM8_J4>;
 // packed TCU layout, XB = 8), so the fragment and address lanes are i64. A
 // 4-register fragment takes any even base (GPRG4A2) as well, which holds the
 // packed A at 2 mod 4 and the packed B and C at 0 mod 4; a 2-register one is
-// the packed B of the one-sub-block shapes (NT 16, 4).
+// the packed B of the one-sub-block shapes (NT 16, 4). An 8-register one is a
+// sparse fragment (shapes 1 and 3), which stays unpacked on RV64.
 // The intrinsics' immediate is an i32; the instruction's simm12 is XLenVT.
 def VXLdmImmXLen : SDNodeXForm<timm, [{
   return CurDAG->getTargetConstant(N->getSExtValue(), SDLoc(N),
