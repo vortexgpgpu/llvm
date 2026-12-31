@@ -953,6 +953,8 @@ RISCVRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
   // group.
   if (RC == &RISCV::GPRG4X56RegClass)
     return &RISCV::GPRG4RegClass;
+  if (RC == &RISCV::GPRG2X56RegClass)
+    return &RISCV::GPRG2RegClass;
   return RC;
 }
 

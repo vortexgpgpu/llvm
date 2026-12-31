@@ -554,7 +554,7 @@ bool RISCVAsmPrinter::PrintAsmOperand(const MachineInstr *MI, unsigned OpNo,
       Reg = TRI->getSubReg(Reg, RISCV::sub_fpr32_g8_0);
     else if (RISCV::GPRG2RegClass.contains(Reg))
       Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_even);
-    else if (RISCV::GPRG4RegClass.contains(Reg))
+    else if (RISCV::GPRG4A2RegClass.contains(Reg))
       Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_lane0);
     else if (RISCV::GPRG8A2RegClass.contains(Reg))
       Reg = TRI->getSubReg(Reg, RISCV::sub_gpr_lane0);

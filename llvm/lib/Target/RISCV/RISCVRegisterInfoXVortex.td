@@ -239,6 +239,18 @@ def GPRHiQuads : RegisterTuples<VortexTupleLanes<4>.Idx,
     !foreach(L, !range(4), (decimate (sequence "X%u", !add(32, L), 255), 4)),
     VortexTupleNames<32, 252, 4>.Names>;
 
+// The quads of window W (1..7) at a base of 2 mod 4, 32W+2 .. 32W+26: a TCU
+// A fragment of an XLEN-64 core, which packs two words per register.
+foreach W = 1-7 in
+def GPRHiQuadsA2W#W : RegisterTuples<VortexTupleLanes<4>.Idx,
+    !foreach(L, !range(4), (decimate (sequence "X%u", !add(!mul(32, W), 2, L),
+                                               !add(!mul(32, W), 26, L)), 4)),
+    VortexTupleNames<!add(!mul(32, W), 2), !add(!mul(32, W), 26), 4>.Names>;
+
+defvar GPRHiQuadsA2 = (add GPRHiQuadsA2W1, GPRHiQuadsA2W2, GPRHiQuadsA2W3,
+                           GPRHiQuadsA2W4, GPRHiQuadsA2W5, GPRHiQuadsA2W6,
+                           GPRHiQuadsA2W7);
+
 // The octets of window W (1..7) at every even base 32W .. 32W+24.
 foreach W = 1-7 in
 def GPRHiOcts#W : RegisterTuples<VortexTupleLanes<8>.Idx,
@@ -304,6 +316,12 @@ def GPRG4 : RISCVRegisterClass<[XLenG4VT, v4f32], 128, (add GPRLoQuads, GPRHiQua
   let GeneratePressureSet = 0;
 }
 def GPRG4Lo : RISCVRegisterClass<[XLenG4VT, v4f32], 128, GPRLoQuads>;
+// GPRG4A2 adds the quads at a base of 2 mod 4 above x31 (an XLEN-64 TCU A
+// fragment): the class that copies and spills every quad.
+def GPRG4A2 : RISCVRegisterClass<[XLenG4VT, v4f32], 128,
+                                 (add GPRLoQuads, GPRHiQuads, GPRHiQuadsA2)> {
+  let GeneratePressureSet = 0;
+}
 }
 
 defvar GPRLoOcts = (add
@@ -376,3 +394,7 @@ def FPRG8 : RISCVRegisterClass<[v8f32], 32, (add
 let GeneratePressureSet = 0, RegInfos = XLenG4RI in
 def GPRG4X56 : RISCVRegisterClass<[XLenG4VT, v4f32], 128,
                                   (trunc (shl GPRHiQuads, 6), 1)>;
+// On XLEN 64 the fragment packs two words per register: x56..x57.
+let GeneratePressureSet = 0, RegInfos = XLenPairRI in
+def GPRG2X56 : RISCVRegisterClass<[XLenG2VT, v2f32], 64,
+                                  (trunc (shl GPRHiPairs, 12), 1)>;
