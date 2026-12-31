@@ -1,5 +1,6 @@
 ; x32-x255 cost as much per use as the other registers outside GPRC (x16-x31):
-; they need a window write and never compress. With the compressed cost
+; they need a window write, which does not fuse with C, and the compiler emits
+; no compressed instruction under a window. With the compressed cost
 ; table and a cost of 0 there, the greedy allocator's search for a cheaper
 ; register than x16 took the last free register of the order, the top of the
 ; register file, so a kernel named every window up to the cap.
