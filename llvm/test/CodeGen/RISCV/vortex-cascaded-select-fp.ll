@@ -7,6 +7,10 @@
 ; Zdinx and Zicond both selects are integer selects (ZINX64): no branch.
 ; RUN: llc -mtriple=riscv64 -mattr=+m,+zdinx,+zicond,+xvortex -target-abi=lp64 \
 ; RUN:   -verify-machineinstrs < %s | FileCheck %s --check-prefix=ZINX64
+; Without Zicond the RV64 Zdinx selects stay branches, so the GPR PHIs that
+; crashed copyPhysReg are still made (S64N).
+; RUN: llc -mtriple=riscv64 -mattr=+m,+zdinx,+xvortex -target-abi=lp64 \
+; RUN:   -verify-machineinstrs < %s | FileCheck %s --check-prefix=S64N
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zdinx,+zicond,+xvortex -target-abi=ilp32 \
 ; RUN:   -verify-machineinstrs < %s | FileCheck %s --check-prefixes=ALL,S64
 ; RUN: llc -mtriple=riscv32 -mattr=+m,+zfinx,+zicond,+xvortex -target-abi=ilp32 \
@@ -29,6 +33,12 @@ define i32 @select_f32(float %x, i1 %c) {
 ; S32-DAG: vx_join
 ; S32-DAG: vx_join
 ; ALL-DAG: fcvt.w.s
+; S64N-LABEL: select_f32:
+; S64N: vx_split
+; S64N: vx_join
+; S64N: vx_split
+; S64N: vx_join
+; S64N: fcvt.w.s
 ; ZINX64-LABEL: select_f32:
 ; ZINX64-NOT: vx_split
 ; ZINX64: czero.nez
@@ -50,6 +60,12 @@ define i32 @select_f64(double %x, i1 %c) {
 ; S64-DAG: vx_join
 ; S64-DAG: vx_join
 ; S64-DAG: fcvt.w.d
+; S64N-LABEL: select_f64:
+; S64N: vx_split
+; S64N: vx_join
+; S64N: vx_split
+; S64N: vx_join
+; S64N: fcvt.w.d
 ; ZINX64-LABEL: select_f64:
 ; ZINX64-NOT: vx_split
 ; ZINX64: czero.nez

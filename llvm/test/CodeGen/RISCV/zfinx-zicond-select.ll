@@ -78,6 +78,118 @@ define float @select_zero(i1 %c, float %a) {
   ret float %r
 }
 
+; -0.0 is the bits 0x80000000, not zero: the arm stays a constant, and no
+; single czero may stand for it.
+define float @select_negzero(i1 %c, float %a) {
+; RV32-LABEL: select_negzero:
+; RV32:       # %bb.0:
+; RV32-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; RV32-NEXT:    andi a0, a0, 1
+; RV32-NEXT:    lui a2, 524288
+; RV32-NEXT:    czero.nez a2, a2, a0
+; RV32-NEXT:    czero.eqz a0, a1, a0
+; RV32-NEXT:    or a0, a0, a2
+; RV32-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; RV32-NEXT:    ret
+;
+; RV64-LABEL: select_negzero:
+; RV64:       # %bb.0:
+; RV64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; RV64-NEXT:    andi a0, a0, 1
+; RV64-NEXT:    lui a2, 524288
+; RV64-NEXT:    czero.nez a2, a2, a0
+; RV64-NEXT:    czero.eqz a0, a1, a0
+; RV64-NEXT:    or a0, a0, a2
+; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; RV64-NEXT:    ret
+;
+; VT64-LABEL: select_negzero:
+; VT64:       # %bb.0:
+; VT64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; VT64-NEXT:    andi a0, a0, 1
+; VT64-NEXT:    lui a2, 524288
+; VT64-NEXT:    vt.maskcn a2, a2, a0
+; VT64-NEXT:    vt.maskc a0, a1, a0
+; VT64-NEXT:    or a0, a0, a2
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
+  %r = select i1 %c, float %a, float -0.0
+  ret float %r
+}
+
+; A negative constant arm is its sign-extended bits, which one lui builds.
+define float @select_negone(i1 %c, float %a) {
+; RV32-LABEL: select_negone:
+; RV32:       # %bb.0:
+; RV32-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; RV32-NEXT:    andi a0, a0, 1
+; RV32-NEXT:    lui a2, 784384
+; RV32-NEXT:    czero.nez a2, a2, a0
+; RV32-NEXT:    czero.eqz a0, a1, a0
+; RV32-NEXT:    or a0, a0, a2
+; RV32-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; RV32-NEXT:    ret
+;
+; RV64-LABEL: select_negone:
+; RV64:       # %bb.0:
+; RV64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; RV64-NEXT:    andi a0, a0, 1
+; RV64-NEXT:    lui a2, 784384
+; RV64-NEXT:    czero.nez a2, a2, a0
+; RV64-NEXT:    czero.eqz a0, a1, a0
+; RV64-NEXT:    or a0, a0, a2
+; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; RV64-NEXT:    ret
+;
+; VT64-LABEL: select_negone:
+; VT64:       # %bb.0:
+; VT64-NEXT:    # kill: def $x11_w killed $x11_w def $x11
+; VT64-NEXT:    andi a0, a0, 1
+; VT64-NEXT:    lui a2, 784384
+; VT64-NEXT:    vt.maskcn a2, a2, a0
+; VT64-NEXT:    vt.maskc a0, a1, a0
+; VT64-NEXT:    or a0, a0, a2
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
+  %r = select i1 %c, float %a, float -1.0
+  ret float %r
+}
+
+; Two constant arms keep the integer constant select (a czero and an add).
+define float @select_two_consts(i1 %c) {
+; RV32-LABEL: select_two_consts:
+; RV32:       # %bb.0:
+; RV32-NEXT:    andi a0, a0, 1
+; RV32-NEXT:    lui a1, 526336
+; RV32-NEXT:    czero.nez a0, a1, a0
+; RV32-NEXT:    lui a1, 260096
+; RV32-NEXT:    add a0, a0, a1
+; RV32-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; RV32-NEXT:    ret
+;
+; RV64-LABEL: select_two_consts:
+; RV64:       # %bb.0:
+; RV64-NEXT:    andi a0, a0, 1
+; RV64-NEXT:    lui a1, 526336
+; RV64-NEXT:    czero.nez a0, a1, a0
+; RV64-NEXT:    lui a1, 260096
+; RV64-NEXT:    add a0, a0, a1
+; RV64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; RV64-NEXT:    ret
+;
+; VT64-LABEL: select_two_consts:
+; VT64:       # %bb.0:
+; VT64-NEXT:    andi a0, a0, 1
+; VT64-NEXT:    lui a1, 526336
+; VT64-NEXT:    vt.maskcn a0, a1, a0
+; VT64-NEXT:    lui a1, 260096
+; VT64-NEXT:    add a0, a0, a1
+; VT64-NEXT:    # kill: def $x10_w killed $x10_w killed $x10
+; VT64-NEXT:    ret
+  %r = select i1 %c, float 1.0, float -2.0
+  ret float %r
+}
+
 define float @select_f32(i1 %c, float %a, float %b) {
 ; RV32-LABEL: select_f32:
 ; RV32:       # %bb.0:
