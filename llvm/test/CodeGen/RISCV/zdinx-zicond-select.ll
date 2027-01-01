@@ -4,39 +4,12 @@
 ; RUN: llc -mtriple=riscv32 -mattr=+zdinx,+zicond -verify-machineinstrs < %s \
 ; RUN:   | FileCheck %s --check-prefix=RV32
 
-; Under Zdinx on RV64 an f64 lives in a GPR, so Zicond selects it without a
-; branch. On RV32 it is a register pair and keeps the branch. A max of the
-; compare's own operands keeps its fmax.d.
-
-define double @select_f64(i1 %c, double %a, double %b) {
-; RV64-LABEL: select_f64:
-; RV64:       # %bb.0:
-; RV64-NEXT:    andi a0, a0, 1
-; RV64-NEXT:    czero.nez a2, a2, a0
-; RV64-NEXT:    czero.eqz a0, a1, a0
-; RV64-NEXT:    or a0, a0, a2
-; RV64-NEXT:    ret
-;
-; RV32-LABEL: select_f64:
-; RV32:       # %bb.0:
-; RV32-NEXT:    andi a0, a0, 1
-; RV32-NEXT:    bnez a0, .LBB0_2
-; RV32-NEXT:  # %bb.1:
-; RV32-NEXT:    mv a7, a4
-; RV32-NEXT:    mv a6, a3
-; RV32-NEXT:    mv a4, a6
-; RV32-NEXT:    mv a5, a7
-; RV32-NEXT:    j .LBB0_3
-; RV32-NEXT:  .LBB0_2:
-; RV32-NEXT:    mv a5, a2
-; RV32-NEXT:    mv a4, a1
-; RV32-NEXT:  .LBB0_3:
-; RV32-NEXT:    mv a0, a4
-; RV32-NEXT:    mv a1, a5
-; RV32-NEXT:    ret
-  %r = select i1 %c, double %a, double %b
-  ret double %r
-}
+; Zdinx cases that zicond-fp-select-zfinx.ll does not cover. On RV64 an f64
+; lives in a GPR, so Zicond selects it without a branch; on RV32 it is a
+; register pair and keeps the branch. A +0.0 arm is a single czero, a
+; non-zero constant arm is its 64-bit pattern (-1.0 = li -1025 / slli 52),
+; two constants are one czero plus an add, and a max of the compare's own
+; operands keeps its fmax.d.
 
 define double @select_zero(i1 %c, double %a) {
 ; RV64-LABEL: select_zero:
@@ -50,41 +23,77 @@ define double @select_zero(i1 %c, double %a) {
 ; RV32-NEXT:    mv a5, a2
 ; RV32-NEXT:    andi a0, a0, 1
 ; RV32-NEXT:    fcvt.d.w a2, zero
-; RV32-NEXT:    beqz a0, .LBB1_2
+; RV32-NEXT:    beqz a0, .LBB0_2
 ; RV32-NEXT:  # %bb.1:
 ; RV32-NEXT:    mv a4, a1
 ; RV32-NEXT:    mv a2, a4
 ; RV32-NEXT:    mv a3, a5
-; RV32-NEXT:  .LBB1_2:
+; RV32-NEXT:  .LBB0_2:
 ; RV32-NEXT:    mv a0, a2
 ; RV32-NEXT:    mv a1, a3
 ; RV32-NEXT:    ret
-  %r = select i1 %c, double %a, double 0.0
+  %r = select i1 %c, double %a, double 0.000000e+00
   ret double %r
 }
 
-define double @select_cmp(double %a, double %b, double %x, double %y) {
-; RV64-LABEL: select_cmp:
+define double @select_negone(i1 %c, double %a) {
+; RV64-LABEL: select_negone:
 ; RV64:       # %bb.0:
-; RV64-NEXT:    flt.d a0, a0, a1
-; RV64-NEXT:    czero.nez a1, a3, a0
+; RV64-NEXT:    andi a0, a0, 1
+; RV64-NEXT:    li a2, -1025
+; RV64-NEXT:    czero.nez a1, a1, a0
+; RV64-NEXT:    slli a2, a2, 52
 ; RV64-NEXT:    czero.eqz a0, a2, a0
 ; RV64-NEXT:    or a0, a0, a1
 ; RV64-NEXT:    ret
 ;
-; RV32-LABEL: select_cmp:
+; RV32-LABEL: select_negone:
 ; RV32:       # %bb.0:
-; RV32-NEXT:    flt.d a0, a0, a2
+; RV32-NEXT:    andi a0, a0, 1
+; RV32-NEXT:    bnez a0, .LBB1_2
+; RV32-NEXT:  # %bb.1:
+; RV32-NEXT:    mv a3, a2
+; RV32-NEXT:    mv a2, a1
+; RV32-NEXT:    j .LBB1_3
+; RV32-NEXT:  .LBB1_2:
+; RV32-NEXT:    lui a0, %hi(.LCPI1_0)
+; RV32-NEXT:    lw a2, %lo(.LCPI1_0)(a0)
+; RV32-NEXT:    lw a3, %lo(.LCPI1_0+4)(a0)
+; RV32-NEXT:  .LBB1_3:
+; RV32-NEXT:    mv a0, a2
+; RV32-NEXT:    mv a1, a3
+; RV32-NEXT:    ret
+  %r = select i1 %c, double -1.0, double %a
+  ret double %r
+}
+
+define double @select_two_consts(i1 %c) {
+; RV64-LABEL: select_two_consts:
+; RV64:       # %bb.0:
+; RV64-NEXT:    andi a0, a0, 1
+; RV64-NEXT:    lui a1, %hi(.LCPI2_0)
+; RV64-NEXT:    ld a1, %lo(.LCPI2_0)(a1)
+; RV64-NEXT:    lui a2, 1040405
+; RV64-NEXT:    slli a2, a2, 38
+; RV64-NEXT:    czero.nez a0, a2, a0
+; RV64-NEXT:    add a0, a0, a1
+; RV64-NEXT:    ret
+;
+; RV32-LABEL: select_two_consts:
+; RV32:       # %bb.0:
+; RV32-NEXT:    andi a0, a0, 1
 ; RV32-NEXT:    bnez a0, .LBB2_2
 ; RV32-NEXT:  # %bb.1:
-; RV32-NEXT:    mv a4, a6
-; RV32-NEXT:    mv a5, a7
-; RV32-NEXT:  .LBB2_2:
-; RV32-NEXT:    mv a0, a4
-; RV32-NEXT:    mv a1, a5
+; RV32-NEXT:    lui a0, %hi(.LCPI2_0)
+; RV32-NEXT:    lw a1, %lo(.LCPI2_0+4)(a0)
+; RV32-NEXT:    lw a0, %lo(.LCPI2_0)(a0)
 ; RV32-NEXT:    ret
-  %c = fcmp olt double %a, %b
-  %r = select i1 %c, double %x, double %y
+; RV32-NEXT:  .LBB2_2:
+; RV32-NEXT:    lui a0, %hi(.LCPI2_1)
+; RV32-NEXT:    lw a1, %lo(.LCPI2_1+4)(a0)
+; RV32-NEXT:    lw a0, %lo(.LCPI2_1)(a0)
+; RV32-NEXT:    ret
+  %r = select i1 %c, double 0.1, double -3.7
   ret double %r
 }
 
