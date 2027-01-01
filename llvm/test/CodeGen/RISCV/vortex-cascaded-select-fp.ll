@@ -95,7 +95,9 @@ define i32 @select_f32_uniform(float %x, i32 %ci) {
 ; S64N-DAG: fcvt.w.s
 ; ZINX64-LABEL: select_f32_uniform:
 ; ZINX64-NOT: vx_split
-; ZINX64: fcvt.w.s
+; ZINX64: czero.eqz
+; ZINX64-NEXT: czero.nez
+; ZINX64-NEXT: fcvt.w.s
 ; FD-LABEL: select_f32_uniform:
 ; FD-NOT: fmv.x.w
 ; FD: fcvt.w.s
@@ -122,7 +124,9 @@ define i32 @select_f64_uniform(double %x, i32 %ci) {
 ; S64N-DAG: fcvt.w.d
 ; ZINX64-LABEL: select_f64_uniform:
 ; ZINX64-NOT: vx_split
-; ZINX64: fcvt.w.d
+; ZINX64: czero.eqz
+; ZINX64-NEXT: czero.nez
+; ZINX64-NEXT: fcvt.w.d
 ; FD-LABEL: select_f64_uniform:
 ; FD-NOT: fmv.x.d
 ; FD: ret
