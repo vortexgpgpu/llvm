@@ -9511,14 +9511,58 @@ SDValue RISCVTargetLowering::lowerSELECT(SDValue Op, SelectionDAG &DAG) const {
     return DAG.getNode(ISD::VSELECT, DL, VT, CondSplat, TrueV, FalseV);
   }
 
-  // Zfinx keeps f32 in GPRs, so an f32 select is an integer select; branchless
-  // matters on Vortex, where a divergent branch costs a split/join.
-  if (Subtarget.hasStdExtZicond() && Subtarget.hasStdExtZfinx() &&
-      VT == MVT::f32 && XLenVT == MVT::i32) {
-    SDValue Sel = DAG.getNode(ISD::SELECT, DL, MVT::i32, CondV,
-                              DAG.getBitcast(MVT::i32, TrueV),
-                              DAG.getBitcast(MVT::i32, FalseV));
-    return DAG.getBitcast(VT, Sel);
+  // When there is no cost for GPR <-> FPR, we can use zicond select for
+  // floating value when CondV is int type
+  bool FPinGPR = Subtarget.hasStdExtZfinx();
+
+  // We can handle FGPR without spliting into hi/lo parts
+  bool FitsInGPR = TypeSize::isKnownLE(VT.getSizeInBits(),
+                                       Subtarget.getXLenVT().getSizeInBits());
+
+  bool UseZicondForFPSel =
+      (Subtarget.hasStdExtZicond() || Subtarget.hasVendorXVentanaCondOps()) &&
+      FPinGPR && VT.isFloatingPoint() && FitsInGPR;
+
+  if (UseZicondForFPSel) {
+
+    auto CastToInt = [&](SDValue V) -> SDValue {
+      // Treat +0.0 as int 0 to enable single 'czero' instruction generation.
+      if (isNullFPConstant(V))
+        return DAG.getConstant(0, DL, XLenVT);
+
+      // Any other constant becomes its bits, sign-extended as lui and the
+      // FMV_X_ANYEXT* constant folds extend them (the upper bits are not
+      // read), so that a select of two constants keeps the integer
+      // constant-select forms.
+      if (auto *C = dyn_cast<ConstantFPSDNode>(V))
+        return DAG.getConstant(
+            C->getValueAPF().bitcastToAPInt().sext(XLenVT.getSizeInBits()), DL,
+            XLenVT);
+
+      if (VT == MVT::f16)
+        return DAG.getNode(RISCVISD::FMV_X_ANYEXTH, DL, XLenVT, V);
+
+      if (VT == MVT::f32 && Subtarget.is64Bit())
+        return DAG.getNode(RISCVISD::FMV_X_ANYEXTW_RV64, DL, XLenVT, V);
+
+      return DAG.getBitcast(XLenVT, V);
+    };
+
+    SDValue TrueVInt = CastToInt(TrueV);
+    SDValue FalseVInt = CastToInt(FalseV);
+
+    // Emit integer SELECT (lowers to Zicond)
+    SDValue ResultInt =
+        DAG.getNode(ISD::SELECT, DL, XLenVT, CondV, TrueVInt, FalseVInt);
+
+    // Convert back to floating VT
+    if (VT == MVT::f32 && Subtarget.is64Bit())
+      return DAG.getNode(RISCVISD::FMV_W_X_RV64, DL, VT, ResultInt);
+
+    if (VT == MVT::f16)
+      return DAG.getNode(RISCVISD::FMV_H_X, DL, VT, ResultInt);
+
+    return DAG.getBitcast(VT, ResultInt);
   }
 
   // When Zicond or XVentanaCondOps is present, emit CZERO_EQZ and CZERO_NEZ
