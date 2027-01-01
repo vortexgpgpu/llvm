@@ -17,13 +17,11 @@
 ; counters queues the warps behind each other. The SCHED prefixes check the
 ; machine scheduler's own order (window scheduling and the post-RA window
 ; reorder off); RV32 and RV64 check the full pipeline, where the post-RA
-; window reorder, which weighs data latency only, may move the last address
-; adds up when nothing else is left.
+; window reorder may move the last address adds up when nothing else is left:
+; it weighs data latency and window writes, and keeps an order only for a
+; gain.
 
 define void @amos(ptr %p, i32 %v, i32 %m) nounwind {
-;
-;
-;
 ; SCHED32-LABEL: amos:
 ; SCHED32:       # %bb.0:
 ; SCHED32-NEXT:    amoadd.w zero, a1, (a0)
@@ -97,9 +95,10 @@ define void @amos(ptr %p, i32 %v, i32 %m) nounwind {
   ret void
 }
 
-; A load after an AMO, with independent ALU work to place: the AMOs' spacing
-; is not an LSU hold, so the load, which starts the longer chain, issues
-; right after the AMO and the ALU work fills its latency.
+; A load after an AMO, with independent ALU work to place. This guards
+; against modelling the AMOs' spacing as an LSU hold: the spacing is on the
+; AMO resource alone, so the load, which starts the longer chain, issues right
+; after the AMO and the ALU work fills its latency.
 define i32 @amo_then_load(ptr %p, ptr %q, i32 %v, i32 %w) nounwind {
 ; SCHED32-LABEL: amo_then_load:
 ; SCHED32:       # %bb.0:

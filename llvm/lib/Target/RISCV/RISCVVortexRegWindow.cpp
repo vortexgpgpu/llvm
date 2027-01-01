@@ -69,6 +69,7 @@
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <tuple>
 
@@ -94,6 +95,33 @@ static cl::opt<unsigned> ReorderReach(
     "riscv-vortex-rwin-reorder-reach", cl::Hidden, cl::init(8),
     cl::desc("How far ahead of the earliest unscheduled instruction the "
              "reorder may pick one (0 = anywhere in the region)"));
+namespace {
+enum ReorderGainMode { GainAlways, GainWindow, GainWindowOrCycles };
+} // namespace
+static cl::opt<ReorderGainMode> ReorderGain(
+    "riscv-vortex-rwin-reorder-gain", cl::Hidden,
+    cl::init(GainWindowOrCycles),
+    cl::desc("Which reordered regions that issue no later are kept"),
+    cl::values(clEnumValN(GainAlways, "always", "all of them"),
+               clEnumValN(GainWindow, "window",
+                          "those whose window placement costs less"),
+               clEnumValN(GainWindowOrCycles, "window-or-cycles",
+                          "those that issue sooner or whose window "
+                          "placement costs less")));
+static cl::opt<bool> ReorderBoundary(
+    "riscv-vortex-rwin-reorder-boundary", cl::Hidden, cl::init(true),
+    cl::desc("Count the instruction after a region (a branch, vx_pred, ...) "
+             "when comparing a reordered region's cycles with its own order's"));
+static cl::opt<bool> ReorderTieFill(
+    "riscv-vortex-rwin-reorder-tie-fill", cl::Hidden, cl::init(true),
+    cl::desc("With -riscv-vortex-rwin-reorder-gain=window-or-cycles, also "
+             "keep a tied reorder that issues the region's instructions "
+             "sooner in total (it fills a latency shadow) and still ends no "
+             "later when the region's loads miss"));
+static cl::opt<unsigned> ReorderMissSlots(
+    "riscv-vortex-rwin-reorder-miss-slots", cl::Hidden, cl::init(5),
+    cl::desc("Slots an L1 miss adds to a load's latency when "
+             "-riscv-vortex-rwin-reorder-tie-fill checks a tie"));
 static cl::opt<bool> ParityTieBreak(
     "riscv-vortex-rwin-parity-tiebreak", cl::Hidden, cl::init(true),
     cl::desc("With -riscv-vortex-rwin-parity, count a window write that does "
@@ -191,16 +219,26 @@ bool RISCVVortexRegWindow::isRegionBoundary(const MachineInstr &MI) const {
   return AllZero;
 }
 
-// The cycle after the model issues the last of the region's NU instructions
-// in their order, one a cycle, each once its operands are ready.
-static unsigned issueEnd(const ScheduleDAGInstrs &DAG, unsigned NU) {
-  std::vector<unsigned> Issue(NU, 0);
+// The cycle after the model issues the last of the region's instructions in
+// the order Seq (region indices), one a cycle, each once its operands are
+// ready; Issue gets each one's issue cycle. A value a load produces is ready
+// MissSlots later than the model's latency (0, or an L1 miss).
+static unsigned issueOrder(const ScheduleDAGInstrs &DAG, ArrayRef<unsigned> Seq,
+                           unsigned MissSlots, std::vector<unsigned> &Issue) {
+  const unsigned NU = Seq.size();
+  Issue.assign(NU, 0);
   unsigned Cycle = 0;
-  for (unsigned U = 0; U < NU; ++U) {
+  for (unsigned U : Seq) {
     unsigned C = Cycle;
-    for (const SDep &D : DAG.SUnits[U].Preds)
-      if (D.getSUnit()->NodeNum < NU)
-        C = std::max(C, Issue[D.getSUnit()->NodeNum] + D.getLatency());
+    for (const SDep &D : DAG.SUnits[U].Preds) {
+      const SUnit *P = D.getSUnit();
+      if (P->NodeNum >= NU)
+        continue;
+      unsigned Miss = D.getKind() == SDep::Data && P->getInstr()->mayLoad()
+                          ? MissSlots
+                          : 0;
+      C = std::max(C, Issue[P->NodeNum] + D.getLatency() + Miss);
+    }
     Issue[U] = C;
     Cycle = C + 1;
   }
@@ -217,6 +255,9 @@ static unsigned issueEnd(const ScheduleDAGInstrs &DAG, unsigned NU) {
 // With the latency rule, the candidates are further narrowed to those whose
 // operands the scheduling model makes ready soonest, one instruction issuing
 // per cycle: the window agreement only breaks the ties of the latency order.
+// The new order is kept only for a gain over the region's own order, counted
+// up to the instruction after the region (the boundary, gain and tie-fill
+// rules below).
 void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
                                         WindowDAG &DAG) {
   for (auto I = MBB.begin(), E = MBB.end(); I != E;) {
@@ -252,6 +293,7 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
         Ready.push_back(U);
     int8_t Cur[NumFields] = {AnyWin, AnyWin, AnyWin, AnyWin};
     SmallVector<MachineInstr *, 64> Order;
+    SmallVector<unsigned, 64> OrderU; // Order as region indices
     // Issue cycle of each scheduled instruction, and the cycle the next one
     // issues in at the earliest.
     std::vector<unsigned> Issue(NU, 0);
@@ -294,6 +336,7 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
           Cur[F] = R[U].W[F];
       SUnit &SU = DAG.SUnits[U];
       Order.push_back(SU.getInstr());
+      OrderU.push_back(U);
       for (const SDep &D : SU.Succs) {
         unsigned S = D.getSUnit()->NodeNum;
         if (S < NU && --Preds[S] == 0)
@@ -305,12 +348,110 @@ void RISCVVortexRegWindow::reorderBlock(MachineBasicBlock &MBB,
     // taking an instruction that shares the windows before one that starts a
     // longer dependence chain can make that chain stall at its end. The window
     // agreement only breaks ties of the latency order, so an order the model
-    // issues later than the region's own order is not kept.
-    unsigned Given = issueEnd(DAG, NU);
-    LLVM_DEBUG(dbgs() << "reorder " << printMBBReference(MBB) << ": " << NU
-                      << " instrs, " << Cycle << " cycles against " << Given
-                      << (Cycle <= Given ? "" : ", order kept") << "\n");
-    if (Cycle <= Given)
+    // issues later than the region's own order is not kept, and a tie only
+    // under the rules below.
+    //
+    // The instruction after the region (a vx_pred, a branch, a call) issues
+    // once the region's results it reads are ready: an order that delays
+    // them only moves the stall there. Bounded counts it: the end E of an
+    // order whose issue cycles are Iss, with loads MissSlots late.
+    auto Bounded = [&](const std::vector<unsigned> &Iss, unsigned E,
+                       unsigned MissSlots) {
+      if (!ReorderBoundary || End == MBB.end())
+        return E;
+      const TargetRegisterInfo *TRI = DAG.TRI;
+      for (const MachineOperand &MO : End->uses()) {
+        if (!MO.isReg() || !MO.getReg() || MO.getReg() == RISCV::X0 ||
+            !MO.readsReg())
+          continue;
+        for (unsigned U = NU; U-- > 0;) {
+          const SUnit &SU = DAG.SUnits[U];
+          if (!SU.getInstr()->modifiesRegister(MO.getReg(), TRI))
+            continue;
+          E = std::max(E, Iss[U] + SU.Latency +
+                              (SU.getInstr()->mayLoad() ? MissSlots : 0));
+          break;
+        }
+      }
+      return E;
+    };
+    SmallVector<unsigned, 64> GivenU(NU);
+    std::iota(GivenU.begin(), GivenU.end(), 0);
+    std::vector<unsigned> GivenIssue;
+    unsigned Given = issueOrder(DAG, GivenU, 0, GivenIssue);
+    Given = Bounded(GivenIssue, Given, 0);
+    Cycle = Bounded(Issue, Cycle, 0);
+    // A reorder is kept only for a gain the model sees: it issues sooner, or
+    // its windows cost fewer writes. A tie is a guess of the slot-rounded
+    // model (an ALU pair ties with a load, RISCVSchedVortex.td), and it goes
+    // either way on the pipeline: a tied reorder that puts a load's user in
+    // front of the instruction a vx_pred waits for delays the vx_pred by the
+    // load's real latency. So a tie keeps the region's own order, unless it
+    // fills a latency shadow and holds when the loads miss (TieFill below).
+    bool Keep = Cycle <= Given;
+    uint32_t WinNew = 0, WinGiven = 0;
+    if (Keep && ReorderGain != GainAlways) {
+      // Each order is costed between the boundaries around the region, with
+      // their own window needs (all zero for a call or divergence, the rd
+      // window for a branch, none for a CFI), from and to an unknown state.
+      // The cost counts window writes: the slot parity the final placement
+      // also weighs depends on where the region lands, not on its order.
+      const unsigned NS = Model->numStates();
+      auto WinCost = [&](auto &&InstrOf) {
+        BlockReqs V;
+        auto Add = [&](MachineInstr &MI) {
+          Req Q = Model->requirement(MI);
+          Model->addCommutation(MI, Q);
+          V.push_back({&MI, Q});
+        };
+        if (Begin != MBB.begin())
+          Add(*std::prev(Begin));
+        for (unsigned K = 0; K < NU; ++K)
+          Add(*InstrOf(K));
+        if (End != MBB.end())
+          Add(*End);
+        return Model->planBlock(V, NS, NS).CostToTarget;
+      };
+      WinNew = WinCost([&](unsigned K) { return Order[K]; });
+      WinGiven = WinCost([&](unsigned K) { return DAG.SUnits[K].getInstr(); });
+      Keep = WinNew < WinGiven ||
+             (ReorderGain == GainWindowOrCycles && Cycle < Given);
+    }
+    // Every latency of the model is slot-rounded; what sets a load apart is
+    // its variance: an L1 miss adds ~26 cycles, ~5 slots. A tie is kept when
+    // the reorder issues the region sooner in total, so that it fills a
+    // latency shadow the region's own order leaves empty (an independent lui
+    // in an fcvt's latency, ahead of the fmul that waits for the fcvt), and
+    // still ends no later, boundary included, when every load of the region
+    // misses. A reorder that issues a load's user ahead of the instruction
+    // the boundary waits for loses under the miss and keeps the given order.
+    bool TieFill = false;
+    if (!Keep && ReorderTieFill && ReorderGain == GainWindowOrCycles &&
+        Cycle == Given && WinNew == WinGiven) {
+      uint64_t SumNew = 0, SumGiven = 0;
+      for (unsigned U = 0; U < NU; ++U) {
+        SumNew += Issue[U];
+        SumGiven += GivenIssue[U];
+      }
+      if (SumNew < SumGiven) {
+        std::vector<unsigned> MissIssue;
+        unsigned MissNew = issueOrder(DAG, OrderU, ReorderMissSlots, MissIssue);
+        MissNew = Bounded(MissIssue, MissNew, ReorderMissSlots);
+        unsigned MissGiven =
+            issueOrder(DAG, GivenU, ReorderMissSlots, MissIssue);
+        MissGiven = Bounded(MissIssue, MissGiven, ReorderMissSlots);
+        TieFill = Keep = MissNew <= MissGiven;
+      }
+    }
+    LLVM_DEBUG({
+      dbgs() << "reorder " << printMBBReference(MBB) << ": " << NU
+             << " instrs, " << Cycle << " cycles against " << Given;
+      if (Cycle <= Given && ReorderGain != GainAlways)
+        dbgs() << ", window cost " << WinNew << " against " << WinGiven;
+      dbgs() << (TieFill ? ", tie fills a shadow" : "")
+             << (Keep ? "" : ", order kept") << "\n";
+    });
+    if (Keep)
       for (MachineInstr *MI : Order)
         MBB.splice(End, &MBB, MI->getIterator());
     DAG.placeDebugValues(MBB);

@@ -1,0 +1,54 @@
+# DEFINE: %{llc} = llc -mtriple=riscv32 -mattr=+xvortex,+zfinx \
+# DEFINE:   -riscv-vortex-max-regs=64 -verify-machineinstrs \
+# DEFINE:   -start-before=riscv-vortex-reg-window
+# RUN: %{llc} %s -o - | FileCheck %s --check-prefix=KEPT
+# RUN: %{llc} -riscv-vortex-rwin-reorder-boundary=0 %s -o - \
+# RUN:   | FileCheck %s --check-prefix=MOVED
+# RUN: %{llc} -riscv-vortex-rwin-reorder-gain=always %s -o - \
+# RUN:   | FileCheck %s --check-prefix=MOVED
+# RUN: %{llc} -riscv-vortex-rwin-reorder-miss-slots=0 %s -o - \
+# RUN:   | FileCheck %s --check-prefix=MOVED
+
+# A loop body that ends in vx_pred_n (a region boundary) reading the seqz.
+# The reorder fills the slot between the xor and the seqz with the add of the
+# loaded value, so the region's last instruction issues one slot sooner. But
+# the vx_pred_n still waits for the seqz, which issues in the same slot in both
+# orders: counting the boundary, the two orders tie. A tie is a guess of the
+# slot-rounded model (an ALU pair ties with a load), and on the real pipeline
+# the add then waits for the load in front of the seqz. The reorder issues
+# the region sooner in total, but with the load missing the add holds the
+# seqz back, so the tie-fill rule (vortex-rwin-reorder-tie-fill.mir) keeps
+# the region's order (KEPT). Without the boundary (MOVED, first run) the
+# model sees a gain; without the gain rule (MOVED, second run) it keeps the
+# tie; with no miss counted (MOVED, third run) the tie fills a shadow.
+
+# KEPT-LABEL: pred:
+# KEPT:         xor t6, a6, a1
+# KEPT-NEXT:    seqz s2, t6
+# KEPT-NEXT:    add s1, t5, s1
+# KEPT-NEXT:    vx_pred_n s2, s0
+
+# MOVED-LABEL: pred:
+# MOVED:         xor t6, a6, a1
+# MOVED-NEXT:    add s1, t5, s1
+# MOVED-NEXT:    seqz s2, t6
+# MOVED-NEXT:    vx_pred_n s2, s0
+
+--- |
+  define void @pred() { ret void }
+...
+---
+name: pred
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $x8, $x9, $x11, $x16
+    $x30 = LW $x16, 0
+    SW $x9, $x16, 0
+    $x16 = ADDI $x16, 4
+    $x31 = XOR $x16, $x11
+    $x18 = SLTIU $x31, 1
+    $x9 = ADD $x30, $x9
+    VX_PRED_N $x18, $x8
+    PseudoRET implicit $x9, implicit $x16
+...
