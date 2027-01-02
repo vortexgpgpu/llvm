@@ -2574,11 +2574,25 @@ static void UpdateAsmCallInst(llvm::CallBase &Result, bool HasSideEffect,
                                          llvm::ConstantAsMetadata::get(Loc)));
   }
 
-  if (!NoConvergent && CGF.getLangOpts().assumeFunctionsAreConvergent())
-    // Conservatively, mark all inline asm blocks in CUDA or OpenCL as
-    // convergent (meaning, they may call an intrinsically convergent op, such
-    // as bar.sync, and so can't have certain optimizations applied around
-    // them) unless it's explicitly marked 'noconvergent'.
+  // In C and C++ for XVortex, the warp-synchronous operations (barrier,
+  // split, vote, shuffle) are asm volatile. An asm without side effects there
+  // is a computation (a CSR read such as the thread id): the optimizer may
+  // already merge or delete it, and it stays free to hoist out of loops, also
+  // under an explicit -fconvergent-functions. The languages that assume
+  // convergence on their own (OpenCL, CUDA device, SYCL device, HLSL, OpenMP
+  // target device) keep every asm convergent.
+  const LangOptions &LO = CGF.getLangOpts();
+  bool VortexPureAsm = !HasSideEffect && !LO.OpenCL && !LO.CUDAIsDevice &&
+                       !LO.SYCLIsDevice && !LO.HLSL &&
+                       !LO.OpenMPIsTargetDevice &&
+                       CGF.getTarget().hasFeature("xvortex");
+  if (!NoConvergent && !VortexPureAsm && LO.assumeFunctionsAreConvergent())
+    // Conservatively, mark all inline asm blocks in CUDA, OpenCL and the other
+    // languages that assume convergence, and for XVortex in C or C++ every asm
+    // with side effects, as convergent (meaning, they may call an
+    // intrinsically convergent op, such as bar.sync, and so can't have certain
+    // optimizations applied around them) unless it's explicitly marked
+    // 'noconvergent'.
     Result.addFnAttr(llvm::Attribute::Convergent);
   // Extract all of the register value results from the asm.
   if (ResultRegTypes.size() == 1) {
